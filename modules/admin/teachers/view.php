@@ -1,0 +1,95 @@
+<?php
+$pageTitle = 'View Teacher';
+
+require_once __DIR__ . '/../../../includes/header.php';
+
+if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+    redirect('index.php');
+}
+
+require_once __DIR__ . '/../../../config/database.php';
+
+$db = new Database();
+$pdo = $db->connect();
+
+$id = (int)($_GET['id'] ?? 0);
+
+$stmt = $pdo->prepare("
+    SELECT 
+        t.*,
+        u.full_name,
+        u.email,
+        u.mobile_number,
+        u.gender,
+        u.date_of_birth
+    FROM teachers t
+    INNER JOIN users u ON t.user_id = u.id
+    WHERE t.id = :id
+    LIMIT 1
+");
+$stmt->execute(['id' => $id]);
+$teacher = $stmt->fetch();
+
+if (!$teacher) {
+    redirect('modules/admin/teachers/index.php');
+}
+
+$branchStmt = $pdo->prepare("
+    SELECT b.branch_code, b.branch_name
+    FROM teacher_branches tb
+    INNER JOIN branches b ON tb.branch_id = b.id
+    WHERE tb.teacher_id = :teacher_id
+    ORDER BY b.branch_name ASC
+");
+$branchStmt->execute(['teacher_id' => $id]);
+$branches = $branchStmt->fetchAll();
+
+require_once __DIR__ . '/../../../includes/sidebar.php';
+?>
+
+<main class="main-content">
+    <div class="topbar">
+        <h1>View Teacher</h1>
+    </div>
+
+    <div class="page-content">
+        <div class="content-card">
+            <h2><?php echo e($teacher['full_name']); ?></h2>
+
+            <p><strong>Employee Code:</strong> <?php echo e($teacher['employee_code']); ?></p>
+            <p><strong>Email:</strong> <?php echo e($teacher['email']); ?></p>
+            <p><strong>Mobile:</strong> <?php echo e($teacher['mobile_number']); ?></p>
+            <p><strong>Gender:</strong> <?php echo e($teacher['gender']); ?></p>
+            <p><strong>Date of Birth:</strong> <?php echo e($teacher['date_of_birth']); ?></p>
+            <p><strong>Specialization:</strong> <?php echo e($teacher['specialization']); ?></p>
+            <p><strong>Years of Experience:</strong> <?php echo e($teacher['years_of_experience']); ?></p>
+            <p><strong>Hourly Rate:</strong> <?php echo e($teacher['hourly_rate']); ?></p>
+            <p><strong>Join Date:</strong> <?php echo e($teacher['join_date']); ?></p>
+            <p><strong>Status:</strong> <?php echo e($teacher['status']); ?></p>
+
+            <h3>Branches</h3>
+            <?php if (empty($branches)): ?>
+                <p>No branch assigned.</p>
+            <?php else: ?>
+                <ul>
+                    <?php foreach ($branches as $branch): ?>
+                        <li><?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)</li>
+                    <?php endforeach; ?>
+                </ul>
+            <?php endif; ?>
+
+            <h3>Qualifications</h3>
+            <p><?php echo nl2br(e($teacher['qualifications'])); ?></p>
+
+            <h3>Biography</h3>
+            <p><?php echo nl2br(e($teacher['biography'])); ?></p>
+
+            <a href="edit.php?id=<?php echo e($teacher['id']); ?>" style="background:#25CBD6;color:white;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold;">
+                Edit Teacher
+            </a>
+
+            <a href="index.php" style="margin-left:10px;">Back</a>
+        </div>
+    </div>
+
+<?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
