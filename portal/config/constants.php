@@ -1,0 +1,11 @@
+<?php
+
+define('ROLE_SUPER_ADMIN', 'SUPER_ADMIN');
+define('ROLE_ADMIN', 'ADMIN');
+define('ROLE_TEACHER', 'TEACHER');
+define('ROLE_STUDENT', 'STUDENT');
+define('ROLE_PARENT', 'PARENT');
+
+define('STATUS_ACTIVE', 'ACTIVE');
+define('STATUS_INACTIVE', 'INACTIVE');
+define('STATUS_SUSPENDED', 'SUSPENDED');
