@@ -1,0 +1,37 @@
+<?php
+$currentRole = current_user_role();
+$currentPage = basename($_SERVER['PHP_SELF']);
+?>
+
+<aside class="sidebar">
+    <div class="sidebar-logo">
+        <h2>Mandarin EDU</h2>
+        <p><?php echo e($currentRole); ?></p>
+    </div>
+
+    <ul class="sidebar-menu">
+        <?php if ($currentRole === ROLE_SUPER_ADMIN || $currentRole === ROLE_ADMIN): ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
+            <li><a href="#">Users</a></li>
+            <li><a href="#">Teachers</a></li>
+            <li><a href="#">Students</a></li>
+            <li><a href="#">Branches</a></li>
+            <li><a href="#">Classes</a></li>
+            <li><a href="#">Attendance</a></li>
+            <li><a href="#">Billing</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/reports/">Reports</a></li>
+        <?php elseif ($currentRole === ROLE_TEACHER): ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
+            <li><a href="#">My Profile</a></li>
+            <li><a href="#">My Classes</a></li>
+            <li><a href="#">Attendance</a></li>
+        <?php elseif ($currentRole === ROLE_STUDENT): ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/student/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
+            <li><a href="#">My Profile</a></li>
+            <li><a href="#">My Classes</a></li>
+            <li><a href="#">Payment History</a></li>
+        <?php endif; ?>
+
+        <li><a href="<?php echo BASE_URL; ?>/logout.php">Logout</a></li>
+    </ul>
+</aside>
