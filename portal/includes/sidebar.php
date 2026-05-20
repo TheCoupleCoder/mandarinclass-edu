@@ -12,7 +12,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
     <ul class="sidebar-menu">
         <?php if ($currentRole === ROLE_SUPER_ADMIN || $currentRole === ROLE_ADMIN): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
-            <li><a href="#">Users</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php">Users</a></li>
             <li><a href="#">Teachers</a></li>
             <li><a href="#">Students</a></li>
             <li><a href="#">Branches</a></li>
