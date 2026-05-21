@@ -71,3 +71,41 @@ function audit_log($action, $module, $description = '')
         // Do not stop the system if audit log fails.
     }
 }
+
+function csrf_token(): string
+{
+    if (empty($_SESSION['csrf_token'])) {
+        $_SESSION['csrf_token'] = bin2hex(random_bytes(32));
+    }
+
+    return $_SESSION['csrf_token'];
+}
+
+function verify_csrf_token(): bool
+{
+    if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+        return true;
+    }
+
+    $submittedToken = $_POST['csrf_token'] ?? '';
+
+    if (empty($submittedToken)) {
+        return false;
+    }
+
+    if (empty($_SESSION['csrf_token'])) {
+        return false;
+    }
+
+    return hash_equals($_SESSION['csrf_token'], $submittedToken);
+}
+
+function enforce_csrf_protection(): void
+{
+    if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+        if (!verify_csrf_token()) {
+            http_response_code(403);
+            die('Invalid security token. Please go back, refresh the page, and try again.');
+        }
+    }
+}

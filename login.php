@@ -1,6 +1,10 @@
 <?php
 
 require_once __DIR__ . '/includes/auth.php';
+require_once __DIR__ . '/includes/functions.php';
+
+csrf_token();
+enforce_csrf_protection();
 
 if (is_logged_in()) {
     redirect(dashboard_path_by_role(current_user_role()));
@@ -121,6 +125,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <?php endif; ?>
 
     <form method="post" action="">
+        <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
         <div class="form-group">
             <label>Username or Email</label>
             <input type="text" name="username_or_email" required>
