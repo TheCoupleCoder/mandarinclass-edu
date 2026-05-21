@@ -26,51 +26,56 @@ function require_login(): void
     }
 }
 
-function login_user($username, $password)
+function login_user(string $usernameOrEmail, string $password): array
 {
-    require_once __DIR__ . '/../config/database.php';
-
     $db = new Database();
     $pdo = $db->connect();
 
-    $stmt = $pdo->prepare("
-        SELECT 
-            id,
-            username,
-            password,
-            full_name,
-            role,
-            status,
-            failed_login_attempts,
-            locked_until
+    $sql = "
+        SELECT *
         FROM users
         WHERE username = :username
+           OR email = :email
         LIMIT 1
-    ");
+    ";
 
+    $stmt = $pdo->prepare($sql);
     $stmt->execute([
-        'username' => $username
+        'username' => $usernameOrEmail,
+        'email' => $usernameOrEmail
     ]);
 
     $user = $stmt->fetch();
 
     if (!$user) {
-        audit_log('LOGIN_FAILED', 'AUTH', 'Login failed. Username not found: ' . $username);
-        return false;
+        audit_log('LOGIN_FAILED', 'AUTH', 'Login failed. Username/email not found: ' . $usernameOrEmail);
+
+        return [
+            'success' => false,
+            'message' => 'Invalid username/email or password.'
+        ];
     }
 
-    if ($user['status'] !== 'ACTIVE') {
-        audit_log('LOGIN_FAILED', 'AUTH', 'Login failed. Account inactive: ' . $username);
-        return false;
+    if ($user['status'] !== STATUS_ACTIVE) {
+        audit_log('LOGIN_FAILED', 'AUTH', 'Login failed. Account inactive: ' . $usernameOrEmail);
+
+        return [
+            'success' => false,
+            'message' => 'Your account is not active. Please contact administrator.'
+        ];
     }
 
     if (!empty($user['locked_until']) && strtotime($user['locked_until']) > time()) {
-        audit_log('LOGIN_LOCKED', 'AUTH', 'Login blocked. Account locked: ' . $username);
-        return false;
+        audit_log('LOGIN_LOCKED', 'AUTH', 'Login blocked. Account locked: ' . $usernameOrEmail);
+
+        return [
+            'success' => false,
+            'message' => 'Your account is temporarily locked. Please try again later.'
+        ];
     }
 
-    if (!password_verify($password, $user['password'])) {
-        $failedAttempts = (int)$user['failed_login_attempts'] + 1;
+    if (!password_verify($password, $user['password_hash'])) {
+        $failedAttempts = (int)($user['failed_login_attempts'] ?? 0) + 1;
         $lockedUntil = null;
 
         if ($failedAttempts >= 5) {
@@ -94,33 +99,42 @@ function login_user($username, $password)
         audit_log(
             'LOGIN_FAILED',
             'AUTH',
-            'Login failed for username ' . $username . '. Failed attempts: ' . $failedAttempts
+            'Login failed for username/email ' . $usernameOrEmail . '. Failed attempts: ' . $failedAttempts
         );
 
-        return false;
+        return [
+            'success' => false,
+            'message' => 'Invalid username/email or password.'
+        ];
     }
 
-    $resetStmt = $pdo->prepare("
-        UPDATE users
-        SET 
-            failed_login_attempts = 0,
-            locked_until = NULL,
-            last_login = NOW()
-        WHERE id = :id
-    ");
-
-    $resetStmt->execute([
-        'id' => $user['id']
-    ]);
+    session_regenerate_id(true);
 
     $_SESSION['user_id'] = $user['id'];
     $_SESSION['username'] = $user['username'];
     $_SESSION['full_name'] = $user['full_name'];
+    $_SESSION['email'] = $user['email'];
     $_SESSION['role'] = $user['role'];
 
-    audit_log('LOGIN_SUCCESS', 'AUTH', 'User logged in successfully: ' . $username);
+    $updateStmt = $pdo->prepare("
+        UPDATE users
+        SET 
+            last_login = NOW(),
+            failed_login_attempts = 0,
+            locked_until = NULL
+        WHERE id = :id
+    ");
 
-    return true;
+    $updateStmt->execute([
+        'id' => $user['id']
+    ]);
+
+    audit_log('LOGIN_SUCCESS', 'AUTH', 'User logged in successfully: ' . $usernameOrEmail);
+
+    return [
+        'success' => true,
+        'role' => $user['role']
+    ];
 }
 
 function logout_user(): void
