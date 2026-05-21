@@ -336,11 +336,38 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         position: absolute;
         border-left: 5px solid;
         border-radius: 12px;
-        padding: 9px;
-        box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-        overflow: visible;
+        padding: 10px 12px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+        overflow: hidden;
         font-size: 12px;
         z-index: 2;
+        cursor: pointer;
+        transition: all 0.2s ease;
+        text-decoration: none;
+        color: inherit;
+        display: block;
+    }
+
+    .class-block:hover {
+        transform: translateY(-2px);
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+        text-decoration: none;
+        color: inherit;
+    }
+
+    .class-title {
+        font-weight: 700;
+        color: #102a43;
+        font-size: 13px;
+        margin-bottom: 4px;
+        line-height: 1.3;
+    }
+
+    .class-meta {
+        color: #52616b;
+        margin-bottom: 3px;
+        line-height: 1.35;
+        font-size: 12px;
     }
 
     .class-title {
@@ -448,17 +475,24 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     $left = $column * $width;
 
                                     $color = classColor((int)$class['id']);
+
+                                    // Ensure enough height for content
+                                    $displayHeight = max($height - 6, 90);
                                     ?>
 
-                                    <div class="class-block"
-                                         style="
-                                            top:<?php echo $top; ?>px;
-                                            height:<?php echo max($height - 6, 95); ?>px;
-                                            left:calc(<?php echo $left; ?>% + 4px);
-                                            width:calc(<?php echo $width; ?>% - 8px);
-                                            background:<?php echo $color['bg']; ?>;
-                                            border-color:<?php echo $color['border']; ?>;
-                                         ">
+                                    <a
+                                        href="view.php?class_id=<?php echo e($class['id']); ?>"
+                                        class="class-block"
+                                        style="
+                                            top: <?php echo $top; ?>px;
+                                            height: <?php echo $displayHeight; ?>px;
+                                            left: calc(<?php echo $left; ?>% + 6px);
+                                            width: calc(<?php echo $width; ?>% - 12px);
+                                            background: <?php echo $color['bg']; ?>;
+                                            border-color: <?php echo $color['border']; ?>;
+                                        "
+                                        title="<?php echo e($class['class_name']); ?>"
+                                    >
                                         <div class="class-title">
                                             <?php echo e($class['class_name']); ?>
                                         </div>
@@ -472,13 +506,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                         <div class="class-meta">
                                             <?php echo e($class['teacher_name'] ?? '-'); ?>
                                         </div>
-
-                                        <div class="class-actions">
-                                            <a href="take.php?class_id=<?php echo e($class['id']); ?>">Take</a>
-                                            |
-                                            <a href="view.php?class_id=<?php echo e($class['id']); ?>">View</a>
-                                        </div>
-                                    </div>
+                                    </a>
                                 <?php endforeach; ?>
                             </div>
                         <?php endforeach; ?>
