@@ -138,9 +138,26 @@ $dayLabels = [
     'SUNDAY' => 'Sun'
 ];
 
+$hourHeight = 85;
+
 $calendarStartHour = 8;
 $calendarEndHour = 22;
-$hourHeight = 70;
+
+if (!empty($classes)) {
+    $minStart = 24;
+    $maxEnd = 0;
+
+    foreach ($classes as $class) {
+        $startHour = (int)substr($class['start_time'], 0, 2);
+        $endHour = (int)substr($class['end_time'], 0, 2);
+
+        $minStart = min($minStart, $startHour);
+        $maxEnd = max($maxEnd, $endHour + 1);
+    }
+
+    $calendarStartHour = max(0, $minStart);
+    $calendarEndHour = min(24, max($maxEnd, $calendarStartHour + 1));
+}
 
 function classColor($classId)
 {
@@ -321,8 +338,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         border-radius: 12px;
         padding: 9px;
         box-shadow: 0 4px 12px rgba(0,0,0,0.08);
-        overflow: hidden;
+        overflow: visible;
         font-size: 12px;
+        z-index: 2;
     }
 
     .class-title {
@@ -435,7 +453,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <div class="class-block"
                                          style="
                                             top:<?php echo $top; ?>px;
-                                            height:<?php echo max($height - 6, 45); ?>px;
+                                            height:<?php echo max($height - 6, 95); ?>px;
                                             left:calc(<?php echo $left; ?>% + 4px);
                                             width:calc(<?php echo $width; ?>% - 8px);
                                             background:<?php echo $color['bg']; ?>;
