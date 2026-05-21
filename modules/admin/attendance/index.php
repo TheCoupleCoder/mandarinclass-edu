@@ -65,8 +65,10 @@ if ($isTeacher) {
             b.branch_code
         FROM branches b
         INNER JOIN classes c ON b.id = c.branch_id
+        INNER JOIN class_sessions cs ON c.id = cs.class_id
         WHERE c.teacher_id = :teacher_id
           AND c.status = 'ACTIVE'
+          AND cs.status = 'ACTIVE'
           AND b.status = 'ACTIVE'
         ORDER BY b.branch_name
     ");
@@ -82,7 +84,9 @@ if ($isTeacher) {
             b.branch_code
         FROM branches b
         INNER JOIN classes c ON b.id = c.branch_id
+        INNER JOIN class_sessions cs ON c.id = cs.class_id
         WHERE c.status = 'ACTIVE'
+          AND cs.status = 'ACTIVE'
           AND b.status = 'ACTIVE'
         ORDER BY b.branch_name
     ");
@@ -105,18 +109,25 @@ foreach ($branches as $branch) {
     }
 }
 
-$classes = [];
+$sessions = [];
 
 if ($selectedBranch) {
     if ($isTeacher) {
         $stmt = $pdo->prepare("
             SELECT 
-                c.*,
+                cs.id AS class_session_id,
+                cs.day_of_week,
+                cs.start_time,
+                cs.end_time,
+                c.id AS class_id,
+                c.class_code,
+                c.class_name,
                 b.branch_name,
                 b.branch_code,
                 u.full_name AS teacher_name,
                 COUNT(sc.student_id) AS student_count
-            FROM classes c
+            FROM class_sessions cs
+            INNER JOIN classes c ON cs.class_id = c.id
             INNER JOIN branches b ON c.branch_id = b.id
             LEFT JOIN teachers t ON c.teacher_id = t.id
             LEFT JOIN users u ON t.user_id = u.id
@@ -124,10 +135,21 @@ if ($selectedBranch) {
             WHERE c.teacher_id = :teacher_id
               AND c.branch_id = :branch_id
               AND c.status = 'ACTIVE'
-            GROUP BY c.id
+              AND cs.status = 'ACTIVE'
+            GROUP BY 
+                cs.id,
+                cs.day_of_week,
+                cs.start_time,
+                cs.end_time,
+                c.id,
+                c.class_code,
+                c.class_name,
+                b.branch_name,
+                b.branch_code,
+                u.full_name
             ORDER BY 
-                FIELD(c.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
-                c.start_time
+                FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
+                cs.start_time
         ");
 
         $stmt->execute([
@@ -137,22 +159,40 @@ if ($selectedBranch) {
     } else {
         $stmt = $pdo->prepare("
             SELECT 
-                c.*,
+                cs.id AS class_session_id,
+                cs.day_of_week,
+                cs.start_time,
+                cs.end_time,
+                c.id AS class_id,
+                c.class_code,
+                c.class_name,
                 b.branch_name,
                 b.branch_code,
                 u.full_name AS teacher_name,
                 COUNT(sc.student_id) AS student_count
-            FROM classes c
+            FROM class_sessions cs
+            INNER JOIN classes c ON cs.class_id = c.id
             INNER JOIN branches b ON c.branch_id = b.id
             LEFT JOIN teachers t ON c.teacher_id = t.id
             LEFT JOIN users u ON t.user_id = u.id
             LEFT JOIN student_classes sc ON c.id = sc.class_id
             WHERE c.branch_id = :branch_id
               AND c.status = 'ACTIVE'
-            GROUP BY c.id
+              AND cs.status = 'ACTIVE'
+            GROUP BY 
+                cs.id,
+                cs.day_of_week,
+                cs.start_time,
+                cs.end_time,
+                c.id,
+                c.class_code,
+                c.class_name,
+                b.branch_name,
+                b.branch_code,
+                u.full_name
             ORDER BY 
-                FIELD(c.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
-                c.start_time
+                FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
+                cs.start_time
         ");
 
         $stmt->execute([
@@ -160,7 +200,7 @@ if ($selectedBranch) {
         ]);
     }
 
-    $classes = $stmt->fetchAll();
+    $sessions = $stmt->fetchAll();
 }
 
 $days = [
@@ -173,20 +213,20 @@ $days = [
     'SUNDAY' => 'Sunday'
 ];
 
-$classesByDay = [];
+$sessionsByDay = [];
 
 foreach ($days as $dayKey => $dayLabel) {
-    $classesByDay[$dayKey] = [];
+    $sessionsByDay[$dayKey] = [];
 }
 
-foreach ($classes as $class) {
-    $classesByDay[$class['day_of_week']][] = $class;
+foreach ($sessions as $session) {
+    $sessionsByDay[$session['day_of_week']][] = $session;
 }
 
 $visibleDays = [];
 
-foreach ($classesByDay as $dayKey => $dayClasses) {
-    if (!empty($dayClasses)) {
+foreach ($sessionsByDay as $dayKey => $daySessions) {
+    if (!empty($daySessions)) {
         $visibleDays[$dayKey] = $days[$dayKey];
     }
 }
@@ -434,7 +474,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div>
                     <h2 style="margin-bottom:6px;">Weekly Class Board</h2>
                     <p style="margin:0;color:#627d98;">
-                        Select a branch and attendance date. Only days with classes are shown.
+                        Select a branch and attendance date. Classes with multiple weekly sessions are shown separately.
                     </p>
                 </div>
             </div>
@@ -471,8 +511,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <strong><?php echo e($selectedDate); ?></strong>
                 </p>
 
-                <?php if (empty($classes)): ?>
-                    <p class="empty-calendar-message">No active classes found for this branch.</p>
+                <?php if (empty($sessions)): ?>
+                    <p class="empty-calendar-message">No active class sessions found for this branch.</p>
                 <?php elseif (empty($visibleDays)): ?>
                     <p class="empty-calendar-message">No class schedule available.</p>
                 <?php else: ?>
@@ -484,7 +524,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <div class="attendance-accordion">
                         <?php foreach ($visibleDays as $dayKey => $dayLabel): ?>
                             <?php
-                            $dayClasses = $classesByDay[$dayKey];
+                            $daySessions = $sessionsByDay[$dayKey];
                             $isOpen = $dayKey === $defaultOpenDay;
                             ?>
 
@@ -496,50 +536,50 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     </div>
 
                                     <span class="class-count">
-                                        <?php echo count($dayClasses); ?> classes
+                                        <?php echo count($daySessions); ?> sessions
                                     </span>
                                 </button>
 
                                 <div class="day-content">
                                     <div class="class-list">
-                                        <?php foreach ($dayClasses as $class): ?>
-                                            <?php $color = classColor((int)$class['id']); ?>
+                                        <?php foreach ($daySessions as $session): ?>
+                                            <?php $color = classColor((int)$session['class_id']); ?>
 
                                             <a
-                                                href="view.php?class_id=<?php echo e($class['id']); ?>&date=<?php echo e($selectedDate); ?>"
+                                                href="view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($selectedDate); ?>"
                                                 class="class-card"
                                                 style="background:<?php echo $color['bg']; ?>;border-color:<?php echo $color['border']; ?>;"
                                             >
                                                 <div class="class-card-title">
-                                                    <?php echo e($class['class_name']); ?>
+                                                    <?php echo e($session['class_name']); ?>
                                                 </div>
 
                                                 <div class="class-card-code">
-                                                    <?php echo e($class['class_code']); ?>
+                                                    <?php echo e($session['class_code']); ?>
                                                 </div>
 
                                                 <div class="class-detail">
                                                     <span class="class-detail-label">Time</span>
                                                     <span>
-                                                        <?php echo e(substr($class['start_time'], 0, 5)); ?>
+                                                        <?php echo e(substr($session['start_time'], 0, 5)); ?>
                                                         -
-                                                        <?php echo e(substr($class['end_time'], 0, 5)); ?>
+                                                        <?php echo e(substr($session['end_time'], 0, 5)); ?>
                                                     </span>
                                                 </div>
 
                                                 <div class="class-detail">
                                                     <span class="class-detail-label">Teacher</span>
-                                                    <span><?php echo e($class['teacher_name'] ?? '-'); ?></span>
+                                                    <span><?php echo e($session['teacher_name'] ?? '-'); ?></span>
                                                 </div>
 
                                                 <div class="class-detail">
                                                     <span class="class-detail-label">Branch</span>
-                                                    <span><?php echo e($class['branch_name']); ?></span>
+                                                    <span><?php echo e($session['branch_name']); ?></span>
                                                 </div>
 
                                                 <div class="class-card-footer">
                                                     <span class="student-pill">
-                                                        <?php echo e($class['student_count']); ?> students
+                                                        <?php echo e($session['student_count']); ?> students
                                                     </span>
 
                                                     <span class="view-pill">

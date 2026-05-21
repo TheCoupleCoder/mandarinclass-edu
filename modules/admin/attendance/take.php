@@ -16,7 +16,7 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
-$classId = (int)($_GET['class_id'] ?? 0);
+$classSessionId = (int)($_GET['class_session_id'] ?? 0);
 $attendanceDate = $_GET['date'] ?? date('Y-m-d');
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
@@ -30,34 +30,54 @@ if ($isTeacher) {
         die('Teacher profile not found.');
     }
 
-    $classStmt = $pdo->prepare("
-        SELECT c.*, b.branch_name
-        FROM classes c
+    $sessionStmt = $pdo->prepare("
+        SELECT 
+            cs.id AS class_session_id,
+            cs.day_of_week,
+            cs.start_time,
+            cs.end_time,
+            c.id AS class_id,
+            c.class_name,
+            c.class_code,
+            b.branch_name
+        FROM class_sessions cs
+        INNER JOIN classes c ON cs.class_id = c.id
         INNER JOIN branches b ON c.branch_id = b.id
-        WHERE c.id = :class_id
+        WHERE cs.id = :class_session_id
           AND c.teacher_id = :teacher_id
         LIMIT 1
     ");
 
-    $classStmt->execute([
-        'class_id' => $classId,
+    $sessionStmt->execute([
+        'class_session_id' => $classSessionId,
         'teacher_id' => $teacher['id']
     ]);
 } else {
-    $classStmt = $pdo->prepare("
-        SELECT c.*, b.branch_name
-        FROM classes c
+    $sessionStmt = $pdo->prepare("
+        SELECT 
+            cs.id AS class_session_id,
+            cs.day_of_week,
+            cs.start_time,
+            cs.end_time,
+            c.id AS class_id,
+            c.class_name,
+            c.class_code,
+            b.branch_name
+        FROM class_sessions cs
+        INNER JOIN classes c ON cs.class_id = c.id
         INNER JOIN branches b ON c.branch_id = b.id
-        WHERE c.id = :class_id
+        WHERE cs.id = :class_session_id
         LIMIT 1
     ");
 
-    $classStmt->execute(['class_id' => $classId]);
+    $sessionStmt->execute([
+        'class_session_id' => $classSessionId
+    ]);
 }
 
-$class = $classStmt->fetch();
+$session = $sessionStmt->fetch();
 
-if (!$class) {
+if (!$session) {
     redirect('modules/admin/attendance/index.php');
 }
 
@@ -74,12 +94,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $stmt = $pdo->prepare("
             INSERT INTO attendance (
                 class_id,
+                class_session_id,
                 student_id,
                 attendance_date,
                 status,
                 remarks
             ) VALUES (
                 :class_id,
+                :class_session_id,
                 :student_id,
                 :attendance_date,
                 :status,
@@ -93,7 +115,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         foreach ($statuses as $studentId => $status) {
             $stmt->execute([
-                'class_id' => $classId,
+                'class_id' => $session['class_id'],
+                'class_session_id' => $classSessionId,
                 'student_id' => (int)$studentId,
                 'attendance_date' => $attendanceDate,
                 'status' => $status,
@@ -109,9 +132,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-/**
- * Show all students enrolled in this class regardless of student status.
- */
 $studentStmt = $pdo->prepare("
     SELECT 
         s.id AS student_id,
@@ -127,13 +147,15 @@ $studentStmt = $pdo->prepare("
     LEFT JOIN attendance a 
         ON a.student_id = s.id
        AND a.class_id = sc.class_id
+       AND a.class_session_id = :class_session_id
        AND a.attendance_date = :attendance_date
     WHERE sc.class_id = :class_id
     ORDER BY u.full_name ASC
 ");
 
 $studentStmt->execute([
-    'class_id' => $classId,
+    'class_id' => $session['class_id'],
+    'class_session_id' => $classSessionId,
     'attendance_date' => $attendanceDate
 ]);
 
@@ -146,7 +168,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="topbar">
         <h1>Take Attendance</h1>
         <div class="user-info">
-            <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_id=<?php echo e($classId); ?>&date=<?php echo e($attendanceDate); ?>">
+            <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($classSessionId); ?>&date=<?php echo e($attendanceDate); ?>">
                 Back to Attendance Records
             </a>
         </div>
@@ -154,24 +176,25 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <h2><?php echo e($class['class_name']); ?></h2>
+            <h2><?php echo e($session['class_name']); ?></h2>
             <p>
-                <strong>Branch:</strong> <?php echo e($class['branch_name']); ?><br>
-                <strong>Schedule:</strong>
-                <?php echo e($class['day_of_week']); ?>
-                <?php echo e(substr($class['start_time'], 0, 5)); ?>
+                <strong>Class Code:</strong> <?php echo e($session['class_code']); ?><br>
+                <strong>Branch:</strong> <?php echo e($session['branch_name']); ?><br>
+                <strong>Session:</strong>
+                <?php echo e($session['day_of_week']); ?>
+                <?php echo e(substr($session['start_time'], 0, 5)); ?>
                 -
-                <?php echo e(substr($class['end_time'], 0, 5)); ?>
+                <?php echo e(substr($session['end_time'], 0, 5)); ?>
             </p>
 
             <?php if ($success): ?>
-                <div style="background:#e8fff0;color:#087f23;padding:12px;border-radius:8px;margin-bottom:20px;">
+                <div class="alert-success">
                     <?php echo e($success); ?>
                 </div>
             <?php endif; ?>
 
             <form method="get" style="margin-bottom:20px;">
-                <input type="hidden" name="class_id" value="<?php echo e($classId); ?>">
+                <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
                 <label>Attendance Date</label>
                 <input type="date" name="date" value="<?php echo e($attendanceDate); ?>"
                        style="padding:10px;border:1px solid #ddd;border-radius:8px;">
@@ -186,7 +209,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div style="overflow-x:auto;">
                     <table style="width:100%;border-collapse:collapse;">
                         <thead>
-                        <tr style="background:#f4f7fb;">
+                        <tr>
                             <th style="padding:12px;text-align:left;">Student Code</th>
                             <th style="padding:12px;text-align:left;">Student Name</th>
                             <th style="padding:12px;text-align:left;">Student Status</th>
@@ -235,7 +258,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <?php if (!empty($students)): ?>
-                    <button type="submit" style="margin-top:20px;background:#25CBD6;color:white;border:none;padding:12px 20px;border-radius:8px;font-weight:bold;">
+                    <button type="submit" class="primary-btn" style="margin-top:20px;">
                         Save Attendance
                     </button>
                 <?php endif; ?>

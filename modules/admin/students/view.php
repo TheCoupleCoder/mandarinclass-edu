@@ -53,20 +53,25 @@ $branches = $branchStmt->fetchAll();
 
 $classStmt = $pdo->prepare("
     SELECT 
+        c.id,
         c.class_code,
         c.class_name,
-        c.day_of_week,
-        c.start_time,
-        c.end_time,
         b.branch_name,
-        u.full_name AS teacher_name
+        u.full_name AS teacher_name,
+        GROUP_CONCAT(
+            CONCAT(cs.day_of_week, ' ', TIME_FORMAT(cs.start_time, '%H:%i'), '-', TIME_FORMAT(cs.end_time, '%H:%i'))
+            ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
+            SEPARATOR '<br>'
+        ) AS session_summary
     FROM student_classes sc
     INNER JOIN classes c ON sc.class_id = c.id
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT JOIN teachers t ON c.teacher_id = t.id
     LEFT JOIN users u ON t.user_id = u.id
+    LEFT JOIN class_sessions cs ON c.id = cs.class_id AND cs.status = 'ACTIVE'
     WHERE sc.student_id = :student_id
-    ORDER BY c.day_of_week, c.start_time
+    GROUP BY c.id, c.class_code, c.class_name, b.branch_name, u.full_name
+    ORDER BY b.branch_name, c.class_name
 ");
 $classStmt->execute(['student_id' => $id]);
 $classes = $classStmt->fetchAll();
@@ -120,11 +125,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div style="overflow-x:auto;">
                     <table style="width:100%;border-collapse:collapse;">
                         <thead>
-                        <tr style="background:#f4f7fb;">
+                        <tr>
                             <th style="padding:12px;text-align:left;">Class</th>
                             <th style="padding:12px;text-align:left;">Branch</th>
                             <th style="padding:12px;text-align:left;">Teacher</th>
-                            <th style="padding:12px;text-align:left;">Schedule</th>
+                            <th style="padding:12px;text-align:left;">Sessions</th>
                         </tr>
                         </thead>
                         <tbody>
@@ -138,10 +143,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <td style="padding:12px;"><?php echo e($class['branch_name']); ?></td>
                                 <td style="padding:12px;"><?php echo e($class['teacher_name'] ?? '-'); ?></td>
                                 <td style="padding:12px;">
-                                    <?php echo e($class['day_of_week']); ?>
-                                    <?php echo e(substr($class['start_time'], 0, 5)); ?>
-                                    -
-                                    <?php echo e(substr($class['end_time'], 0, 5)); ?>
+                                    <?php echo $class['session_summary'] ?: '<span class="muted-text">No active sessions</span>'; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>
@@ -153,7 +155,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <h3>Remarks</h3>
             <p><?php echo nl2br(e($student['remarks'])); ?></p>
 
-            <a href="edit.php?id=<?php echo e($student['id']); ?>" style="background:#25CBD6;color:white;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold;">
+            <a href="edit.php?id=<?php echo e($student['id']); ?>" class="primary-btn">
                 Edit Student
             </a>
 
