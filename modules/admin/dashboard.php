@@ -7,6 +7,96 @@ if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADM
     redirect('index.php');
 }
 
+require_once __DIR__ . '/../../config/database.php';
+
+$db = new Database();
+$pdo = $db->connect();
+
+$today = date('Y-m-d');
+$todayDay = strtoupper(date('l'));
+
+$totalStudentsStmt = $pdo->query("
+    SELECT COUNT(*) AS total
+    FROM students
+    WHERE status = 'ACTIVE'
+");
+$totalStudents = $totalStudentsStmt->fetch()['total'] ?? 0;
+
+$totalTeachersStmt = $pdo->query("
+    SELECT COUNT(*) AS total
+    FROM teachers
+    WHERE status = 'ACTIVE'
+");
+$totalTeachers = $totalTeachersStmt->fetch()['total'] ?? 0;
+
+$activeClassesStmt = $pdo->query("
+    SELECT COUNT(*) AS total
+    FROM classes
+    WHERE status = 'ACTIVE'
+");
+$activeClasses = $activeClassesStmt->fetch()['total'] ?? 0;
+
+$unpaidBillingStmt = $pdo->query("
+    SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS total
+    FROM student_class_payments
+    WHERE payment_status IN ('UNPAID', 'PARTIAL')
+");
+$unpaidBilling = $unpaidBillingStmt->fetch()['total'] ?? 0;
+
+$todaySessionsStmt = $pdo->prepare("
+    SELECT 
+        cs.id AS class_session_id,
+        cs.start_time,
+        cs.end_time,
+        c.class_name,
+        c.class_code,
+        b.branch_name,
+        u.full_name AS teacher_name,
+        COUNT(sc.student_id) AS student_count
+    FROM class_sessions cs
+    INNER JOIN classes c ON cs.class_id = c.id
+    INNER JOIN branches b ON c.branch_id = b.id
+    LEFT JOIN teachers t ON c.teacher_id = t.id
+    LEFT JOIN users u ON t.user_id = u.id
+    LEFT JOIN student_classes sc ON c.id = sc.class_id
+    WHERE cs.day_of_week = :today_day
+      AND cs.status = 'ACTIVE'
+      AND c.status = 'ACTIVE'
+    GROUP BY 
+        cs.id,
+        cs.start_time,
+        cs.end_time,
+        c.class_name,
+        c.class_code,
+        b.branch_name,
+        u.full_name
+    ORDER BY cs.start_time ASC
+    LIMIT 8
+");
+$todaySessionsStmt->execute([
+    'today_day' => $todayDay
+]);
+$todaySessions = $todaySessionsStmt->fetchAll();
+
+$recentPaymentsStmt = $pdo->query("
+    SELECT 
+        pt.payment_date,
+        pt.amount,
+        pt.payment_method,
+        pt.reference_no,
+        u.full_name AS student_name,
+        s.student_code,
+        c.class_name
+    FROM payment_transactions pt
+    INNER JOIN student_class_payments scp ON pt.student_class_payment_id = scp.id
+    INNER JOIN students s ON scp.student_id = s.id
+    INNER JOIN users u ON s.user_id = u.id
+    INNER JOIN classes c ON scp.class_id = c.id
+    ORDER BY pt.payment_date DESC, pt.id DESC
+    LIMIT 8
+");
+$recentPayments = $recentPaymentsStmt->fetchAll();
+
 require_once __DIR__ . '/../../includes/sidebar.php';
 ?>
 
@@ -24,28 +114,133 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         <div class="dashboard-grid">
             <div class="dashboard-card">
                 <h3>Total Students</h3>
-                <div class="number">0</div>
+                <div class="number"><?php echo e($totalStudents); ?></div>
             </div>
 
             <div class="dashboard-card">
                 <h3>Total Teachers</h3>
-                <div class="number">0</div>
+                <div class="number"><?php echo e($totalTeachers); ?></div>
             </div>
 
             <div class="dashboard-card">
                 <h3>Active Classes</h3>
-                <div class="number">0</div>
+                <div class="number"><?php echo e($activeClasses); ?></div>
             </div>
 
             <div class="dashboard-card">
-                <h3>Pending Payments</h3>
-                <div class="number">0</div>
+                <h3>Unpaid Billing</h3>
+                <div class="number">RM<?php echo number_format((float)$unpaidBilling, 2); ?></div>
             </div>
         </div>
 
         <div class="content-card">
-            <h2>System Overview</h2>
-            <p>This dashboard will show student, teacher, class, attendance, billing, and report summaries.</p>
+            <div class="page-title-row">
+                <div>
+                    <h2>Today’s Sessions</h2>
+                    <p class="muted-text">
+                        <?php echo e($today); ?>, <?php echo e($todayDay); ?>
+                    </p>
+                </div>
+
+                <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="primary-btn">
+                    Go to Attendance
+                </a>
+            </div>
+
+            <div style="overflow-x:auto;">
+                <table style="width:100%;border-collapse:collapse;">
+                    <thead>
+                    <tr>
+                        <th style="padding:12px;text-align:left;">Time</th>
+                        <th style="padding:12px;text-align:left;">Class</th>
+                        <th style="padding:12px;text-align:left;">Branch</th>
+                        <th style="padding:12px;text-align:left;">Teacher</th>
+                        <th style="padding:12px;text-align:left;">Students</th>
+                        <th style="padding:12px;text-align:left;">Action</th>
+                    </tr>
+                    </thead>
+
+                    <tbody>
+                    <?php if (empty($todaySessions)): ?>
+                        <tr>
+                            <td colspan="6" style="padding:14px;">No sessions scheduled today.</td>
+                        </tr>
+                    <?php endif; ?>
+
+                    <?php foreach ($todaySessions as $session): ?>
+                        <tr style="border-bottom:1px solid #eee;">
+                            <td style="padding:12px;">
+                                <?php echo e(substr($session['start_time'], 0, 5)); ?>
+                                -
+                                <?php echo e(substr($session['end_time'], 0, 5)); ?>
+                            </td>
+                            <td style="padding:12px;">
+                                <?php echo e($session['class_name']); ?><br>
+                                <small><?php echo e($session['class_code']); ?></small>
+                            </td>
+                            <td style="padding:12px;"><?php echo e($session['branch_name']); ?></td>
+                            <td style="padding:12px;"><?php echo e($session['teacher_name'] ?? '-'); ?></td>
+                            <td style="padding:12px;"><?php echo e($session['student_count']); ?></td>
+                            <td style="padding:12px;">
+                                <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">
+                                    View Attendance
+                                </a>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="content-card">
+            <div class="page-title-row">
+                <div>
+                    <h2>Recent Payments</h2>
+                    <p class="muted-text">Latest payment transactions recorded.</p>
+                </div>
+
+                <a href="<?php echo BASE_URL; ?>/modules/admin/billing/transactions.php" class="primary-btn">
+                    View Transactions
+                </a>
+            </div>
+
+            <div style="overflow-x:auto;">
+                <table style="width:100%;border-collapse:collapse;">
+                    <thead>
+                    <tr>
+                        <th style="padding:12px;text-align:left;">Date</th>
+                        <th style="padding:12px;text-align:left;">Student</th>
+                        <th style="padding:12px;text-align:left;">Class</th>
+                        <th style="padding:12px;text-align:left;">Amount</th>
+                        <th style="padding:12px;text-align:left;">Method</th>
+                        <th style="padding:12px;text-align:left;">Reference</th>
+                    </tr>
+                    </thead>
+
+                    <tbody>
+                    <?php if (empty($recentPayments)): ?>
+                        <tr>
+                            <td colspan="6" style="padding:14px;">No recent payments found.</td>
+                        </tr>
+                    <?php endif; ?>
+
+                    <?php foreach ($recentPayments as $payment): ?>
+                        <tr style="border-bottom:1px solid #eee;">
+                            <td style="padding:12px;"><?php echo e($payment['payment_date']); ?></td>
+                            <td style="padding:12px;">
+                                <?php echo e($payment['student_name']); ?><br>
+                                <small><?php echo e($payment['student_code']); ?></small>
+                            </td>
+                            <td style="padding:12px;"><?php echo e($payment['class_name']); ?></td>
+                            <td style="padding:12px;">RM<?php echo number_format((float)$payment['amount'], 2); ?></td>
+                            <td style="padding:12px;"><?php echo e($payment['payment_method']); ?></td>
+                            <td style="padding:12px;"><?php echo e($payment['reference_no']); ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
         </div>
     </div>
 
