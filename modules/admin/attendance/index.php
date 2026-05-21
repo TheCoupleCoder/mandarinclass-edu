@@ -39,6 +39,28 @@ function classColor($classId)
     return $colors[$classId % count($colors)];
 }
 
+function getSessionDateForSelectedWeek(string $selectedDate, string $dayOfWeek): string
+{
+    $dayMap = [
+        'MONDAY' => 1,
+        'TUESDAY' => 2,
+        'WEDNESDAY' => 3,
+        'THURSDAY' => 4,
+        'FRIDAY' => 5,
+        'SATURDAY' => 6,
+        'SUNDAY' => 7
+    ];
+
+    $selectedTimestamp = strtotime($selectedDate);
+    $selectedDayNumber = (int)date('N', $selectedTimestamp);
+
+    $mondayTimestamp = strtotime('-' . ($selectedDayNumber - 1) . ' days', $selectedTimestamp);
+
+    $targetOffset = $dayMap[$dayOfWeek] - 1;
+
+    return date('Y-m-d', strtotime('+' . $targetOffset . ' days', $mondayTimestamp));
+}
+
 if ($isTeacher) {
     $stmt = $pdo->prepare("
         SELECT id 
@@ -623,28 +645,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         document.querySelectorAll('[data-day-section]').forEach(function (section) {
             section.classList.remove('open');
         });
-    }
-
-    function getSessionDateForSelectedWeek(string $selectedDate, string $dayOfWeek): string
-    {
-        $dayMap = [
-            'MONDAY' => 1,
-            'TUESDAY' => 2,
-            'WEDNESDAY' => 3,
-            'THURSDAY' => 4,
-            'FRIDAY' => 5,
-            'SATURDAY' => 6,
-            'SUNDAY' => 7
-        ];
-
-        $selectedTimestamp = strtotime($selectedDate);
-        $selectedDayNumber = (int)date('N', $selectedTimestamp);
-
-        $mondayTimestamp = strtotime('-' . ($selectedDayNumber - 1) . ' days', $selectedTimestamp);
-
-        $targetOffset = $dayMap[$dayOfWeek] - 1;
-
-        return date('Y-m-d', strtotime('+' . $targetOffset . ' days', $mondayTimestamp));
     }
 </script>
 
