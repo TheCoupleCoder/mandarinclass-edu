@@ -32,7 +32,17 @@ function login_user(string $usernameOrEmail, string $password): array
     $pdo = $db->connect();
 
     $sql = "
-        SELECT *
+        SELECT 
+            id,
+            username,
+            email,
+            password_hash,
+            full_name,
+            role,
+            status,
+            last_login,
+            failed_login_attempts,
+            locked_until
         FROM users
         WHERE username = :username
            OR email = :email
