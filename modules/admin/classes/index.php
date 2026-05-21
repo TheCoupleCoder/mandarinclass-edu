@@ -37,7 +37,11 @@ if ($search !== '') {
     $params['search'] = '%' . $search . '%';
 }
 
-$sql .= " ORDER BY c.day_of_week, c.start_time";
+$sql .= "
+    ORDER BY 
+        FIELD(c.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
+        c.start_time
+";
 
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
@@ -87,6 +91,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th style="padding:12px;text-align:left;">Teacher</th>
                         <th style="padding:12px;text-align:left;">Day</th>
                         <th style="padding:12px;text-align:left;">Time</th>
+                        <th style="padding:12px;text-align:left;">Fee</th>
                         <th style="padding:12px;text-align:left;">Status</th>
                         <th style="padding:12px;text-align:left;">Action</th>
                     </tr>
@@ -95,7 +100,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($classes)): ?>
                         <tr>
-                            <td colspan="8" style="padding:14px;">No classes found.</td>
+                            <td colspan="9" style="padding:14px;">No classes found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -110,6 +115,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <?php echo e(substr($class['start_time'], 0, 5)); ?>
                                 -
                                 <?php echo e(substr($class['end_time'], 0, 5)); ?>
+                            </td>
+                            <td style="padding:12px;">
+                                RM<?php echo number_format((float)$class['fee_amount'], 2); ?>
+                                <br>
+                                <small><?php echo e($class['fee_type']); ?></small>
                             </td>
                             <td style="padding:12px;"><?php echo e($class['status']); ?></td>
                             <td style="padding:12px;">

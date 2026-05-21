@@ -50,12 +50,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $dayOfWeek = $_POST['day_of_week'] ?? '';
     $startTime = $_POST['start_time'] ?? '';
     $endTime = $_POST['end_time'] ?? '';
+    $feeType = $_POST['fee_type'] ?? 'MONTHLY';
+    $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
     $status = $_POST['status'] ?? 'ACTIVE';
 
     if ($classCode === '' || $className === '' || $branchId <= 0 || $dayOfWeek === '' || $startTime === '' || $endTime === '') {
         $error = 'Please fill in all required fields.';
     } elseif ($startTime >= $endTime) {
         $error = 'End time must be later than start time.';
+    } elseif (!in_array($feeType, ['DAILY', 'WEEKLY', 'MONTHLY'])) {
+        $error = 'Invalid fee type.';
+    } elseif ($feeAmount < 0) {
+        $error = 'Fee amount cannot be negative.';
     } else {
         try {
             $stmt = $pdo->prepare("
@@ -68,6 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     day_of_week = :day_of_week,
                     start_time = :start_time,
                     end_time = :end_time,
+                    fee_type = :fee_type,
+                    fee_amount = :fee_amount,
                     status = :status
                 WHERE id = :id
             ");
@@ -80,6 +88,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'day_of_week' => $dayOfWeek,
                 'start_time' => $startTime,
                 'end_time' => $endTime,
+                'fee_type' => $feeType,
+                'fee_amount' => $feeAmount,
                 'status' => $status,
                 'id' => $id
             ]);
@@ -108,6 +118,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
 
             <form method="post">
+                <h3>Class Information</h3>
+
                 <label>Class Code *</label>
                 <input name="class_code" value="<?php echo e($class['class_code']); ?>" required
                        style="width:100%;padding:10px;margin-bottom:12px;">
@@ -126,7 +138,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
 
                 <label>Teacher</label>
-                <select name="teacher_id" style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="teacher_id" style="width:100%;padding:10px;margin-bottom:20px;">
                     <option value="">-- No Teacher Assigned --</option>
                     <?php foreach ($teachers as $teacher): ?>
                         <option value="<?php echo e($teacher['id']); ?>" <?php echo $class['teacher_id'] == $teacher['id'] ? 'selected' : ''; ?>>
@@ -134,6 +146,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </option>
                     <?php endforeach; ?>
                 </select>
+
+                <h3>Schedule</h3>
 
                 <label>Day of Week *</label>
                 <select name="day_of_week" required style="width:100%;padding:10px;margin-bottom:12px;">
@@ -150,7 +164,22 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>End Time *</label>
                 <input type="time" name="end_time" value="<?php echo e(substr($class['end_time'], 0, 5)); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       style="width:100%;padding:10px;margin-bottom:20px;">
+
+                <h3>Tuition Fee</h3>
+
+                <label>Fee Type *</label>
+                <select name="fee_type" required style="width:100%;padding:10px;margin-bottom:12px;">
+                    <option value="DAILY" <?php echo $class['fee_type'] === 'DAILY' ? 'selected' : ''; ?>>Daily</option>
+                    <option value="WEEKLY" <?php echo $class['fee_type'] === 'WEEKLY' ? 'selected' : ''; ?>>Weekly</option>
+                    <option value="MONTHLY" <?php echo $class['fee_type'] === 'MONTHLY' ? 'selected' : ''; ?>>Monthly</option>
+                </select>
+
+                <label>Fee Amount (RM) *</label>
+                <input type="number" step="0.01" min="0" name="fee_amount"
+                       value="<?php echo e(number_format((float)$class['fee_amount'], 2, '.', '')); ?>"
+                       required
+                       style="width:100%;padding:10px;margin-bottom:20px;">
 
                 <label>Status</label>
                 <select name="status" style="width:100%;padding:10px;margin-bottom:20px;">

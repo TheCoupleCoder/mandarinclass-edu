@@ -40,11 +40,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $dayOfWeek = $_POST['day_of_week'] ?? '';
     $startTime = $_POST['start_time'] ?? '';
     $endTime = $_POST['end_time'] ?? '';
+    $feeType = $_POST['fee_type'] ?? 'MONTHLY';
+    $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
 
     if ($classCode === '' || $className === '' || $branchId <= 0 || $dayOfWeek === '' || $startTime === '' || $endTime === '') {
         $error = 'Please fill in all required fields.';
     } elseif ($startTime >= $endTime) {
         $error = 'End time must be later than start time.';
+    } elseif (!in_array($feeType, ['DAILY', 'WEEKLY', 'MONTHLY'])) {
+        $error = 'Invalid fee type.';
+    } elseif ($feeAmount < 0) {
+        $error = 'Fee amount cannot be negative.';
     } else {
         try {
             $stmt = $pdo->prepare("
@@ -56,6 +62,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     day_of_week,
                     start_time,
                     end_time,
+                    fee_type,
+                    fee_amount,
                     status
                 ) VALUES (
                     :class_code,
@@ -65,6 +73,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     :day_of_week,
                     :start_time,
                     :end_time,
+                    :fee_type,
+                    :fee_amount,
                     'ACTIVE'
                 )
             ");
@@ -76,7 +86,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'teacher_id' => $teacherId,
                 'day_of_week' => $dayOfWeek,
                 'start_time' => $startTime,
-                'end_time' => $endTime
+                'end_time' => $endTime,
+                'fee_type' => $feeType,
+                'fee_amount' => $feeAmount
             ]);
 
             redirect('modules/admin/classes/index.php');
@@ -103,6 +115,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
 
             <form method="post">
+                <h3>Class Information</h3>
+
                 <label>Class Code *</label>
                 <input name="class_code" required placeholder="e.g. CLS001"
                        style="width:100%;padding:10px;margin-bottom:12px;">
@@ -122,7 +136,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
 
                 <label>Teacher</label>
-                <select name="teacher_id" style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="teacher_id" style="width:100%;padding:10px;margin-bottom:20px;">
                     <option value="">-- No Teacher Assigned --</option>
                     <?php foreach ($teachers as $teacher): ?>
                         <option value="<?php echo e($teacher['id']); ?>">
@@ -130,6 +144,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </option>
                     <?php endforeach; ?>
                 </select>
+
+                <h3>Schedule</h3>
 
                 <label>Day of Week *</label>
                 <select name="day_of_week" required style="width:100%;padding:10px;margin-bottom:12px;">
@@ -144,6 +160,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>End Time *</label>
                 <input type="time" name="end_time" required style="width:100%;padding:10px;margin-bottom:20px;">
+
+                <h3>Tuition Fee</h3>
+
+                <label>Fee Type *</label>
+                <select name="fee_type" required style="width:100%;padding:10px;margin-bottom:12px;">
+                    <option value="DAILY">Daily</option>
+                    <option value="WEEKLY">Weekly</option>
+                    <option value="MONTHLY" selected>Monthly</option>
+                </select>
+
+                <label>Fee Amount (RM) *</label>
+                <input type="number" step="0.01" min="0" name="fee_amount" value="0.00" required
+                       style="width:100%;padding:10px;margin-bottom:20px;">
 
                 <button type="submit" style="background:#25CBD6;color:white;border:none;padding:12px 20px;border-radius:8px;font-weight:bold;">
                     Save Class
