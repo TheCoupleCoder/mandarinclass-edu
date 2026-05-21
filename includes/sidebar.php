@@ -31,7 +31,8 @@ $currentPage = basename($_SERVER['PHP_SELF']);
             <li><a href="#">My Classes</a></li>
             <li><a href="#">Payment History</a></li>
         <?php endif; ?>
-
+        <li><a href="<?php echo BASE_URL; ?>/modules/account/profile.php">My Profile</a></li>
+        <li><a href="<?php echo BASE_URL; ?>/modules/account/change-password.php">Change Password</a></li>
         <li><a href="<?php echo BASE_URL; ?>/logout.php">Logout</a></li>
     </ul>
 </aside>
