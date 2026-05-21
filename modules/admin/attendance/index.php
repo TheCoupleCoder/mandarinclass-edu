@@ -19,154 +19,20 @@ $pdo = $db->connect();
 $isTeacher = current_user_role() === ROLE_TEACHER;
 $teacherId = null;
 
-if ($isTeacher) {
-    $stmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
-    $stmt->execute(['user_id' => $_SESSION['user_id']]);
-    $teacher = $stmt->fetch();
-
-    if (!$teacher) {
-        die('Teacher profile not found.');
-    }
-
-    $teacherId = $teacher['id'];
-
-    $branchStmt = $pdo->prepare("
-        SELECT DISTINCT 
-            b.id,
-            b.branch_name,
-            b.branch_code
-        FROM branches b
-        INNER JOIN classes c ON b.id = c.branch_id
-        WHERE c.teacher_id = :teacher_id
-          AND c.status = 'ACTIVE'
-          AND b.status = 'ACTIVE'
-        ORDER BY b.branch_name
-    ");
-    $branchStmt->execute(['teacher_id' => $teacherId]);
-} else {
-    $branchStmt = $pdo->query("
-        SELECT DISTINCT 
-            b.id,
-            b.branch_name,
-            b.branch_code
-        FROM branches b
-        INNER JOIN classes c ON b.id = c.branch_id
-        WHERE c.status = 'ACTIVE'
-          AND b.status = 'ACTIVE'
-        ORDER BY b.branch_name
-    ");
-}
-
-$branches = $branchStmt->fetchAll();
-
-$selectedBranchId = (int)($_GET['branch_id'] ?? 0);
-
-if ($selectedBranchId === 0 && !empty($branches)) {
-    $selectedBranchId = (int)$branches[0]['id'];
-}
-
-$selectedBranch = null;
-
-foreach ($branches as $branch) {
-    if ((int)$branch['id'] === $selectedBranchId) {
-        $selectedBranch = $branch;
-        break;
-    }
-}
-
-$classes = [];
-
-if ($selectedBranch) {
-    if ($isTeacher) {
-        $stmt = $pdo->prepare("
-            SELECT 
-                c.*,
-                b.branch_name,
-                b.branch_code,
-                u.full_name AS teacher_name
-            FROM classes c
-            INNER JOIN branches b ON c.branch_id = b.id
-            LEFT JOIN teachers t ON c.teacher_id = t.id
-            LEFT JOIN users u ON t.user_id = u.id
-            WHERE c.teacher_id = :teacher_id
-              AND c.branch_id = :branch_id
-              AND c.status = 'ACTIVE'
-            ORDER BY c.day_of_week, c.start_time
-        ");
-        $stmt->execute([
-            'teacher_id' => $teacherId,
-            'branch_id' => $selectedBranchId
-        ]);
-    } else {
-        $stmt = $pdo->prepare("
-            SELECT 
-                c.*,
-                b.branch_name,
-                b.branch_code,
-                u.full_name AS teacher_name
-            FROM classes c
-            INNER JOIN branches b ON c.branch_id = b.id
-            LEFT JOIN teachers t ON c.teacher_id = t.id
-            LEFT JOIN users u ON t.user_id = u.id
-            WHERE c.branch_id = :branch_id
-              AND c.status = 'ACTIVE'
-            ORDER BY c.day_of_week, c.start_time
-        ");
-        $stmt->execute(['branch_id' => $selectedBranchId]);
-    }
-
-    $classes = $stmt->fetchAll();
-}
-
-$days = [
-    'MONDAY',
-    'TUESDAY',
-    'WEDNESDAY',
-    'THURSDAY',
-    'FRIDAY',
-    'SATURDAY',
-    'SUNDAY'
-];
-
-$dayLabels = [
-    'MONDAY' => 'Mon',
-    'TUESDAY' => 'Tue',
-    'WEDNESDAY' => 'Wed',
-    'THURSDAY' => 'Thu',
-    'FRIDAY' => 'Fri',
-    'SATURDAY' => 'Sat',
-    'SUNDAY' => 'Sun'
-];
-
-$hourHeight = 85;
-
-$calendarStartHour = 8;
-$calendarEndHour = 22;
-
-if (!empty($classes)) {
-    $minStart = 24;
-    $maxEnd = 0;
-
-    foreach ($classes as $class) {
-        $startHour = (int)substr($class['start_time'], 0, 2);
-        $endHour = (int)substr($class['end_time'], 0, 2);
-
-        $minStart = min($minStart, $startHour);
-        $maxEnd = max($maxEnd, $endHour + 1);
-    }
-
-    $calendarStartHour = max(0, $minStart);
-    $calendarEndHour = min(24, max($maxEnd, $calendarStartHour + 1));
+function timeToMinutes($time)
+{
+    $parts = explode(':', $time);
+    return ((int)$parts[0] * 60) + (int)$parts[1];
 }
 
 function classColor($classId)
 {
     $colors = [
-        ['bg' => '#DDF6F9', 'border' => '#25CBD6'],
-        ['bg' => '#E8F5E9', 'border' => '#66BB6A'],
-        ['bg' => '#FFF3E0', 'border' => '#FFA726'],
-        ['bg' => '#F3E5F5', 'border' => '#AB47BC'],
+        ['bg' => '#FFF4DF', 'border' => '#FFA726'],
         ['bg' => '#E3F2FD', 'border' => '#42A5F5'],
+        ['bg' => '#E8F5E9', 'border' => '#66BB6A'],
+        ['bg' => '#F3E5F5', 'border' => '#AB47BC'],
+        ['bg' => '#DDF6F9', 'border' => '#25CBD6'],
         ['bg' => '#FCE4EC', 'border' => '#EC407A'],
         ['bg' => '#F1F8E9', 'border' => '#9CCC65'],
         ['bg' => '#E0F7FA', 'border' => '#26C6DA'],
@@ -177,16 +43,10 @@ function classColor($classId)
     return $colors[$classId % count($colors)];
 }
 
-function timeToMinutes($time)
-{
-    $parts = explode(':', $time);
-    return ((int)$parts[0] * 60) + (int)$parts[1];
-}
-
 function calculateOverlapLayout($classes)
 {
     usort($classes, function ($a, $b) {
-        return strcmp($a['start_time'], $b['start_time']);
+        return timeToMinutes($a['start_time']) - timeToMinutes($b['start_time']);
     });
 
     $groups = [];
@@ -260,6 +120,155 @@ function calculateOverlapLayout($classes)
     return $layout;
 }
 
+if ($isTeacher) {
+    $stmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
+    $stmt->execute(['user_id' => $_SESSION['user_id']]);
+    $teacher = $stmt->fetch();
+
+    if (!$teacher) {
+        die('Teacher profile not found.');
+    }
+
+    $teacherId = $teacher['id'];
+
+    $branchStmt = $pdo->prepare("
+        SELECT DISTINCT 
+            b.id,
+            b.branch_name,
+            b.branch_code
+        FROM branches b
+        INNER JOIN classes c ON b.id = c.branch_id
+        WHERE c.teacher_id = :teacher_id
+          AND c.status = 'ACTIVE'
+          AND b.status = 'ACTIVE'
+        ORDER BY b.branch_name
+    ");
+
+    $branchStmt->execute([
+        'teacher_id' => $teacherId
+    ]);
+} else {
+    $branchStmt = $pdo->query("
+        SELECT DISTINCT 
+            b.id,
+            b.branch_name,
+            b.branch_code
+        FROM branches b
+        INNER JOIN classes c ON b.id = c.branch_id
+        WHERE c.status = 'ACTIVE'
+          AND b.status = 'ACTIVE'
+        ORDER BY b.branch_name
+    ");
+}
+
+$branches = $branchStmt->fetchAll();
+
+$selectedBranchId = (int)($_GET['branch_id'] ?? 0);
+
+if ($selectedBranchId === 0 && !empty($branches)) {
+    $selectedBranchId = (int)$branches[0]['id'];
+}
+
+$selectedBranch = null;
+
+foreach ($branches as $branch) {
+    if ((int)$branch['id'] === $selectedBranchId) {
+        $selectedBranch = $branch;
+        break;
+    }
+}
+
+$classes = [];
+
+if ($selectedBranch) {
+    if ($isTeacher) {
+        $stmt = $pdo->prepare("
+            SELECT 
+                c.*,
+                b.branch_name,
+                b.branch_code,
+                u.full_name AS teacher_name
+            FROM classes c
+            INNER JOIN branches b ON c.branch_id = b.id
+            LEFT JOIN teachers t ON c.teacher_id = t.id
+            LEFT JOIN users u ON t.user_id = u.id
+            WHERE c.teacher_id = :teacher_id
+              AND c.branch_id = :branch_id
+              AND c.status = 'ACTIVE'
+            ORDER BY c.day_of_week, c.start_time
+        ");
+
+        $stmt->execute([
+            'teacher_id' => $teacherId,
+            'branch_id' => $selectedBranchId
+        ]);
+    } else {
+        $stmt = $pdo->prepare("
+            SELECT 
+                c.*,
+                b.branch_name,
+                b.branch_code,
+                u.full_name AS teacher_name
+            FROM classes c
+            INNER JOIN branches b ON c.branch_id = b.id
+            LEFT JOIN teachers t ON c.teacher_id = t.id
+            LEFT JOIN users u ON t.user_id = u.id
+            WHERE c.branch_id = :branch_id
+              AND c.status = 'ACTIVE'
+            ORDER BY c.day_of_week, c.start_time
+        ");
+
+        $stmt->execute([
+            'branch_id' => $selectedBranchId
+        ]);
+    }
+
+    $classes = $stmt->fetchAll();
+}
+
+$days = [
+    'MONDAY',
+    'TUESDAY',
+    'WEDNESDAY',
+    'THURSDAY',
+    'FRIDAY',
+    'SATURDAY',
+    'SUNDAY'
+];
+
+$dayLabels = [
+    'MONDAY' => 'Mon',
+    'TUESDAY' => 'Tue',
+    'WEDNESDAY' => 'Wed',
+    'THURSDAY' => 'Thu',
+    'FRIDAY' => 'Fri',
+    'SATURDAY' => 'Sat',
+    'SUNDAY' => 'Sun'
+];
+
+$hourHeight = 80;
+$calendarStartHour = 8;
+$calendarEndHour = 22;
+
+if (!empty($classes)) {
+    $minStartMinutes = 24 * 60;
+    $maxEndMinutes = 0;
+
+    foreach ($classes as $class) {
+        $minStartMinutes = min($minStartMinutes, timeToMinutes($class['start_time']));
+        $maxEndMinutes = max($maxEndMinutes, timeToMinutes($class['end_time']));
+    }
+
+    $calendarStartHour = max(0, (int)floor($minStartMinutes / 60));
+    $calendarEndHour = min(24, (int)ceil($maxEndMinutes / 60));
+
+    if ($calendarEndHour <= $calendarStartHour) {
+        $calendarEndHour = $calendarStartHour + 1;
+    }
+}
+
+$totalCalendarHeight = ($calendarEndHour - $calendarStartHour) * $hourHeight;
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -299,7 +308,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         min-width: 1250px;
         display: grid;
         grid-template-columns: 80px repeat(7, 1fr);
-        position: relative;
     }
 
     .calendar-header {
@@ -312,24 +320,47 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     }
 
     .time-column {
+        position: relative;
+        height: <?php echo $totalCalendarHeight; ?>px;
         border-right: 1px solid #e5e7eb;
         background: #fafafa;
-        position: relative;
     }
 
     .time-label {
-        height: 70px;
-        padding: 8px;
+        position: absolute;
+        left: 10px;
+        transform: translateY(-50%);
         font-size: 12px;
         color: #52616b;
-        border-bottom: 1px solid #f0f0f0;
     }
 
     .day-column {
         position: relative;
+        height: <?php echo $totalCalendarHeight; ?>px;
         border-right: 1px solid #e5e7eb;
-        background-image: linear-gradient(to bottom, transparent 69px, #f0f0f0 70px);
-        background-size: 100% 70px;
+        background:
+            repeating-linear-gradient(
+                to bottom,
+                #ffffff 0,
+                #ffffff <?php echo ($hourHeight / 2) - 1; ?>px,
+                #f1f3f5 <?php echo ($hourHeight / 2); ?>px
+            );
+    }
+
+    .day-column::before,
+    .time-column::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background:
+            repeating-linear-gradient(
+                to bottom,
+                transparent 0,
+                transparent <?php echo $hourHeight - 1; ?>px,
+                #e5e7eb <?php echo $hourHeight; ?>px
+            );
+        pointer-events: none;
+        z-index: 1;
     }
 
     .class-block {
@@ -337,10 +368,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         border-left: 5px solid;
         border-radius: 12px;
         padding: 10px 12px;
-        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.10);
         overflow: hidden;
         font-size: 12px;
-        z-index: 2;
+        z-index: 3;
         cursor: pointer;
         transition: all 0.2s ease;
         text-decoration: none;
@@ -350,7 +381,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     .class-block:hover {
         transform: translateY(-2px);
-        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12);
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.14);
         text-decoration: none;
         color: inherit;
     }
@@ -359,37 +390,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         font-weight: 700;
         color: #102a43;
         font-size: 13px;
+        margin-bottom: 5px;
+        line-height: 1.25;
+    }
+
+    .class-meta {
+        color: #52616b;
         margin-bottom: 4px;
         line-height: 1.3;
-    }
-
-    .class-meta {
-        color: #52616b;
-        margin-bottom: 3px;
-        line-height: 1.35;
         font-size: 12px;
-    }
-
-    .class-title {
-        font-weight: bold;
-        color: #102a43;
-        font-size: 13px;
-        margin-bottom: 4px;
-    }
-
-    .class-meta {
-        color: #52616b;
-        margin-bottom: 3px;
-    }
-
-    .class-actions {
-        margin-top: 7px;
-    }
-
-    .class-actions a {
-        color: #006d77;
-        font-weight: bold;
-        text-decoration: none;
     }
 </style>
 
@@ -441,9 +450,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             </div>
                         <?php endforeach; ?>
 
-                        <div class="time-column" style="height:<?php echo ($calendarEndHour - $calendarStartHour) * $hourHeight; ?>px;">
-                            <?php for ($hour = $calendarStartHour; $hour < $calendarEndHour; $hour++): ?>
-                                <div class="time-label">
+                        <div class="time-column">
+                            <?php for ($hour = $calendarStartHour; $hour <= $calendarEndHour; $hour++): ?>
+                                <?php
+                                $top = ($hour - $calendarStartHour) * $hourHeight;
+                                ?>
+                                <div class="time-label" style="top: <?php echo $top; ?>px;">
                                     <?php echo sprintf('%02d:00', $hour); ?>
                                 </div>
                             <?php endfor; ?>
@@ -458,11 +470,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             $layout = calculateOverlapLayout($dayClasses);
                             ?>
 
-                            <div class="day-column" style="height:<?php echo ($calendarEndHour - $calendarStartHour) * $hourHeight; ?>px;">
+                            <div class="day-column">
                                 <?php foreach ($dayClasses as $class): ?>
                                     <?php
                                     $startMinutes = timeToMinutes($class['start_time']);
                                     $endMinutes = timeToMinutes($class['end_time']);
+
                                     $calendarStartMinutes = $calendarStartHour * 60;
 
                                     $top = (($startMinutes - $calendarStartMinutes) / 60) * $hourHeight;
@@ -476,8 +489,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                                     $color = classColor((int)$class['id']);
 
-                                    // Ensure enough height for content
-                                    $displayHeight = max($height - 6, 90);
+                                    $displayHeight = max($height - 6, 55);
                                     ?>
 
                                     <a
