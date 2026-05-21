@@ -21,6 +21,28 @@ $attendanceDate = $_GET['date'] ?? date('Y-m-d');
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
 
+function getSessionDateForSelectedWeek(string $selectedDate, string $dayOfWeek): string
+{
+    $dayMap = [
+        'MONDAY' => 1,
+        'TUESDAY' => 2,
+        'WEDNESDAY' => 3,
+        'THURSDAY' => 4,
+        'FRIDAY' => 5,
+        'SATURDAY' => 6,
+        'SUNDAY' => 7
+    ];
+
+    $selectedTimestamp = strtotime($selectedDate);
+    $selectedDayNumber = (int)date('N', $selectedTimestamp);
+
+    $mondayTimestamp = strtotime('-' . ($selectedDayNumber - 1) . ' days', $selectedTimestamp);
+
+    $targetOffset = $dayMap[$dayOfWeek] - 1;
+
+    return date('Y-m-d', strtotime('+' . $targetOffset . ' days', $mondayTimestamp));
+}
+
 if ($isTeacher) {
     $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
     $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
@@ -81,17 +103,7 @@ if (!$session) {
     redirect('modules/admin/attendance/index.php');
 }
 
-$dateDayOfWeek = strtoupper(date('l', strtotime($attendanceDate)));
-
-if ($dateDayOfWeek !== $session['day_of_week']) {
-    die(
-        'Invalid attendance date. This session is on ' .
-        e($session['day_of_week']) .
-        ', but selected date is ' .
-        e($attendanceDate) .
-        ' (' . e($dateDayOfWeek) . ').'
-    );
-}
+$attendanceDate = getSessionDateForSelectedWeek($attendanceDate, $session['day_of_week']);
 
 $stmt = $pdo->prepare("
     SELECT 
