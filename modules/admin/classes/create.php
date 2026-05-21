@@ -103,19 +103,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $firstSession = $sessions[0];
 
-            /*
-             * We still populate old day_of_week/start_time/end_time columns
-             * for backward compatibility while other modules are being upgraded.
-             */
             $stmt = $pdo->prepare("
                 INSERT INTO classes (
                     class_code,
                     class_name,
                     branch_id,
                     teacher_id,
-                    day_of_week,
-                    start_time,
-                    end_time,
                     fee_type,
                     fee_amount,
                     status
@@ -124,9 +117,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     :class_name,
                     :branch_id,
                     :teacher_id,
-                    :day_of_week,
-                    :start_time,
-                    :end_time,
                     :fee_type,
                     :fee_amount,
                     'ACTIVE'
@@ -138,9 +128,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'class_name' => $className,
                 'branch_id' => $branchId,
                 'teacher_id' => $teacherId,
-                'day_of_week' => $firstSession['day_of_week'],
-                'start_time' => $firstSession['start_time'],
-                'end_time' => $firstSession['end_time'],
                 'fee_type' => $feeType,
                 'fee_amount' => $feeAmount
             ]);

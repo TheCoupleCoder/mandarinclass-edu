@@ -34,9 +34,9 @@ $classSessions = $sessionsStmt->fetchAll();
 
 if (empty($classSessions)) {
     $classSessions[] = [
-        'day_of_week' => $class['day_of_week'],
-        'start_time' => $class['start_time'],
-        'end_time' => $class['end_time']
+        'day_of_week' => '',
+        'start_time' => '',
+        'end_time' => ''
     ];
 }
 
@@ -142,9 +142,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     class_name = :class_name,
                     branch_id = :branch_id,
                     teacher_id = :teacher_id,
-                    day_of_week = :day_of_week,
-                    start_time = :start_time,
-                    end_time = :end_time,
                     fee_type = :fee_type,
                     fee_amount = :fee_amount,
                     status = :status
@@ -156,9 +153,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'class_name' => $className,
                 'branch_id' => $branchId,
                 'teacher_id' => $teacherId,
-                'day_of_week' => $firstSession['day_of_week'],
-                'start_time' => $firstSession['start_time'],
-                'end_time' => $firstSession['end_time'],
                 'fee_type' => $feeType,
                 'fee_amount' => $feeAmount,
                 'status' => $status,
