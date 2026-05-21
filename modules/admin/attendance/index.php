@@ -1,5 +1,5 @@
 <?php
-$pageTitle = 'Attendance Management';
+$pageTitle = 'Attendance Calendar';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
@@ -63,12 +63,60 @@ if ($isTeacher) {
 
 $classes = $stmt->fetchAll();
 
+$days = [
+    'MONDAY',
+    'TUESDAY',
+    'WEDNESDAY',
+    'THURSDAY',
+    'FRIDAY',
+    'SATURDAY',
+    'SUNDAY'
+];
+
+$timeSlots = [];
+for ($hour = 8; $hour <= 22; $hour++) {
+    $timeSlots[] = sprintf('%02d:00:00', $hour);
+}
+
+function classColor($classId)
+{
+    $colors = [
+        '#DDF6F9',
+        '#E8F5E9',
+        '#FFF3E0',
+        '#F3E5F5',
+        '#E3F2FD',
+        '#FCE4EC',
+        '#F1F8E9',
+        '#E0F7FA',
+        '#FFFDE7',
+        '#EDE7F6'
+    ];
+
+    return $colors[$classId % count($colors)];
+}
+
+function isClassInSlot($class, $slotStart)
+{
+    $slotEnd = date('H:i:s', strtotime($slotStart . ' +1 hour'));
+
+    return $class['start_time'] < $slotEnd && $class['end_time'] > $slotStart;
+}
+
+$classesByDay = [];
+
+foreach ($days as $day) {
+    $classesByDay[$day] = array_filter($classes, function ($class) use ($day) {
+        return $class['day_of_week'] === $day;
+    });
+}
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Attendance Management</h1>
+        <h1>Attendance Calendar</h1>
         <div class="user-info">
             Welcome, <?php echo e($_SESSION['full_name'] ?? 'User'); ?>
             <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
@@ -77,52 +125,90 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <h2>Classes</h2>
+            <h2>Weekly Class Timetable</h2>
+            <p>Select a class to take or view attendance.</p>
 
             <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+                <table style="width:100%;border-collapse:collapse;min-width:1200px;">
                     <thead>
                     <tr style="background:#f4f7fb;">
-                        <th style="padding:12px;text-align:left;">Class</th>
-                        <th style="padding:12px;text-align:left;">Branch</th>
-                        <th style="padding:12px;text-align:left;">Teacher</th>
-                        <th style="padding:12px;text-align:left;">Schedule</th>
-                        <th style="padding:12px;text-align:left;">Action</th>
+                        <th style="width:90px;padding:12px;border:1px solid #e5e7eb;text-align:left;">Time</th>
+                        <?php foreach ($days as $day): ?>
+                            <th style="padding:12px;border:1px solid #e5e7eb;text-align:center;">
+                                <?php echo e($day); ?>
+                            </th>
+                        <?php endforeach; ?>
                     </tr>
                     </thead>
 
                     <tbody>
-                    <?php if (empty($classes)): ?>
+                    <?php foreach ($timeSlots as $slot): ?>
                         <tr>
-                            <td colspan="5" style="padding:14px;">No classes available.</td>
-                        </tr>
-                    <?php endif; ?>
+                            <td style="padding:12px;border:1px solid #e5e7eb;background:#fafafa;font-weight:bold;">
+                                <?php echo e(substr($slot, 0, 5)); ?>
+                            </td>
 
-                    <?php foreach ($classes as $class): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;">
-                                <?php echo e($class['class_name']); ?>
-                                <br>
-                                <small><?php echo e($class['class_code']); ?></small>
-                            </td>
-                            <td style="padding:12px;"><?php echo e($class['branch_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($class['teacher_name'] ?? '-'); ?></td>
-                            <td style="padding:12px;">
-                                <?php echo e($class['day_of_week']); ?>
-                                <?php echo e(substr($class['start_time'], 0, 5)); ?>
-                                -
-                                <?php echo e(substr($class['end_time'], 0, 5)); ?>
-                            </td>
-                            <td style="padding:12px;">
-                                <a href="take.php?class_id=<?php echo e($class['id']); ?>">Take Attendance</a>
-                                |
-                                <a href="view.php?class_id=<?php echo e($class['id']); ?>">View Records</a>
-                            </td>
+                            <?php foreach ($days as $day): ?>
+                                <?php
+                                $slotClasses = array_filter($classesByDay[$day], function ($class) use ($slot) {
+                                    return isClassInSlot($class, $slot);
+                                });
+                                ?>
+
+                                <td style="vertical-align:top;padding:8px;border:1px solid #e5e7eb;height:95px;">
+                                    <?php if (!empty($slotClasses)): ?>
+                                        <div style="display:flex;gap:8px;align-items:stretch;">
+                                            <?php foreach ($slotClasses as $class): ?>
+                                                <div style="
+                                                    flex:1;
+                                                    background:<?php echo classColor((int)$class['id']); ?>;
+                                                    border-left:5px solid #25CBD6;
+                                                    border-radius:10px;
+                                                    padding:10px;
+                                                    min-width:130px;
+                                                    box-shadow:0 2px 8px rgba(0,0,0,0.06);
+                                                ">
+                                                    <div style="font-weight:bold;font-size:14px;color:#102a43;">
+                                                        <?php echo e($class['class_name']); ?>
+                                                    </div>
+
+                                                    <div style="font-size:12px;margin-top:4px;color:#52616b;">
+                                                        <?php echo e(substr($class['start_time'], 0, 5)); ?>
+                                                        -
+                                                        <?php echo e(substr($class['end_time'], 0, 5)); ?>
+                                                    </div>
+
+                                                    <div style="font-size:12px;margin-top:4px;color:#52616b;">
+                                                        <?php echo e($class['branch_name']); ?>
+                                                    </div>
+
+                                                    <div style="font-size:12px;margin-top:4px;color:#52616b;">
+                                                        <?php echo e($class['teacher_name'] ?? '-'); ?>
+                                                    </div>
+
+                                                    <div style="margin-top:10px;font-size:12px;">
+                                                        <a href="take.php?class_id=<?php echo e($class['id']); ?>"
+                                                           style="color:#006d77;font-weight:bold;text-decoration:none;">
+                                                            Take
+                                                        </a>
+                                                        |
+                                                        <a href="view.php?class_id=<?php echo e($class['id']); ?>"
+                                                           style="color:#006d77;font-weight:bold;text-decoration:none;">
+                                                            View
+                                                        </a>
+                                                    </div>
+                                                </div>
+                                            <?php endforeach; ?>
+                                        </div>
+                                    <?php endif; ?>
+                                </td>
+                            <?php endforeach; ?>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
+
         </div>
     </div>
 
