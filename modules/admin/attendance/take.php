@@ -81,6 +81,18 @@ if (!$session) {
     redirect('modules/admin/attendance/index.php');
 }
 
+$dateDayOfWeek = strtoupper(date('l', strtotime($attendanceDate)));
+
+if ($dateDayOfWeek !== $session['day_of_week']) {
+    die(
+        'Invalid attendance date. This session is on ' .
+        e($session['day_of_week']) .
+        ', but selected date is ' .
+        e($attendanceDate) .
+        ' (' . e($dateDayOfWeek) . ').'
+    );
+}
+
 $success = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {

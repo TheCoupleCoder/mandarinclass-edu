@@ -474,7 +474,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div>
                     <h2 style="margin-bottom:6px;">Weekly Class Board</h2>
                     <p style="margin:0;color:#627d98;">
-                        Select a branch and attendance date. Classes with multiple weekly sessions are shown separately.
+                        Select a branch and week date. Each session will use the correct date based on its scheduled day.
                     </p>
                 </div>
             </div>
@@ -493,7 +493,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php endforeach; ?>
                     </select>
 
-                    <label><strong>Date:</strong></label>
+                    <label><strong>Week Date:</strong></label>
                     <input type="date" name="date" value="<?php echo e($selectedDate); ?>">
 
                     <button type="submit">View</button>
@@ -545,6 +545,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                         <?php foreach ($daySessions as $session): ?>
                                             <?php $color = classColor((int)$session['class_id']); ?>
 
+                                            <?php
+                                            $sessionDate = getSessionDateForSelectedWeek($selectedDate, $session['day_of_week']);
+                                            ?>
+
                                             <a
                                                 href="view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($selectedDate); ?>"
                                                 class="class-card"
@@ -556,6 +560,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                                                 <div class="class-card-code">
                                                     <?php echo e($session['class_code']); ?>
+                                                </div>
+
+                                                <div class="class-detail">
+                                                    <span class="class-detail-label">Date</span>
+                                                    <span><?php echo e($sessionDate); ?></span>
                                                 </div>
 
                                                 <div class="class-detail">
@@ -614,6 +623,28 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         document.querySelectorAll('[data-day-section]').forEach(function (section) {
             section.classList.remove('open');
         });
+    }
+
+    function getSessionDateForSelectedWeek(string $selectedDate, string $dayOfWeek): string
+    {
+        $dayMap = [
+            'MONDAY' => 1,
+            'TUESDAY' => 2,
+            'WEDNESDAY' => 3,
+            'THURSDAY' => 4,
+            'FRIDAY' => 5,
+            'SATURDAY' => 6,
+            'SUNDAY' => 7
+        ];
+
+        $selectedTimestamp = strtotime($selectedDate);
+        $selectedDayNumber = (int)date('N', $selectedTimestamp);
+
+        $mondayTimestamp = strtotime('-' . ($selectedDayNumber - 1) . ' days', $selectedTimestamp);
+
+        $targetOffset = $dayMap[$dayOfWeek] - 1;
+
+        return date('Y-m-d', strtotime('+' . $targetOffset . ' days', $mondayTimestamp));
     }
 </script>
 
