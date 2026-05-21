@@ -59,18 +59,29 @@ if (!$class) {
     redirect('modules/admin/attendance/index.php');
 }
 
+/**
+ * Show all students enrolled in this class regardless of student status.
+ * Attendance data is left joined, so students without attendance records
+ * will still appear as NOT_MARKED.
+ */
 $stmt = $pdo->prepare("
     SELECT 
+        s.id AS student_id,
         s.student_code,
+        s.status AS student_status,
         u.full_name,
-        a.status,
+        u.email,
+        a.status AS attendance_status,
         a.remarks,
         a.updated_at
-    FROM attendance a
-    INNER JOIN students s ON a.student_id = s.id
+    FROM student_classes sc
+    INNER JOIN students s ON sc.student_id = s.id
     INNER JOIN users u ON s.user_id = u.id
-    WHERE a.class_id = :class_id
-      AND a.attendance_date = :attendance_date
+    LEFT JOIN attendance a
+        ON a.student_id = s.id
+       AND a.class_id = sc.class_id
+       AND a.attendance_date = :attendance_date
+    WHERE sc.class_id = :class_id
     ORDER BY u.full_name ASC
 ");
 
@@ -97,7 +108,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <h2><?php echo e($class['class_name']); ?></h2>
             <p>
                 <strong>Branch:</strong> <?php echo e($class['branch_name']); ?><br>
-                <strong>Date:</strong> <?php echo e($attendanceDate); ?>
+                <strong>Date:</strong> <?php echo e($attendanceDate); ?><br>
+                <strong>Schedule:</strong>
+                <?php echo e($class['day_of_week']); ?>
+                <?php echo e(substr($class['start_time'], 0, 5)); ?>
+                -
+                <?php echo e(substr($class['end_time'], 0, 5)); ?>
             </p>
 
             <form method="get" style="margin-bottom:20px;">
@@ -115,7 +131,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tr style="background:#f4f7fb;">
                         <th style="padding:12px;text-align:left;">Student Code</th>
                         <th style="padding:12px;text-align:left;">Name</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
+                        <th style="padding:12px;text-align:left;">Student Status</th>
+                        <th style="padding:12px;text-align:left;">Attendance Status</th>
                         <th style="padding:12px;text-align:left;">Remarks</th>
                         <th style="padding:12px;text-align:left;">Updated At</th>
                     </tr>
@@ -124,7 +141,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td colspan="5" style="padding:14px;">No attendance records found.</td>
+                            <td colspan="6" style="padding:14px;">No students enrolled in this class.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -132,7 +149,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr style="border-bottom:1px solid #eee;">
                             <td style="padding:12px;"><?php echo e($record['student_code']); ?></td>
                             <td style="padding:12px;"><?php echo e($record['full_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($record['status']); ?></td>
+                            <td style="padding:12px;"><?php echo e($record['student_status']); ?></td>
+                            <td style="padding:12px;">
+                                <?php echo e($record['attendance_status'] ?? 'NOT_MARKED'); ?>
+                            </td>
                             <td style="padding:12px;"><?php echo e($record['remarks']); ?></td>
                             <td style="padding:12px;"><?php echo e($record['updated_at']); ?></td>
                         </tr>
@@ -143,7 +163,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
             <a href="take.php?class_id=<?php echo e($classId); ?>&date=<?php echo e($attendanceDate); ?>"
                style="display:inline-block;margin-top:20px;background:#25CBD6;color:white;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold;">
-                Edit Attendance
+                Take / Edit Attendance
             </a>
         </div>
     </div>

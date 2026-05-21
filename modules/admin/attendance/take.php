@@ -109,10 +109,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+/**
+ * Show all students enrolled in this class regardless of student status.
+ */
 $studentStmt = $pdo->prepare("
     SELECT 
         s.id AS student_id,
         s.student_code,
+        s.status AS student_status,
         u.full_name,
         u.email,
         a.status AS attendance_status,
@@ -125,7 +129,6 @@ $studentStmt = $pdo->prepare("
        AND a.class_id = sc.class_id
        AND a.attendance_date = :attendance_date
     WHERE sc.class_id = :class_id
-      AND s.status = 'ACTIVE'
     ORDER BY u.full_name ASC
 ");
 
@@ -143,7 +146,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="topbar">
         <h1>Take Attendance</h1>
         <div class="user-info">
-            <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">Back</a>
+            <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_id=<?php echo e($classId); ?>&date=<?php echo e($attendanceDate); ?>">
+                Back to Attendance Records
+            </a>
         </div>
     </div>
 
@@ -184,7 +189,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr style="background:#f4f7fb;">
                             <th style="padding:12px;text-align:left;">Student Code</th>
                             <th style="padding:12px;text-align:left;">Student Name</th>
-                            <th style="padding:12px;text-align:left;">Status</th>
+                            <th style="padding:12px;text-align:left;">Student Status</th>
+                            <th style="padding:12px;text-align:left;">Attendance Status</th>
                             <th style="padding:12px;text-align:left;">Remarks</th>
                         </tr>
                         </thead>
@@ -192,7 +198,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tbody>
                         <?php if (empty($students)): ?>
                             <tr>
-                                <td colspan="4" style="padding:14px;">
+                                <td colspan="5" style="padding:14px;">
                                     No students enrolled in this class.
                                 </td>
                             </tr>
@@ -204,6 +210,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <tr style="border-bottom:1px solid #eee;">
                                 <td style="padding:12px;"><?php echo e($student['student_code']); ?></td>
                                 <td style="padding:12px;"><?php echo e($student['full_name']); ?></td>
+                                <td style="padding:12px;"><?php echo e($student['student_status']); ?></td>
                                 <td style="padding:12px;">
                                     <select name="status[<?php echo e($student['student_id']); ?>]"
                                             style="padding:8px;border:1px solid #ddd;border-radius:8px;">
