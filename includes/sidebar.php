@@ -14,7 +14,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php">Users</a></li>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/teachers/index.php">Teachers</a></li>
-            <li><a href="#">Students</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php">Students</a></li>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/branches/index.php">Branches</a></li>
             <li><a href="#">Classes</a></li>
             <li><a href="#">Attendance</a></li>
