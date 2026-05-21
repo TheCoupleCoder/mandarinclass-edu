@@ -102,6 +102,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            audit_log(
+                'RECORD_PAYMENT',
+                'BILLING',
+                'Recorded payment RM' . number_format($amount, 2) . ' for billing ID ' . $id
+            );
+
             redirect('modules/admin/billing/view.php?id=' . $id);
         } catch (PDOException $e) {
             $pdo->rollBack();

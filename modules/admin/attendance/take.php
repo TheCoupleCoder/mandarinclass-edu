@@ -150,6 +150,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         $pdo->commit();
         $success = 'Attendance saved successfully.';
+
+        audit_log(
+            'SAVE_ATTENDANCE',
+            'ATTENDANCE',
+            'Saved attendance for class session ID ' . $classSessionId . ' on ' . $attendanceDate
+        );
     } catch (PDOException $e) {
         $pdo->rollBack();
         die('Failed to save attendance.');

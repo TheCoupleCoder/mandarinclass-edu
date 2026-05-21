@@ -61,6 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
 
                 $success = 'Password changed successfully.';
+                audit_log('CHANGE_PASSWORD', 'ACCOUNT', 'User changed own password.');
             } catch (PDOException $e) {
                 $error = 'Failed to change password. Please try again.';
             }

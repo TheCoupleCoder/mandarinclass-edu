@@ -28,3 +28,46 @@ function dashboard_path_by_role(string $role): string
             return 'login.php';
     }
 }
+
+function audit_log($action, $module, $description = '')
+{
+    try {
+        require_once __DIR__ . '/../config/database.php';
+
+        $db = new Database();
+        $pdo = $db->connect();
+
+        $userId = $_SESSION['user_id'] ?? null;
+        $ipAddress = $_SERVER['REMOTE_ADDR'] ?? null;
+        $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? null;
+
+        $stmt = $pdo->prepare("
+            INSERT INTO audit_logs (
+                user_id,
+                action,
+                module,
+                description,
+                ip_address,
+                user_agent
+            ) VALUES (
+                :user_id,
+                :action,
+                :module,
+                :description,
+                :ip_address,
+                :user_agent
+            )
+        ");
+
+        $stmt->execute([
+            'user_id' => $userId,
+            'action' => $action,
+            'module' => $module,
+            'description' => $description,
+            'ip_address' => $ipAddress,
+            'user_agent' => $userAgent
+        ]);
+    } catch (Exception $e) {
+        // Do not stop the system if audit log fails.
+    }
+}

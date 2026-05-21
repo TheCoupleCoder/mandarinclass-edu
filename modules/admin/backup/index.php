@@ -85,7 +85,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         header('Content-Type: application/sql');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
         header('Content-Length: ' . strlen($backupContent));
-
+        
+        audit_log('DOWNLOAD_BACKUP', 'BACKUP', 'Downloaded database backup file.');
         echo $backupContent;
         exit;
     } catch (Exception $e) {
