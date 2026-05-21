@@ -183,15 +183,21 @@ foreach ($classes as $class) {
     $classesByDay[$class['day_of_week']][] = $class;
 }
 
-/**
- * Only show days that have classes.
- */
 $visibleDays = [];
 
 foreach ($classesByDay as $dayKey => $dayClasses) {
     if (!empty($dayClasses)) {
         $visibleDays[$dayKey] = $days[$dayKey];
     }
+}
+
+$currentDayKey = strtoupper(date('l', strtotime($selectedDate)));
+$defaultOpenDay = null;
+
+if (isset($visibleDays[$currentDayKey])) {
+    $defaultOpenDay = $currentDayKey;
+} elseif (!empty($visibleDays)) {
+    $defaultOpenDay = array_key_first($visibleDays);
 }
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
@@ -234,38 +240,54 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         font-weight: 600;
     }
 
-    .board-wrapper {
-        overflow-x: auto;
-        padding-bottom: 8px;
+    .attendance-accordion {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
     }
 
-    .attendance-board {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-        gap: 18px;
-        min-width: 320px;
-    }
-
-    .day-column {
+    .day-section {
         background: #f8fafc;
         border: 1px solid #e5e7eb;
         border-radius: 16px;
-        padding: 14px;
-        min-height: 240px;
+        overflow: hidden;
     }
 
-    .day-header {
+    .day-toggle {
+        width: 100%;
+        border: none;
+        background: #f4f7fb;
+        padding: 16px 18px;
         display: flex;
         justify-content: space-between;
         align-items: center;
-        margin-bottom: 14px;
-        padding-bottom: 10px;
-        border-bottom: 1px solid #e5e7eb;
+        cursor: pointer;
+        text-align: left;
+    }
+
+    .day-toggle:hover {
+        background: #eef3f8;
+    }
+
+    .day-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+    }
+
+    .chevron {
+        font-size: 16px;
+        transition: transform 0.2s ease;
+        color: #52616b;
+    }
+
+    .day-section.open .chevron {
+        transform: rotate(90deg);
     }
 
     .day-title {
         font-size: 17px;
-        font-weight: 700;
+        font-weight: 800;
         color: #102a43;
     }
 
@@ -274,8 +296,23 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         background: #e6f7f9;
         color: #006d77;
         border-radius: 999px;
-        padding: 4px 9px;
-        font-weight: 700;
+        padding: 5px 10px;
+        font-weight: 800;
+    }
+
+    .day-content {
+        display: none;
+        padding: 16px;
+    }
+
+    .day-section.open .day-content {
+        display: block;
+    }
+
+    .class-list {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+        gap: 14px;
     }
 
     .class-card {
@@ -284,7 +321,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         border-left: 6px solid #25CBD6;
         border-radius: 14px;
         padding: 14px;
-        margin-bottom: 12px;
         text-decoration: none;
         color: inherit;
         box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
@@ -359,6 +395,28 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         background: #f8fafc;
         border-radius: 12px;
     }
+
+    .quick-actions {
+        display: flex;
+        gap: 10px;
+        margin-bottom: 18px;
+        flex-wrap: wrap;
+    }
+
+    .quick-action-btn {
+        border: 1px solid #d9e2ec;
+        background: #ffffff;
+        color: #334e68;
+        padding: 8px 12px;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 13px;
+        font-weight: 700;
+    }
+
+    .quick-action-btn:hover {
+        background: #f4f7fb;
+    }
 </style>
 
 <main class="main-content">
@@ -401,7 +459,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <button type="submit">View</button>
                 </form>
 
-                <h3 style="margin:24px 0 14px;">
+                <h3 style="margin:24px 0 8px;">
                     <?php echo e($selectedBranch['branch_name']); ?>
                     <small style="font-size:14px;color:#777;">
                         (<?php echo e($selectedBranch['branch_code']); ?>)
@@ -418,72 +476,105 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php elseif (empty($visibleDays)): ?>
                     <p class="empty-calendar-message">No class schedule available.</p>
                 <?php else: ?>
-                    <div class="board-wrapper">
-                        <div class="attendance-board">
-                            <?php foreach ($visibleDays as $dayKey => $dayLabel): ?>
-                                <?php $dayClasses = $classesByDay[$dayKey]; ?>
+                    <div class="quick-actions">
+                        <button type="button" class="quick-action-btn" onclick="openAllDays()">Expand All</button>
+                        <button type="button" class="quick-action-btn" onclick="closeAllDays()">Collapse All</button>
+                    </div>
 
-                                <div class="day-column">
-                                    <div class="day-header">
-                                        <div class="day-title"><?php echo e($dayLabel); ?></div>
-                                        <div class="class-count">
-                                            <?php echo count($dayClasses); ?>
-                                        </div>
+                    <div class="attendance-accordion">
+                        <?php foreach ($visibleDays as $dayKey => $dayLabel): ?>
+                            <?php
+                            $dayClasses = $classesByDay[$dayKey];
+                            $isOpen = $dayKey === $defaultOpenDay;
+                            ?>
+
+                            <div class="day-section <?php echo $isOpen ? 'open' : ''; ?>" data-day-section>
+                                <button type="button" class="day-toggle" onclick="toggleDay(this)">
+                                    <div class="day-title-wrap">
+                                        <span class="chevron">▶</span>
+                                        <span class="day-title"><?php echo e($dayLabel); ?></span>
                                     </div>
 
-                                    <?php foreach ($dayClasses as $class): ?>
-                                        <?php $color = classColor((int)$class['id']); ?>
+                                    <span class="class-count">
+                                        <?php echo count($dayClasses); ?> classes
+                                    </span>
+                                </button>
 
-                                        <a
-                                            href="view.php?class_id=<?php echo e($class['id']); ?>&date=<?php echo e($selectedDate); ?>"
-                                            class="class-card"
-                                            style="background:<?php echo $color['bg']; ?>;border-color:<?php echo $color['border']; ?>;"
-                                        >
-                                            <div class="class-card-title">
-                                                <?php echo e($class['class_name']); ?>
-                                            </div>
+                                <div class="day-content">
+                                    <div class="class-list">
+                                        <?php foreach ($dayClasses as $class): ?>
+                                            <?php $color = classColor((int)$class['id']); ?>
 
-                                            <div class="class-card-code">
-                                                <?php echo e($class['class_code']); ?>
-                                            </div>
+                                            <a
+                                                href="view.php?class_id=<?php echo e($class['id']); ?>&date=<?php echo e($selectedDate); ?>"
+                                                class="class-card"
+                                                style="background:<?php echo $color['bg']; ?>;border-color:<?php echo $color['border']; ?>;"
+                                            >
+                                                <div class="class-card-title">
+                                                    <?php echo e($class['class_name']); ?>
+                                                </div>
 
-                                            <div class="class-detail">
-                                                <span class="class-detail-label">Time</span>
-                                                <span>
-                                                    <?php echo e(substr($class['start_time'], 0, 5)); ?>
-                                                    -
-                                                    <?php echo e(substr($class['end_time'], 0, 5)); ?>
-                                                </span>
-                                            </div>
+                                                <div class="class-card-code">
+                                                    <?php echo e($class['class_code']); ?>
+                                                </div>
 
-                                            <div class="class-detail">
-                                                <span class="class-detail-label">Teacher</span>
-                                                <span><?php echo e($class['teacher_name'] ?? '-'); ?></span>
-                                            </div>
+                                                <div class="class-detail">
+                                                    <span class="class-detail-label">Time</span>
+                                                    <span>
+                                                        <?php echo e(substr($class['start_time'], 0, 5)); ?>
+                                                        -
+                                                        <?php echo e(substr($class['end_time'], 0, 5)); ?>
+                                                    </span>
+                                                </div>
 
-                                            <div class="class-detail">
-                                                <span class="class-detail-label">Branch</span>
-                                                <span><?php echo e($class['branch_name']); ?></span>
-                                            </div>
+                                                <div class="class-detail">
+                                                    <span class="class-detail-label">Teacher</span>
+                                                    <span><?php echo e($class['teacher_name'] ?? '-'); ?></span>
+                                                </div>
 
-                                            <div class="class-card-footer">
-                                                <span class="student-pill">
-                                                    <?php echo e($class['student_count']); ?> students
-                                                </span>
+                                                <div class="class-detail">
+                                                    <span class="class-detail-label">Branch</span>
+                                                    <span><?php echo e($class['branch_name']); ?></span>
+                                                </div>
 
-                                                <span class="view-pill">
-                                                    View Attendance →
-                                                </span>
-                                            </div>
-                                        </a>
-                                    <?php endforeach; ?>
+                                                <div class="class-card-footer">
+                                                    <span class="student-pill">
+                                                        <?php echo e($class['student_count']); ?> students
+                                                    </span>
+
+                                                    <span class="view-pill">
+                                                        View Attendance →
+                                                    </span>
+                                                </div>
+                                            </a>
+                                        <?php endforeach; ?>
+                                    </div>
                                 </div>
-                            <?php endforeach; ?>
-                        </div>
+                            </div>
+                        <?php endforeach; ?>
                     </div>
                 <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>
+
+<script>
+    function toggleDay(button) {
+        const section = button.closest('[data-day-section]');
+        section.classList.toggle('open');
+    }
+
+    function openAllDays() {
+        document.querySelectorAll('[data-day-section]').forEach(function (section) {
+            section.classList.add('open');
+        });
+    }
+
+    function closeAllDays() {
+        document.querySelectorAll('[data-day-section]').forEach(function (section) {
+            section.classList.remove('open');
+        });
+    }
+</script>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
