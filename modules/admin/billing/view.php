@@ -60,7 +60,23 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <h2><?php echo e($payment['student_name']); ?></h2>
+            <div class="page-title-row">
+                <div>
+                    <h2><?php echo e($payment['student_name']); ?></h2>
+                    <p class="muted-text">Billing record details and payment history.</p>
+                </div>
+
+                <div>
+                    <a href="edit.php?id=<?php echo e($payment['id']); ?>" class="action-btn" style="background:#102a43;">Edit</a>
+                    <a href="record-payment.php?id=<?php echo e($payment['id']); ?>" class="primary-btn" style="margin-left:8px;">Record Payment</a>
+                    <a href="waive.php?id=<?php echo e($payment['id']); ?>"
+                       class="action-btn"
+                       style="background:#e63946;margin-left:8px;"
+                       onclick="return confirm('Waive this payment?');">
+                        Waive
+                    </a>
+                </div>
+            </div>
 
             <p><strong>Student Code:</strong> <?php echo e($payment['student_code']); ?></p>
             <p><strong>Email:</strong> <?php echo e($payment['email']); ?></p>
@@ -82,11 +98,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <p><strong>Status:</strong> <?php echo e($payment['payment_status']); ?></p>
             <p><strong>Due Date:</strong> <?php echo e($payment['due_date']); ?></p>
 
-            <a href="record-payment.php?id=<?php echo e($payment['id']); ?>" class="primary-btn">
-                Record Payment
-            </a>
+            <h3>Remarks</h3>
+            <p><?php echo nl2br(e($payment['remarks'])); ?></p>
 
-            <a href="index.php" style="margin-left:10px;">Back</a>
+            <a href="index.php">Back to Billing</a>
         </div>
 
         <div class="content-card">

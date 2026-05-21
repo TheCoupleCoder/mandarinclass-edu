@@ -15,6 +15,17 @@ $pdo = $db->connect();
 $search = trim($_GET['search'] ?? '');
 $status = $_GET['status'] ?? '';
 
+$summaryStmt = $pdo->query("
+    SELECT
+        COUNT(*) AS total_records,
+        COALESCE(SUM(amount_due), 0) AS total_due,
+        COALESCE(SUM(amount_paid), 0) AS total_paid,
+        COALESCE(SUM(amount_due - amount_paid), 0) AS total_balance
+    FROM student_class_payments
+");
+
+$summary = $summaryStmt->fetch();
+
 $sql = "
     SELECT 
         scp.*,
@@ -70,11 +81,33 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
+        <div class="dashboard-grid">
+            <div class="dashboard-card">
+                <h3>Total Records</h3>
+                <div class="number"><?php echo e($summary['total_records']); ?></div>
+            </div>
+
+            <div class="dashboard-card">
+                <h3>Total Due</h3>
+                <div class="number">RM<?php echo number_format((float)$summary['total_due'], 2); ?></div>
+            </div>
+
+            <div class="dashboard-card">
+                <h3>Total Paid</h3>
+                <div class="number">RM<?php echo number_format((float)$summary['total_paid'], 2); ?></div>
+            </div>
+
+            <div class="dashboard-card">
+                <h3>Total Balance</h3>
+                <div class="number">RM<?php echo number_format((float)$summary['total_balance'], 2); ?></div>
+            </div>
+        </div>
+
         <div class="content-card">
             <div class="page-title-row">
                 <div>
                     <h2>Class Payments</h2>
-                    <p class="muted-text">Generate and track student class payment records.</p>
+                    <p class="muted-text">Generate, edit, waive, and track student class payment records.</p>
                 </div>
 
                 <div>
@@ -154,10 +187,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td style="padding:12px;">RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
                             <td style="padding:12px;">RM<?php echo number_format($balance, 2); ?></td>
                             <td style="padding:12px;"><?php echo e($payment['payment_status']); ?></td>
-                            <td style="padding:12px;">
+                            <td style="padding:12px;white-space:nowrap;">
                                 <a href="view.php?id=<?php echo e($payment['id']); ?>">View</a>
                                 |
-                                <a href="record-payment.php?id=<?php echo e($payment['id']); ?>">Record Payment</a>
+                                <a href="edit.php?id=<?php echo e($payment['id']); ?>">Edit</a>
+                                |
+                                <a href="record-payment.php?id=<?php echo e($payment['id']); ?>">Record</a>
+                                |
+                                <a href="waive.php?id=<?php echo e($payment['id']); ?>"
+                                   onclick="return confirm('Waive this payment?');">
+                                    Waive
+                                </a>
                             </td>
                         </tr>
                     <?php endforeach; ?>
