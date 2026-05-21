@@ -13,7 +13,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $password = $_POST['password'] ?? '';
 
     if ($usernameOrEmail === '' || $password === '') {
-        $error = 'Please enter username/email and password.';
+        $error = 'Invalid username/password, or account temporarily locked. Please try again later.';
     } else {
         $result = login_user($usernameOrEmail, $password);
 
