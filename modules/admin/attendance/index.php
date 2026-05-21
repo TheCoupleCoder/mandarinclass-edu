@@ -29,41 +29,94 @@ if ($isTeacher) {
     }
 
     $teacherId = $teacher['id'];
-}
 
-if ($isTeacher) {
-    $stmt = $pdo->prepare("
-        SELECT 
-            c.*,
+    $branchStmt = $pdo->prepare("
+        SELECT DISTINCT 
+            b.id,
             b.branch_name,
-            b.branch_code,
-            u.full_name AS teacher_name
-        FROM classes c
-        INNER JOIN branches b ON c.branch_id = b.id
-        LEFT JOIN teachers t ON c.teacher_id = t.id
-        LEFT JOIN users u ON t.user_id = u.id
+            b.branch_code
+        FROM branches b
+        INNER JOIN classes c ON b.id = c.branch_id
         WHERE c.teacher_id = :teacher_id
           AND c.status = 'ACTIVE'
-        ORDER BY b.branch_name, c.day_of_week, c.start_time
+          AND b.status = 'ACTIVE'
+        ORDER BY b.branch_name
     ");
-    $stmt->execute(['teacher_id' => $teacherId]);
+    $branchStmt->execute(['teacher_id' => $teacherId]);
 } else {
-    $stmt = $pdo->query("
-        SELECT 
-            c.*,
+    $branchStmt = $pdo->query("
+        SELECT DISTINCT 
+            b.id,
             b.branch_name,
-            b.branch_code,
-            u.full_name AS teacher_name
-        FROM classes c
-        INNER JOIN branches b ON c.branch_id = b.id
-        LEFT JOIN teachers t ON c.teacher_id = t.id
-        LEFT JOIN users u ON t.user_id = u.id
+            b.branch_code
+        FROM branches b
+        INNER JOIN classes c ON b.id = c.branch_id
         WHERE c.status = 'ACTIVE'
-        ORDER BY b.branch_name, c.day_of_week, c.start_time
+          AND b.status = 'ACTIVE'
+        ORDER BY b.branch_name
     ");
 }
 
-$classes = $stmt->fetchAll();
+$branches = $branchStmt->fetchAll();
+
+$selectedBranchId = (int)($_GET['branch_id'] ?? 0);
+
+if ($selectedBranchId === 0 && !empty($branches)) {
+    $selectedBranchId = (int)$branches[0]['id'];
+}
+
+$selectedBranch = null;
+
+foreach ($branches as $branch) {
+    if ((int)$branch['id'] === $selectedBranchId) {
+        $selectedBranch = $branch;
+        break;
+    }
+}
+
+$classes = [];
+
+if ($selectedBranch) {
+    if ($isTeacher) {
+        $stmt = $pdo->prepare("
+            SELECT 
+                c.*,
+                b.branch_name,
+                b.branch_code,
+                u.full_name AS teacher_name
+            FROM classes c
+            INNER JOIN branches b ON c.branch_id = b.id
+            LEFT JOIN teachers t ON c.teacher_id = t.id
+            LEFT JOIN users u ON t.user_id = u.id
+            WHERE c.teacher_id = :teacher_id
+              AND c.branch_id = :branch_id
+              AND c.status = 'ACTIVE'
+            ORDER BY c.day_of_week, c.start_time
+        ");
+        $stmt->execute([
+            'teacher_id' => $teacherId,
+            'branch_id' => $selectedBranchId
+        ]);
+    } else {
+        $stmt = $pdo->prepare("
+            SELECT 
+                c.*,
+                b.branch_name,
+                b.branch_code,
+                u.full_name AS teacher_name
+            FROM classes c
+            INNER JOIN branches b ON c.branch_id = b.id
+            LEFT JOIN teachers t ON c.teacher_id = t.id
+            LEFT JOIN users u ON t.user_id = u.id
+            WHERE c.branch_id = :branch_id
+              AND c.status = 'ACTIVE'
+            ORDER BY c.day_of_week, c.start_time
+        ");
+        $stmt->execute(['branch_id' => $selectedBranchId]);
+    }
+
+    $classes = $stmt->fetchAll();
+}
 
 $days = [
     'MONDAY',
@@ -190,39 +243,32 @@ function calculateOverlapLayout($classes)
     return $layout;
 }
 
-$branches = [];
-
-foreach ($classes as $class) {
-    $branchId = $class['branch_id'];
-
-    if (!isset($branches[$branchId])) {
-        $branches[$branchId] = [
-            'branch_name' => $class['branch_name'],
-            'branch_code' => $class['branch_code'],
-            'classes' => []
-        ];
-    }
-
-    $branches[$branchId]['classes'][] = $class;
-}
-
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
 <style>
-    .branch-calendar {
-        margin-bottom: 35px;
-    }
-
-    .branch-title {
-        margin-bottom: 14px;
+    .branch-filter {
+        margin-bottom: 24px;
         display: flex;
         align-items: center;
-        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
     }
 
-    .branch-title h2 {
-        margin: 0;
+    .branch-filter select {
+        padding: 10px 14px;
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        min-width: 280px;
+    }
+
+    .branch-filter button {
+        padding: 10px 16px;
+        border: none;
+        background: #102a43;
+        color: white;
+        border-radius: 8px;
+        cursor: pointer;
     }
 
     .calendar-scroll {
@@ -246,9 +292,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         text-align: center;
         border-bottom: 1px solid #e5e7eb;
         border-right: 1px solid #e5e7eb;
-        position: sticky;
-        top: 0;
-        z-index: 5;
     }
 
     .time-column {
@@ -317,106 +360,113 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
         <div class="content-card">
             <h2>Weekly Class Timetable</h2>
-            <p>Classes are separated by branch. Overlapping classes are displayed side by side.</p>
+            <p>Select a branch to view its class timetable.</p>
 
             <?php if (empty($branches)): ?>
-                <p>No active classes available.</p>
-            <?php endif; ?>
+                <p>No branch with active classes available.</p>
+            <?php else: ?>
+                <form method="get" class="branch-filter">
+                    <label><strong>Branch:</strong></label>
 
-            <?php foreach ($branches as $branch): ?>
-                <div class="branch-calendar">
-                    <div class="branch-title">
-                        <h2>
-                            <?php echo e($branch['branch_name']); ?>
-                            <small style="font-size:14px;color:#777;">
-                                (<?php echo e($branch['branch_code']); ?>)
-                            </small>
-                        </h2>
-                    </div>
+                    <select name="branch_id">
+                        <?php foreach ($branches as $branch): ?>
+                            <option value="<?php echo e($branch['id']); ?>" <?php echo (int)$branch['id'] === $selectedBranchId ? 'selected' : ''; ?>>
+                                <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
 
-                    <div class="calendar-scroll">
-                        <div class="calendar-grid">
-                            <div class="calendar-header">Time</div>
+                    <button type="submit">View</button>
+                </form>
 
-                            <?php foreach ($days as $day): ?>
-                                <div class="calendar-header">
-                                    <?php echo e($dayLabels[$day]); ?>
-                                </div>
-                            <?php endforeach; ?>
+                <h3 style="margin-bottom:14px;">
+                    <?php echo e($selectedBranch['branch_name']); ?>
+                    <small style="font-size:14px;color:#777;">
+                        (<?php echo e($selectedBranch['branch_code']); ?>)
+                    </small>
+                </h3>
 
-                            <div class="time-column" style="height:<?php echo ($calendarEndHour - $calendarStartHour) * $hourHeight; ?>px;">
-                                <?php for ($hour = $calendarStartHour; $hour < $calendarEndHour; $hour++): ?>
-                                    <div class="time-label">
-                                        <?php echo sprintf('%02d:00', $hour); ?>
-                                    </div>
-                                <?php endfor; ?>
+                <div class="calendar-scroll">
+                    <div class="calendar-grid">
+                        <div class="calendar-header">Time</div>
+
+                        <?php foreach ($days as $day): ?>
+                            <div class="calendar-header">
+                                <?php echo e($dayLabels[$day]); ?>
                             </div>
+                        <?php endforeach; ?>
 
-                            <?php foreach ($days as $day): ?>
-                                <?php
-                                $dayClasses = array_values(array_filter($branch['classes'], function ($class) use ($day) {
-                                    return $class['day_of_week'] === $day;
-                                }));
-
-                                $layout = calculateOverlapLayout($dayClasses);
-                                ?>
-
-                                <div class="day-column" style="height:<?php echo ($calendarEndHour - $calendarStartHour) * $hourHeight; ?>px;">
-                                    <?php foreach ($dayClasses as $class): ?>
-                                        <?php
-                                        $startMinutes = timeToMinutes($class['start_time']);
-                                        $endMinutes = timeToMinutes($class['end_time']);
-
-                                        $calendarStartMinutes = $calendarStartHour * 60;
-
-                                        $top = (($startMinutes - $calendarStartMinutes) / 60) * $hourHeight;
-                                        $height = (($endMinutes - $startMinutes) / 60) * $hourHeight;
-
-                                        $column = $layout[$class['id']]['column'];
-                                        $columns = $layout[$class['id']]['columns'];
-
-                                        $width = 100 / $columns;
-                                        $left = $column * $width;
-
-                                        $color = classColor((int)$class['id']);
-                                        ?>
-
-                                        <div class="class-block"
-                                             style="
-                                                top:<?php echo $top; ?>px;
-                                                height:<?php echo max($height - 6, 45); ?>px;
-                                                left:calc(<?php echo $left; ?>% + 4px);
-                                                width:calc(<?php echo $width; ?>% - 8px);
-                                                background:<?php echo $color['bg']; ?>;
-                                                border-color:<?php echo $color['border']; ?>;
-                                             ">
-                                            <div class="class-title">
-                                                <?php echo e($class['class_name']); ?>
-                                            </div>
-
-                                            <div class="class-meta">
-                                                <?php echo e(substr($class['start_time'], 0, 5)); ?>
-                                                -
-                                                <?php echo e(substr($class['end_time'], 0, 5)); ?>
-                                            </div>
-
-                                            <div class="class-meta">
-                                                <?php echo e($class['teacher_name'] ?? '-'); ?>
-                                            </div>
-
-                                            <div class="class-actions">
-                                                <a href="take.php?class_id=<?php echo e($class['id']); ?>">Take</a>
-                                                |
-                                                <a href="view.php?class_id=<?php echo e($class['id']); ?>">View</a>
-                                            </div>
-                                        </div>
-                                    <?php endforeach; ?>
+                        <div class="time-column" style="height:<?php echo ($calendarEndHour - $calendarStartHour) * $hourHeight; ?>px;">
+                            <?php for ($hour = $calendarStartHour; $hour < $calendarEndHour; $hour++): ?>
+                                <div class="time-label">
+                                    <?php echo sprintf('%02d:00', $hour); ?>
                                 </div>
-                            <?php endforeach; ?>
+                            <?php endfor; ?>
                         </div>
+
+                        <?php foreach ($days as $day): ?>
+                            <?php
+                            $dayClasses = array_values(array_filter($classes, function ($class) use ($day) {
+                                return $class['day_of_week'] === $day;
+                            }));
+
+                            $layout = calculateOverlapLayout($dayClasses);
+                            ?>
+
+                            <div class="day-column" style="height:<?php echo ($calendarEndHour - $calendarStartHour) * $hourHeight; ?>px;">
+                                <?php foreach ($dayClasses as $class): ?>
+                                    <?php
+                                    $startMinutes = timeToMinutes($class['start_time']);
+                                    $endMinutes = timeToMinutes($class['end_time']);
+                                    $calendarStartMinutes = $calendarStartHour * 60;
+
+                                    $top = (($startMinutes - $calendarStartMinutes) / 60) * $hourHeight;
+                                    $height = (($endMinutes - $startMinutes) / 60) * $hourHeight;
+
+                                    $column = $layout[$class['id']]['column'];
+                                    $columns = $layout[$class['id']]['columns'];
+
+                                    $width = 100 / $columns;
+                                    $left = $column * $width;
+
+                                    $color = classColor((int)$class['id']);
+                                    ?>
+
+                                    <div class="class-block"
+                                         style="
+                                            top:<?php echo $top; ?>px;
+                                            height:<?php echo max($height - 6, 45); ?>px;
+                                            left:calc(<?php echo $left; ?>% + 4px);
+                                            width:calc(<?php echo $width; ?>% - 8px);
+                                            background:<?php echo $color['bg']; ?>;
+                                            border-color:<?php echo $color['border']; ?>;
+                                         ">
+                                        <div class="class-title">
+                                            <?php echo e($class['class_name']); ?>
+                                        </div>
+
+                                        <div class="class-meta">
+                                            <?php echo e(substr($class['start_time'], 0, 5)); ?>
+                                            -
+                                            <?php echo e(substr($class['end_time'], 0, 5)); ?>
+                                        </div>
+
+                                        <div class="class-meta">
+                                            <?php echo e($class['teacher_name'] ?? '-'); ?>
+                                        </div>
+
+                                        <div class="class-actions">
+                                            <a href="take.php?class_id=<?php echo e($class['id']); ?>">Take</a>
+                                            |
+                                            <a href="view.php?class_id=<?php echo e($class['id']); ?>">View</a>
+                                        </div>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endforeach; ?>
                     </div>
                 </div>
-            <?php endforeach; ?>
+            <?php endif; ?>
         </div>
     </div>
 
