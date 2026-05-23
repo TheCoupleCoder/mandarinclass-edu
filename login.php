@@ -399,7 +399,7 @@ body{
                        value="<?php echo e(csrf_token()); ?>">
 
                 <div class="form-group">
-                    <label>EMAIL ADDRESS</label>
+                    <label>USERNAME / EMAIL ADDRESS</label>
                     <input type="text"
                            name="username_or_email"
                            placeholder="you@example.com"
