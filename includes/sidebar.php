@@ -56,7 +56,7 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
         <?php elseif ($currentRole === ROLE_TEACHER): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/teacher/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
-            <li><a href="#">My Classes</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php">My Classes</a></li>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">Attendance</a></li>
 
         <?php elseif ($currentRole === ROLE_STUDENT): ?>

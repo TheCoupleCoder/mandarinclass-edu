@@ -278,8 +278,13 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         </div>
 
         <div class="content-card">
-            <h2>My Weekly Sessions</h2>
-            <p class="muted-text">All active weekly sessions assigned to you.</p>
+            <div class="page-title-row">
+                <div>
+                    <h2>My Weekly Sessions</h2>
+                    <p class="muted-text">All active weekly sessions assigned to you.</p>
+                </div>
+                <a href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php" class="primary-btn">Manage My Classes</a>
+            </div>
 
             <div style="overflow-x:auto;">
                 <table style="width:100%;border-collapse:collapse;">
