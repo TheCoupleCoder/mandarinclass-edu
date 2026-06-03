@@ -287,20 +287,28 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     .branch-filter select,
     .branch-filter input[type="date"] {
         padding: 10px 14px;
-        border: 1px solid #ddd;
+        border: 1px solid #d8cabb;
         border-radius: 8px;
         min-width: 220px;
-        background: #ffffff;
+        background: #f9f3ec;
+        font-family: 'Inter', Arial, sans-serif;
+        color: #2c160d;
     }
 
     .branch-filter button {
-        padding: 10px 18px;
+        padding: 10px 20px;
         border: none;
-        background: #102a43;
-        color: white;
+        background: #2c160d;
+        color: #f5eee4;
         border-radius: 8px;
         cursor: pointer;
         font-weight: 600;
+        font-family: 'Inter', Arial, sans-serif;
+        transition: background 0.18s ease;
+    }
+
+    .branch-filter button:hover {
+        background: #1a0d07;
     }
 
     .attendance-accordion {
@@ -310,8 +318,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     }
 
     .day-section {
-        background: #f8fafc;
-        border: 1px solid #e5e7eb;
+        background: #fffaf5;
+        border: 1px solid #e8ddd3;
         border-radius: 16px;
         overflow: hidden;
     }
@@ -319,17 +327,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     .day-toggle {
         width: 100%;
         border: none;
-        background: #f4f7fb;
-        padding: 16px 18px;
+        background: #f5eee4;
+        padding: 16px 20px;
         display: flex;
         justify-content: space-between;
         align-items: center;
         cursor: pointer;
         text-align: left;
+        font-family: 'Inter', Arial, sans-serif;
+        transition: background 0.15s ease;
     }
 
     .day-toggle:hover {
-        background: #eef3f8;
+        background: #ede3d8;
     }
 
     .day-title-wrap {
@@ -339,9 +349,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     }
 
     .chevron {
-        font-size: 16px;
+        font-size: 14px;
         transition: transform 0.2s ease;
-        color: #52616b;
+        color: #6d584a;
     }
 
     .day-section.open .chevron {
@@ -349,18 +359,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     }
 
     .day-title {
-        font-size: 17px;
-        font-weight: 800;
-        color: #102a43;
+        font-size: 16px;
+        font-weight: 700;
+        color: #2c160d;
+        font-family: 'Playfair Display', serif;
     }
 
     .class-count {
-        font-size: 12px;
-        background: #e6f7f9;
-        color: #006d77;
+        font-size: 11px;
+        background: rgba(139, 69, 30, 0.12);
+        color: #6e3415;
         border-radius: 999px;
-        padding: 5px 10px;
-        font-weight: 800;
+        padding: 5px 12px;
+        font-weight: 700;
+        letter-spacing: 0.3px;
     }
 
     .day-content {
@@ -380,36 +392,39 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     .class-card {
         display: block;
-        background: #ffffff;
-        border-left: 6px solid #25CBD6;
+        background: #fffaf5;
+        border-left: 5px solid #8b451e;
         border-radius: 14px;
-        padding: 14px;
+        padding: 16px;
         text-decoration: none;
         color: inherit;
-        box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+        box-shadow: 0 4px 14px rgba(44, 22, 13, 0.08);
         transition: all 0.18s ease;
     }
 
     .class-card:hover {
         transform: translateY(-3px);
-        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.13);
+        box-shadow: 0 8px 24px rgba(44, 22, 13, 0.14);
         text-decoration: none;
         color: inherit;
     }
 
     .class-card-title {
-        font-size: 16px;
-        font-weight: 800;
-        color: #102a43;
-        margin-bottom: 8px;
+        font-size: 15px;
+        font-weight: 700;
+        color: #2c160d;
+        margin-bottom: 6px;
         line-height: 1.3;
+        font-family: 'Playfair Display', serif;
     }
 
     .class-card-code {
-        font-size: 12px;
-        color: #829ab1;
+        font-size: 11px;
+        color: #6d584a;
         font-weight: 700;
-        margin-bottom: 10px;
+        margin-bottom: 12px;
+        letter-spacing: 0.5px;
+        text-transform: uppercase;
     }
 
     .class-detail {
@@ -417,46 +432,53 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         align-items: flex-start;
         gap: 8px;
         font-size: 13px;
-        color: #52616b;
+        color: #3f2416;
         margin-bottom: 7px;
-        line-height: 1.35;
+        line-height: 1.4;
     }
 
     .class-detail-label {
         font-weight: 700;
-        color: #334e68;
-        min-width: 64px;
+        color: #2c160d;
+        min-width: 60px;
+        font-size: 12px;
+        text-transform: uppercase;
+        letter-spacing: 0.3px;
     }
 
     .class-card-footer {
-        margin-top: 12px;
+        margin-top: 14px;
         display: flex;
         justify-content: space-between;
         align-items: center;
         gap: 8px;
+        padding-top: 12px;
+        border-top: 1px solid #e8ddd3;
     }
 
     .student-pill {
-        background: rgba(255, 255, 255, 0.7);
-        border: 1px solid rgba(15, 23, 42, 0.08);
-        color: #334e68;
+        background: rgba(139, 69, 30, 0.08);
+        border: 1px solid rgba(139, 69, 30, 0.15);
+        color: #6e3415;
         font-size: 12px;
         font-weight: 700;
-        padding: 6px 9px;
+        padding: 5px 10px;
         border-radius: 999px;
     }
 
     .view-pill {
-        color: #006d77;
+        color: #8b451e;
         font-size: 12px;
-        font-weight: 800;
+        font-weight: 700;
+        letter-spacing: 0.2px;
     }
 
     .empty-calendar-message {
         padding: 24px;
-        color: #777;
-        background: #f8fafc;
+        color: #6d584a;
+        background: #f5eee4;
         border-radius: 12px;
+        font-style: italic;
     }
 
     .quick-actions {
@@ -467,18 +489,22 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     }
 
     .quick-action-btn {
-        border: 1px solid #d9e2ec;
-        background: #ffffff;
-        color: #334e68;
-        padding: 8px 12px;
+        border: 1px solid #d8cabb;
+        background: #fffaf5;
+        color: #3f2416;
+        padding: 8px 14px;
         border-radius: 8px;
         cursor: pointer;
         font-size: 13px;
-        font-weight: 700;
+        font-weight: 600;
+        font-family: 'Inter', Arial, sans-serif;
+        transition: all 0.15s ease;
     }
 
     .quick-action-btn:hover {
-        background: #f4f7fb;
+        background: #f5eee4;
+        border-color: #8b451e;
+        color: #6e3415;
     }
 </style>
 
