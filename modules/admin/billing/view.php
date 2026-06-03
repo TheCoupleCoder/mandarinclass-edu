@@ -50,6 +50,9 @@ $transactions = $transactionsStmt->fetchAll();
 
 $balance = (float)$payment['amount_due'] - (float)$payment['amount_paid'];
 
+$flashSuccess = isset($_GET['deleted_tx']) ? 'Transaction deleted and billing updated.' : '';
+$flashError   = isset($_GET['error'])      ? urldecode($_GET['error'])                  : '';
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -142,6 +145,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <h2>Payment Transactions</h2>
 
+            <?php if ($flashSuccess): ?>
+                <div class="alert-success"><?php echo e($flashSuccess); ?></div>
+            <?php endif; ?>
+            <?php if ($flashError): ?>
+                <div class="alert-error"><?php echo e($flashError); ?></div>
+            <?php endif; ?>
+
             <div class="table-scroll">
                 <table>
                     <thead>
@@ -151,13 +161,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Method</th>
                         <th>Reference</th>
                         <th>Remarks</th>
+                        <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                        <th>Action</th>
+                        <?php endif; ?>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($transactions)): ?>
                         <tr>
-                            <td colspan="5">No transactions found.</td>
+                            <td colspan="<?php echo current_user_role() === ROLE_SUPER_ADMIN ? 6 : 5; ?>">No transactions found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -168,6 +181,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td><?php echo e($transaction['payment_method']); ?></td>
                             <td><?php echo e($transaction['reference_no']); ?></td>
                             <td><?php echo e($transaction['remarks']); ?></td>
+                            <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                            <td>
+                                <form method="post" action="delete-transaction.php" onsubmit="return confirm('Delete this transaction (RM<?php echo number_format((float)$transaction[\'amount\'], 2); ?>)? The billing balance will be updated.');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                    <input type="hidden" name="transaction_id" value="<?php echo e($transaction['id']); ?>">
+                                    <input type="hidden" name="billing_id" value="<?php echo e($payment['id']); ?>">
+                                    <button type="submit" class="btn-link action-danger">Delete</button>
+                                </form>
+                            </td>
+                            <?php endif; ?>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

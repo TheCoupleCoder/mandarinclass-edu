@@ -16,24 +16,49 @@ $pdo = $db->connect();
 $search = trim($_GET['search'] ?? '');
 
 if ($search !== '') {
-    $stmt = $pdo->prepare("
-        SELECT *
-        FROM users
-        WHERE username LIKE :search
-           OR email LIKE :search
-           OR full_name LIKE :search
-           OR mobile_number LIKE :search
-        ORDER BY id DESC
-    ");
-    $stmt->execute([
-        'search' => '%' . $search . '%'
-    ]);
+    if(current_user_role() == ROLE_SUPER_ADMIN){
+        $stmt = $pdo->prepare("
+            SELECT *
+            FROM users
+            WHERE username LIKE :search
+            OR email LIKE :search
+            OR full_name LIKE :search
+            OR mobile_number LIKE :search
+            ORDER BY id DESC
+        ");
+        $stmt->execute([
+            'search' => '%' . $search . '%'
+        ]);
+    } else {
+        $stmt = $pdo->prepare("
+            SELECT *
+            FROM users
+            WHERE username LIKE :search
+            OR email LIKE :search
+            OR full_name LIKE :search
+            OR mobile_number LIKE :search
+            AND ROLE != 'SUPER_ADMIN'
+            ORDER BY id DESC
+        ");
+        $stmt->execute([
+            'search' => '%' . $search . '%'
+        ]);
+    }
 } else {
-    $stmt = $pdo->query("
-        SELECT *
-        FROM users
-        ORDER BY id DESC
-    ");
+    if(current_user_role() == ROLE_SUPER_ADMIN){
+        $stmt = $pdo->query("
+            SELECT *
+            FROM users
+            ORDER BY id DESC
+        ");
+    } else {
+        $stmt = $pdo->query("
+            SELECT *
+            FROM users
+            WHERE ROLE != 'SUPER_ADMIN'
+            ORDER BY id DESC
+        ");
+    }
 }
 
 $users = $stmt->fetchAll();
