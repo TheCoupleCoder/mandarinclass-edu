@@ -1,0 +1,67 @@
+<?php
+
+require_once __DIR__ . '/../../../includes/auth.php';
+
+require_login();
+
+if (current_user_role() !== ROLE_SUPER_ADMIN) {
+    redirect('index.php');
+}
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    redirect('modules/admin/students/index.php');
+}
+
+enforce_csrf_protection();
+
+require_once __DIR__ . '/../../../config/database.php';
+
+$id = (int)($_POST['id'] ?? 0);
+
+if ($id <= 0) {
+    redirect('modules/admin/students/index.php');
+}
+
+$db  = new Database();
+$pdo = $db->connect();
+
+$studentStmt = $pdo->prepare("
+    SELECT s.id, s.student_code, u.full_name
+    FROM students s
+    INNER JOIN users u ON s.user_id = u.id
+    WHERE s.id = :id
+    LIMIT 1
+");
+$studentStmt->execute(['id' => $id]);
+$student = $studentStmt->fetch();
+
+if (!$student) {
+    redirect('modules/admin/students/index.php');
+}
+
+$hasBilling = $pdo->prepare("SELECT id FROM student_class_payments WHERE student_id = :id LIMIT 1");
+$hasBilling->execute(['id' => $id]);
+
+if ($hasBilling->fetch()) {
+    $msg = urlencode('Cannot delete "' . $student['full_name'] . '" — billing records exist. Delete the billing records first.');
+    redirect('modules/admin/students/index.php?error=' . $msg);
+}
+
+try {
+    $pdo->beginTransaction();
+
+    $pdo->prepare("DELETE FROM attendance       WHERE student_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM student_classes  WHERE student_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM student_branches WHERE student_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM students         WHERE id = :id")        ->execute(['id' => $id]);
+
+    $pdo->commit();
+} catch (PDOException $e) {
+    $pdo->rollBack();
+    $msg = urlencode('Failed to delete student. Please try again.');
+    redirect('modules/admin/students/index.php?error=' . $msg);
+}
+
+audit_log('DELETE_STUDENT', 'STUDENTS', 'Deleted student ID ' . $id . ' (' . $student['student_code'] . ' ' . $student['full_name'] . ')');
+
+redirect('modules/admin/students/index.php?deleted=1');
