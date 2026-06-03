@@ -79,28 +79,62 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
             </div>
 
-            <p><strong>Student Code:</strong> <?php echo e($payment['student_code']); ?></p>
-            <p><strong>Email:</strong> <?php echo e($payment['email']); ?></p>
-            <p><strong>Mobile:</strong> <?php echo e($payment['mobile_number']); ?></p>
-
-            <h3>Class</h3>
-            <p>
-                <?php echo e($payment['class_name']); ?>
-                (<?php echo e($payment['class_code']); ?>)<br>
-                <strong>Branch:</strong> <?php echo e($payment['branch_name']); ?>
-            </p>
-
-            <h3>Billing</h3>
-            <p><strong>Period:</strong> <?php echo e($payment['billing_period_start']); ?> to <?php echo e($payment['billing_period_end']); ?></p>
-            <p><strong>Fee Type:</strong> <?php echo e($payment['fee_type']); ?></p>
-            <p><strong>Amount Due:</strong> RM<?php echo number_format((float)$payment['amount_due'], 2); ?></p>
-            <p><strong>Amount Paid:</strong> RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></p>
-            <p><strong>Balance:</strong> RM<?php echo number_format($balance, 2); ?></p>
-            <p><strong>Status:</strong> <?php echo e($payment['payment_status']); ?></p>
-            <p><strong>Due Date:</strong> <?php echo e($payment['due_date']); ?></p>
-
-            <h3>Remarks</h3>
-            <p><?php echo nl2br(e($payment['remarks'])); ?></p>
+            <div class="detail-grid" style="margin:16px 0;">
+                <div class="detail-item">
+                    <span class="detail-label">Student Code</span>
+                    <span class="detail-value"><?php echo e($payment['student_code']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Email</span>
+                    <span class="detail-value"><?php echo e($payment['email']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Mobile</span>
+                    <span class="detail-value"><?php echo e($payment['mobile_number']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Class</span>
+                    <span class="detail-value"><?php echo e($payment['class_name']); ?> (<?php echo e($payment['class_code']); ?>)</span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Branch</span>
+                    <span class="detail-value"><?php echo e($payment['branch_name']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Fee Type</span>
+                    <span class="detail-value"><?php echo e($payment['fee_type']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Billing Period</span>
+                    <span class="detail-value"><?php echo e($payment['billing_period_start']); ?> → <?php echo e($payment['billing_period_end']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Due Date</span>
+                    <span class="detail-value"><?php echo e($payment['due_date'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Amount Due</span>
+                    <span class="detail-value">RM<?php echo number_format((float)$payment['amount_due'], 2); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Amount Paid</span>
+                    <span class="detail-value">RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Balance</span>
+                    <span class="detail-value">RM<?php echo number_format($balance, 2); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Status</span>
+                    <span class="detail-value"><?php echo e($payment['payment_status']); ?></span>
+                </div>
+                <?php if ($payment['remarks']): ?>
+                <div class="detail-item full-width">
+                    <span class="detail-label">Remarks</span>
+                    <span class="detail-value"><?php echo nl2br(e($payment['remarks'])); ?></span>
+                </div>
+                <?php endif; ?>
+            </div>
 
             <a href="index.php">Back to Billing</a>
         </div>

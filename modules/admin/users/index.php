@@ -59,17 +59,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </a>
             </div>
 
-            <form method="get" class="filter-form">
-                <input
-                    type="text"
-                    name="search"
-                    placeholder="Search by name, username, email, mobile..."
-                    value="<?php echo e($search); ?>"
-                    class="filter-input" style="width:300px;"
-                >
-                <button type="submit" class="btn-dark">
-                    Search
-                </button>
+            <form method="get">
+                <div class="search-bar">
+                    <input type="text" name="search" placeholder="Search by name, username, email, mobile..." value="<?php echo e($search); ?>">
+                    <button type="submit">Search</button>
+                </div>
             </form>
 
             <div class="table-scroll">
@@ -103,17 +97,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td><?php echo e($user['status']); ?></td>
                             <td><?php echo e($user['last_login']); ?></td>
                             <td>
-                                <a href="edit.php?id=<?php echo e($user['id']); ?>">Edit</a>
-                                |
-                                <a href="reset-password.php?id=<?php echo e($user['id']); ?>">Reset Password</a>
-                                |
-                                <form method="post" action="toggle-status.php" style="display:inline;" onsubmit="return confirm('Change this user status?');">
-                                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
-                                    <input type="hidden" name="id" value="<?php echo e($user['id']); ?>">
-                                    <button type="submit" class="btn-link">
-                                        <?php echo $user['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
-                                    </button>
-                                </form>
+                                <div class="table-actions">
+                                    <a href="edit.php?id=<?php echo e($user['id']); ?>">Edit</a>
+                                    <a href="reset-password.php?id=<?php echo e($user['id']); ?>">Reset Password</a>
+                                    <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this user status?');">
+                                        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                        <input type="hidden" name="id" value="<?php echo e($user['id']); ?>">
+                                        <button type="submit" class="btn-link <?php echo $user['status'] === 'ACTIVE' ? 'action-danger' : ''; ?>">
+                                            <?php echo $user['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
+                                        </button>
+                                    </form>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>

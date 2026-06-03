@@ -56,16 +56,44 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <h2><?php echo e($teacher['full_name']); ?></h2>
 
-            <p><strong>Employee Code:</strong> <?php echo e($teacher['employee_code']); ?></p>
-            <p><strong>Email:</strong> <?php echo e($teacher['email']); ?></p>
-            <p><strong>Mobile:</strong> <?php echo e($teacher['mobile_number']); ?></p>
-            <p><strong>Gender:</strong> <?php echo e($teacher['gender']); ?></p>
-            <p><strong>Date of Birth:</strong> <?php echo e($teacher['date_of_birth']); ?></p>
-            <p><strong>Specialization:</strong> <?php echo e($teacher['specialization']); ?></p>
-            <p><strong>Years of Experience:</strong> <?php echo e($teacher['years_of_experience']); ?></p>
-            <p><strong>Hourly Rate:</strong> <?php echo e($teacher['hourly_rate']); ?></p>
-            <p><strong>Join Date:</strong> <?php echo e($teacher['join_date']); ?></p>
-            <p><strong>Status:</strong> <?php echo e($teacher['status']); ?></p>
+            <div class="detail-grid" style="margin-top:16px;">
+                <div class="detail-item">
+                    <span class="detail-label">Employee Code</span>
+                    <span class="detail-value"><?php echo e($teacher['employee_code']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Email</span>
+                    <span class="detail-value"><?php echo e($teacher['email']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Mobile</span>
+                    <span class="detail-value"><?php echo e($teacher['mobile_number'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Gender</span>
+                    <span class="detail-value"><?php echo e($teacher['gender'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Specialization</span>
+                    <span class="detail-value"><?php echo e($teacher['specialization'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Years of Experience</span>
+                    <span class="detail-value"><?php echo e($teacher['years_of_experience']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Hourly Rate</span>
+                    <span class="detail-value"><?php echo e($teacher['hourly_rate'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Join Date</span>
+                    <span class="detail-value"><?php echo e($teacher['join_date'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Status</span>
+                    <span class="detail-value"><?php echo e($teacher['status']); ?></span>
+                </div>
+            </div>
 
             <h3>Branches</h3>
             <?php if (empty($branches)): ?>

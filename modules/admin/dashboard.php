@@ -182,9 +182,9 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             <td><?php echo e($session['teacher_name'] ?? '-'); ?></td>
                             <td><?php echo e($session['student_count']); ?></td>
                             <td>
-                                <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">
-                                    View Attendance
-                                </a>
+                                <div class="table-actions">
+                                    <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">View Attendance</a>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>

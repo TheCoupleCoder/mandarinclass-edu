@@ -70,17 +70,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </a>
             </div>
 
-            <form method="get" class="filter-form">
-                <input
-                    type="text"
-                    name="search"
-                    placeholder="Search teacher..."
-                    value="<?php echo e($search); ?>"
-                    class="filter-input" style="width:320px;"
-                >
-                <button type="submit" class="btn-dark">
-                    Search
-                </button>
+            <form method="get">
+                <div class="search-bar">
+                    <input type="text" name="search" placeholder="Search teacher..." value="<?php echo e($search); ?>">
+                    <button type="submit">Search</button>
+                </div>
             </form>
 
             <div class="table-scroll">
@@ -115,17 +109,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td><?php echo e($teacher['specialization']); ?></td>
                             <td><?php echo e($teacher['status']); ?></td>
                             <td>
-                                <a href="view.php?id=<?php echo e($teacher['id']); ?>">View</a>
-                                |
-                                <a href="edit.php?id=<?php echo e($teacher['id']); ?>">Edit</a>
-                                |
-                                <form method="post" action="toggle-status.php" style="display:inline;" onsubmit="return confirm('Change this teacher status?');">
-                                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
-                                    <input type="hidden" name="id" value="<?php echo e($teacher['id']); ?>">
-                                    <button type="submit" class="btn-link">
-                                        <?php echo $teacher['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
-                                    </button>
-                                </form>
+                                <div class="table-actions">
+                                    <a href="view.php?id=<?php echo e($teacher['id']); ?>">View</a>
+                                    <a href="edit.php?id=<?php echo e($teacher['id']); ?>">Edit</a>
+                                    <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this teacher status?');">
+                                        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                        <input type="hidden" name="id" value="<?php echo e($teacher['id']); ?>">
+                                        <button type="submit" class="btn-link <?php echo $teacher['status'] === 'ACTIVE' ? 'action-danger' : ''; ?>">
+                                            <?php echo $teacher['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
+                                        </button>
+                                    </form>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>

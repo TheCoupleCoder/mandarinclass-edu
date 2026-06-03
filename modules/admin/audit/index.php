@@ -85,7 +85,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     name="search"
                     placeholder="Search action, user, description..."
                     value="<?php echo e($search); ?>"
-                    class="filter-input" style="width:320px;"
+                    class="filter-input"
                 >
 
                 <select name="module" class="filter-input">

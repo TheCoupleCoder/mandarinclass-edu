@@ -149,99 +149,144 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         <div class="content-card">
             <h2>Account Details</h2>
 
-            <div class="table-scroll">
-                <table>
-                    <tbody>
-                        <tr>
-                            <th style="width:220px;">Full Name</th>
-                            <td><?php echo e($user['full_name']); ?></td>
-                        </tr>
-
-                        <tr>
-                            <th>Email</th>
-                            <td><?php echo e($user['email']); ?></td>
-                        </tr>
-
-                        <tr>
-                            <th>Mobile Number</th>
-                            <td><?php echo e($user['mobile_number']); ?></td>
-                        </tr>
-
-                        <tr>
-                            <th>Gender</th>
-                            <td><?php echo e($user['gender']); ?></td>
-                        </tr>
-
-                        <tr>
-                            <th>Date of Birth</th>
-                            <td><?php echo e($user['date_of_birth']); ?></td>
-                        </tr>
-
-                        <tr>
-                            <th>ID Number</th>
-                            <td><?php echo e($user['id_number']); ?></td>
-                        </tr>
-
-                        <tr>
-                            <th>Created At</th>
-                            <td><?php echo e($user['created_at']); ?></td>
-                        </tr>
-
-                        <tr>
-                            <th>Updated At</th>
-                            <td><?php echo e($user['updated_at']); ?></td>
-                        </tr>
-                    </tbody>
-                </table>
+            <div class="detail-grid">
+                <div class="detail-item">
+                    <span class="detail-label">Full Name</span>
+                    <span class="detail-value"><?php echo e($user['full_name']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Username</span>
+                    <span class="detail-value"><?php echo e($user['username']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Email</span>
+                    <span class="detail-value"><?php echo e($user['email']); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Mobile Number</span>
+                    <span class="detail-value"><?php echo e($user['mobile_number'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Gender</span>
+                    <span class="detail-value"><?php echo e($user['gender'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Date of Birth</span>
+                    <span class="detail-value"><?php echo e($user['date_of_birth'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">ID Number</span>
+                    <span class="detail-value"><?php echo e($user['id_number'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Account Created</span>
+                    <span class="detail-value"><?php echo e($user['created_at'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Last Updated</span>
+                    <span class="detail-value"><?php echo e($user['updated_at'] ?: '—'); ?></span>
+                </div>
             </div>
         </div>
 
         <div class="content-card">
             <h2>Address</h2>
 
-            <p>
-                <?php echo e($user['address1']); ?><br>
-                <?php echo e($user['address2']); ?><br>
-                <?php echo e($user['address3']); ?><br>
-                <?php echo e($user['address4']); ?><br>
-                <?php echo e($user['postcode']); ?><br>
-                <?php echo e($user['country']); ?>
-            </p>
+            <div class="detail-grid">
+                <?php if ($user['address1'] || $user['address2'] || $user['address3'] || $user['address4']): ?>
+                <div class="detail-item full-width">
+                    <span class="detail-label">Street Address</span>
+                    <span class="detail-value">
+                        <?php
+                        $lines = array_filter([$user['address1'], $user['address2'], $user['address3'], $user['address4']]);
+                        echo e(implode(', ', $lines));
+                        ?>
+                    </span>
+                </div>
+                <?php endif; ?>
+                <div class="detail-item">
+                    <span class="detail-label">Postcode</span>
+                    <span class="detail-value"><?php echo e($user['postcode'] ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">Country</span>
+                    <span class="detail-value"><?php echo e($user['country'] ?: '—'); ?></span>
+                </div>
+            </div>
         </div>
 
         <?php if ($teacherProfile): ?>
-            <div class="content-card">
-                <h2>Teacher Profile</h2>
-
-                <p><strong>Employee Code:</strong> <?php echo e($teacherProfile['employee_code']); ?></p>
-                <p><strong>Branches:</strong> <?php echo e($teacherProfile['branches']); ?></p>
-                <p><strong>Specialization:</strong> <?php echo e($teacherProfile['specialization']); ?></p>
-                <p><strong>Years of Experience:</strong> <?php echo e($teacherProfile['years_of_experience']); ?></p>
-                <p><strong>Hourly Rate:</strong> RM<?php echo number_format((float)$teacherProfile['hourly_rate'], 2); ?></p>
-                <p><strong>Join Date:</strong> <?php echo e($teacherProfile['join_date']); ?></p>
-                <p><strong>Status:</strong> <?php echo e($teacherProfile['status']); ?></p>
-
-                <h3>Qualifications</h3>
-                <p><?php echo nl2br(e($teacherProfile['qualifications'])); ?></p>
-
-                <h3>Biography</h3>
-                <p><?php echo nl2br(e($teacherProfile['biography'])); ?></p>
-            </div>
+<div class="content-card">
+    <h2>Teacher Profile</h2>
+    <div class="detail-grid">
+        <div class="detail-item">
+            <span class="detail-label">Employee Code</span>
+            <span class="detail-value"><?php echo e($teacherProfile['employee_code']); ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Branches</span>
+            <span class="detail-value"><?php echo e($teacherProfile['branches'] ?: '—'); ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Specialization</span>
+            <span class="detail-value"><?php echo e($teacherProfile['specialization'] ?: '—'); ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Years of Experience</span>
+            <span class="detail-value"><?php echo e($teacherProfile['years_of_experience']); ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Hourly Rate</span>
+            <span class="detail-value">RM<?php echo number_format((float)$teacherProfile['hourly_rate'], 2); ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Join Date</span>
+            <span class="detail-value"><?php echo e($teacherProfile['join_date'] ?: '—'); ?></span>
+        </div>
+        <?php if ($teacherProfile['qualifications']): ?>
+        <div class="detail-item full-width">
+            <span class="detail-label">Qualifications</span>
+            <span class="detail-value"><?php echo nl2br(e($teacherProfile['qualifications'])); ?></span>
+        </div>
+        <?php endif; ?>
+        <?php if ($teacherProfile['biography']): ?>
+        <div class="detail-item full-width">
+            <span class="detail-label">Biography</span>
+            <span class="detail-value"><?php echo nl2br(e($teacherProfile['biography'])); ?></span>
+        </div>
+        <?php endif; ?>
+    </div>
+</div>
         <?php endif; ?>
 
         <?php if ($studentProfile): ?>
-            <div class="content-card">
-                <h2>Student Profile</h2>
-
-                <p><strong>Student Code:</strong> <?php echo e($studentProfile['student_code']); ?></p>
-                <p><strong>Branches:</strong> <?php echo e($studentProfile['branches']); ?></p>
-                <p><strong>Classes:</strong> <?php echo e($studentProfile['classes']); ?></p>
-                <p><strong>Enrollment Date:</strong> <?php echo e($studentProfile['enrollment_date']); ?></p>
-                <p><strong>Status:</strong> <?php echo e($studentProfile['status']); ?></p>
-
-                <h3>Remarks</h3>
-                <p><?php echo nl2br(e($studentProfile['remarks'])); ?></p>
-            </div>
+<div class="content-card">
+    <h2>Student Profile</h2>
+    <div class="detail-grid">
+        <div class="detail-item">
+            <span class="detail-label">Student Code</span>
+            <span class="detail-value"><?php echo e($studentProfile['student_code']); ?></span>
+        </div>
+        <div class="detail-item">
+            <span class="detail-label">Enrollment Date</span>
+            <span class="detail-value"><?php echo e($studentProfile['enrollment_date'] ?: '—'); ?></span>
+        </div>
+        <div class="detail-item full-width">
+            <span class="detail-label">Branches</span>
+            <span class="detail-value"><?php echo e($studentProfile['branches'] ?: '—'); ?></span>
+        </div>
+        <div class="detail-item full-width">
+            <span class="detail-label">Classes</span>
+            <span class="detail-value"><?php echo e($studentProfile['classes'] ?: '—'); ?></span>
+        </div>
+        <?php if ($studentProfile['remarks']): ?>
+        <div class="detail-item full-width">
+            <span class="detail-label">Remarks</span>
+            <span class="detail-value"><?php echo nl2br(e($studentProfile['remarks'])); ?></span>
+        </div>
+        <?php endif; ?>
+    </div>
+</div>
         <?php endif; ?>
     </div>
 

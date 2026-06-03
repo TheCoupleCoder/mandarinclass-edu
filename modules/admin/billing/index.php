@@ -113,7 +113,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div>
                     <a href="generate.php" class="primary-btn">+ Generate Billing</a>
-                    <a href="transactions.php" class="action-btn ml-8" style="background:var(--sidebar-bg);">Transactions</a>
+                    <a href="transactions.php" class="btn-dark ml-8">Transactions</a>
                 </div>
             </div>
 
@@ -123,7 +123,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     name="search"
                     placeholder="Search student, class, branch..."
                     value="<?php echo e($search); ?>"
-                    class="filter-input" style="width:300px;"
+                    class="filter-input"
                 >
 
                 <select name="status" class="filter-input">
@@ -188,17 +188,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td>RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
                             <td>RM<?php echo number_format($balance, 2); ?></td>
                             <td><?php echo e($payment['payment_status']); ?></td>
-                            <td class="no-wrap">
-                                <a href="view.php?id=<?php echo e($payment['id']); ?>">View</a>
-                                |
-                                <a href="edit.php?id=<?php echo e($payment['id']); ?>">Edit</a>
-                                |
-                                <a href="record-payment.php?id=<?php echo e($payment['id']); ?>">Record</a>
-                                |
-                                <a href="waive.php?id=<?php echo e($payment['id']); ?>"
-                                   onclick="return confirm('Waive this payment?');">
-                                    Waive
-                                </a>
+                            <td>
+                                <div class="table-actions">
+                                    <a href="view.php?id=<?php echo e($payment['id']); ?>">View</a>
+                                    <a href="edit.php?id=<?php echo e($payment['id']); ?>">Edit</a>
+                                    <a href="record-payment.php?id=<?php echo e($payment['id']); ?>">Record</a>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
