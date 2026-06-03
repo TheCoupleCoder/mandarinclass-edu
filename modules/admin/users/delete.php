@@ -1,0 +1,61 @@
+<?php
+
+require_once __DIR__ . '/../../../includes/auth.php';
+
+require_login();
+
+if (current_user_role() !== ROLE_SUPER_ADMIN) {
+    redirect('index.php');
+}
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    redirect('modules/admin/users/index.php');
+}
+
+enforce_csrf_protection();
+
+require_once __DIR__ . '/../../../config/database.php';
+
+$id = (int)($_POST['id'] ?? 0);
+
+if ($id <= 0) {
+    redirect('modules/admin/users/index.php');
+}
+
+if ((int)($_SESSION['user_id'] ?? 0) === $id) {
+    $msg = urlencode('You cannot delete your own account.');
+    redirect('modules/admin/users/index.php?error=' . $msg);
+}
+
+$db  = new Database();
+$pdo = $db->connect();
+
+$userStmt = $pdo->prepare("SELECT id, full_name FROM users WHERE id = :id LIMIT 1");
+$userStmt->execute(['id' => $id]);
+$user = $userStmt->fetch();
+
+if (!$user) {
+    redirect('modules/admin/users/index.php');
+}
+
+$hasTeacher = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :uid LIMIT 1");
+$hasTeacher->execute(['uid' => $id]);
+
+if ($hasTeacher->fetch()) {
+    $msg = urlencode('Cannot delete "' . $user['full_name'] . '" — they have a linked Teacher profile. Remove the teacher record first.');
+    redirect('modules/admin/users/index.php?error=' . $msg);
+}
+
+$hasStudent = $pdo->prepare("SELECT id FROM students WHERE user_id = :uid LIMIT 1");
+$hasStudent->execute(['uid' => $id]);
+
+if ($hasStudent->fetch()) {
+    $msg = urlencode('Cannot delete "' . $user['full_name'] . '" — they have a linked Student profile. Remove the student record first.');
+    redirect('modules/admin/users/index.php?error=' . $msg);
+}
+
+$pdo->prepare("DELETE FROM users WHERE id = :id")->execute(['id' => $id]);
+
+audit_log('DELETE_USER', 'USERS', 'Deleted user ID ' . $id . ' (' . $user['full_name'] . ')');
+
+redirect('modules/admin/users/index.php?deleted=1');

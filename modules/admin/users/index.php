@@ -38,6 +38,9 @@ if ($search !== '') {
 
 $users = $stmt->fetchAll();
 
+$flashSuccess = isset($_GET['deleted']) ? 'User deleted successfully.' : '';
+$flashError   = isset($_GET['error'])   ? urldecode($_GET['error'])    : '';
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -51,6 +54,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
+        <?php if ($flashSuccess): ?>
+            <div class="alert-success"><?php echo e($flashSuccess); ?></div>
+        <?php endif; ?>
+        <?php if ($flashError): ?>
+            <div class="alert-error"><?php echo e($flashError); ?></div>
+        <?php endif; ?>
         <div class="content-card">
             <div class="filter-form">
                 <h2>Users</h2>
@@ -107,6 +116,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $user['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
+                                    <?php if (current_user_role() === ROLE_SUPER_ADMIN && (int)$user['id'] !== (int)$_SESSION['user_id']): ?>
+                                    <form method="post" action="delete.php" style="display:contents;" onsubmit="return confirm('Permanently delete this user? This cannot be undone.');">
+                                        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                        <input type="hidden" name="id" value="<?php echo e($user['id']); ?>">
+                                        <button type="submit" class="btn-link action-danger">Delete</button>
+                                    </form>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                         </tr>

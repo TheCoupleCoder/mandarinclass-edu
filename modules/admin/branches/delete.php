@@ -1,0 +1,65 @@
+<?php
+
+require_once __DIR__ . '/../../../includes/auth.php';
+
+require_login();
+
+if (current_user_role() !== ROLE_SUPER_ADMIN) {
+    redirect('index.php');
+}
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    redirect('modules/admin/branches/index.php');
+}
+
+enforce_csrf_protection();
+
+require_once __DIR__ . '/../../../config/database.php';
+
+$id = (int)($_POST['id'] ?? 0);
+
+if ($id <= 0) {
+    redirect('modules/admin/branches/index.php');
+}
+
+$db  = new Database();
+$pdo = $db->connect();
+
+$branchStmt = $pdo->prepare("SELECT id, branch_name, branch_code FROM branches WHERE id = :id LIMIT 1");
+$branchStmt->execute(['id' => $id]);
+$branch = $branchStmt->fetch();
+
+if (!$branch) {
+    redirect('modules/admin/branches/index.php');
+}
+
+$hasClasses = $pdo->prepare("SELECT id FROM classes WHERE branch_id = :id LIMIT 1");
+$hasClasses->execute(['id' => $id]);
+
+if ($hasClasses->fetch()) {
+    $msg = urlencode('Cannot delete "' . $branch['branch_name'] . '" — classes are assigned to this branch. Reassign or delete the classes first.');
+    redirect('modules/admin/branches/index.php?error=' . $msg);
+}
+
+$hasStudents = $pdo->prepare("SELECT student_id FROM student_branches WHERE branch_id = :id LIMIT 1");
+$hasStudents->execute(['id' => $id]);
+
+if ($hasStudents->fetch()) {
+    $msg = urlencode('Cannot delete "' . $branch['branch_name'] . '" — students are assigned to this branch.');
+    redirect('modules/admin/branches/index.php?error=' . $msg);
+}
+
+try {
+    $pdo->beginTransaction();
+    $pdo->prepare("DELETE FROM teacher_branches WHERE branch_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM branches WHERE id = :id")->execute(['id' => $id]);
+    $pdo->commit();
+} catch (PDOException $e) {
+    $pdo->rollBack();
+    $msg = urlencode('Failed to delete branch. Please try again.');
+    redirect('modules/admin/branches/index.php?error=' . $msg);
+}
+
+audit_log('DELETE_BRANCH', 'BRANCHES', 'Deleted branch ID ' . $id . ' (' . $branch['branch_code'] . ' ' . $branch['branch_name'] . ')');
+
+redirect('modules/admin/branches/index.php?deleted=1');
