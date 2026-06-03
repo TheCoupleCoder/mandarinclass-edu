@@ -31,8 +31,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $postcode = trim($_POST['postcode'] ?? '');
     $country = trim($_POST['country'] ?? 'Malaysia');
 
+    $allowedRoles = [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
+    if (current_user_role() === ROLE_SUPER_ADMIN) {
+        $allowedRoles[] = ROLE_SUPER_ADMIN;
+    }
+
     if ($username === '' || $email === '' || $password === '' || $fullName === '' || $role === '') {
         $error = 'Please fill in all required fields.';
+    } elseif (!in_array($role, $allowedRoles, true)) {
+        $error = 'Invalid role selected.';
     } else {
         try {
             $stmt = $pdo->prepare("
@@ -103,7 +110,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Role *</label>
                 <select name="role" required style="width:100%;padding:10px;margin-bottom:20px;">
                     <option value="">-- Select Role --</option>
+                    <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
                     <option value="SUPER_ADMIN">Super Admin</option>
+                    <?php endif; ?>
                     <option value="ADMIN">Admin</option>
                     <option value="TEACHER">Teacher</option>
                     <option value="STUDENT">Student</option>

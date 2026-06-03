@@ -25,50 +25,59 @@ if (!$user) {
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    try {
-        $stmt = $pdo->prepare("
-            UPDATE users
-            SET
-                username = :username,
-                email = :email,
-                full_name = :full_name,
-                role = :role,
-                status = :status,
-                gender = :gender,
-                date_of_birth = :date_of_birth,
-                id_number = :id_number,
-                mobile_number = :mobile_number,
-                address1 = :address1,
-                address2 = :address2,
-                address3 = :address3,
-                address4 = :address4,
-                postcode = :postcode,
-                country = :country
-            WHERE id = :id
-        ");
+    $allowedRoles = [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
+    if (current_user_role() === ROLE_SUPER_ADMIN) {
+        $allowedRoles[] = ROLE_SUPER_ADMIN;
+    }
 
-        $stmt->execute([
-            'username' => trim($_POST['username']),
-            'email' => trim($_POST['email']),
-            'full_name' => trim($_POST['full_name']),
-            'role' => $_POST['role'],
-            'status' => $_POST['status'],
-            'gender' => $_POST['gender'] ?: null,
-            'date_of_birth' => $_POST['date_of_birth'] ?: null,
-            'id_number' => trim($_POST['id_number'] ?? ''),
-            'mobile_number' => trim($_POST['mobile_number'] ?? ''),
-            'address1' => trim($_POST['address1'] ?? ''),
-            'address2' => trim($_POST['address2'] ?? ''),
-            'address3' => trim($_POST['address3'] ?? ''),
-            'address4' => trim($_POST['address4'] ?? ''),
-            'postcode' => trim($_POST['postcode'] ?? ''),
-            'country' => trim($_POST['country'] ?? ''),
-            'id' => $id
-        ]);
+    if (!in_array($_POST['role'] ?? '', $allowedRoles, true)) {
+        $error = 'Invalid role selected.';
+    } else {
+        try {
+            $stmt = $pdo->prepare("
+                UPDATE users
+                SET
+                    username = :username,
+                    email = :email,
+                    full_name = :full_name,
+                    role = :role,
+                    status = :status,
+                    gender = :gender,
+                    date_of_birth = :date_of_birth,
+                    id_number = :id_number,
+                    mobile_number = :mobile_number,
+                    address1 = :address1,
+                    address2 = :address2,
+                    address3 = :address3,
+                    address4 = :address4,
+                    postcode = :postcode,
+                    country = :country
+                WHERE id = :id
+            ");
 
-        redirect('modules/admin/users/index.php');
-    } catch (PDOException $e) {
-        $error = 'Failed to update user.';
+            $stmt->execute([
+                'username' => trim($_POST['username']),
+                'email' => trim($_POST['email']),
+                'full_name' => trim($_POST['full_name']),
+                'role' => $_POST['role'],
+                'status' => $_POST['status'],
+                'gender' => $_POST['gender'] ?: null,
+                'date_of_birth' => $_POST['date_of_birth'] ?: null,
+                'id_number' => trim($_POST['id_number'] ?? ''),
+                'mobile_number' => trim($_POST['mobile_number'] ?? ''),
+                'address1' => trim($_POST['address1'] ?? ''),
+                'address2' => trim($_POST['address2'] ?? ''),
+                'address3' => trim($_POST['address3'] ?? ''),
+                'address4' => trim($_POST['address4'] ?? ''),
+                'postcode' => trim($_POST['postcode'] ?? ''),
+                'country' => trim($_POST['country'] ?? ''),
+                'id' => $id
+            ]);
+
+            redirect('modules/admin/users/index.php');
+        } catch (PDOException $e) {
+            $error = 'Failed to update user.';
+        }
     }
 }
 
@@ -100,7 +109,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Role</label>
                 <select name="role" required style="width:100%;padding:10px;margin-bottom:12px;">
-                    <?php foreach (['SUPER_ADMIN', 'ADMIN', 'TEACHER', 'STUDENT', 'PARENT'] as $role): ?>
+                    <?php
+                    $roles = [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
+                    if (current_user_role() === ROLE_SUPER_ADMIN) {
+                        array_unshift($roles, ROLE_SUPER_ADMIN);
+                    }
+                    foreach ($roles as $role):
+                    ?>
                         <option value="<?php echo $role; ?>" <?php echo $user['role'] === $role ? 'selected' : ''; ?>>
                             <?php echo $role; ?>
                         </option>

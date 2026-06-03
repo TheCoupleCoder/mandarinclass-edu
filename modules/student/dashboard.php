@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../includes/header.php';
 if (current_user_role() !== ROLE_STUDENT) {
     redirect('index.php');
 }
+require_feature('portal_student');
 
 require_once __DIR__ . '/../../config/database.php';
 

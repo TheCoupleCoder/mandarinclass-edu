@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../../includes/header.php';
 if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
     redirect('index.php');
 }
+require_feature('module_classes');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -27,7 +28,7 @@ $sql = "
         GROUP_CONCAT(
             CONCAT(cs.day_of_week, ' ', TIME_FORMAT(cs.start_time, '%H:%i'), '-', TIME_FORMAT(cs.end_time, '%H:%i'))
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
-            SEPARATOR '<br>'
+            SEPARATOR '\n'
         ) AS session_summary
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
@@ -135,7 +136,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td style="padding:12px;"><?php echo e($class['branch_name']); ?></td>
                             <td style="padding:12px;"><?php echo e($class['teacher_name'] ?? '-'); ?></td>
                             <td style="padding:12px;">
-                                <?php echo $class['session_summary'] ?: '<span class="muted-text">No sessions</span>'; ?>
+                                <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">No sessions</span>'; ?>
                             </td>
                             <td style="padding:12px;">
                                 RM<?php echo number_format((float)$class['fee_amount'], 2); ?>
@@ -146,10 +147,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td style="padding:12px;">
                                 <a href="edit.php?id=<?php echo e($class['id']); ?>">Edit</a>
                                 |
-                                <a href="toggle-status.php?id=<?php echo e($class['id']); ?>"
-                                   onclick="return confirm('Change this class status?');">
-                                    <?php echo $class['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
-                                </a>
+                                <form method="post" action="toggle-status.php" style="display:inline;" onsubmit="return confirm('Change this class status?');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                    <input type="hidden" name="id" value="<?php echo e($class['id']); ?>">
+                                    <button type="submit" style="background:none;border:none;color:#102a43;cursor:pointer;padding:0;font-size:inherit;">
+                                        <?php echo $class['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
+                                    </button>
+                                </form>
                             </td>
                         </tr>
                     <?php endforeach; ?>

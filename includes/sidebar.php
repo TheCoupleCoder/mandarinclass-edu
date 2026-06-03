@@ -12,26 +12,61 @@ $currentPage = basename($_SERVER['PHP_SELF']);
     <ul class="sidebar-menu">
         <?php if ($currentRole === ROLE_SUPER_ADMIN || $currentRole === ROLE_ADMIN): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_users')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php">Users</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_teachers')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/teachers/index.php">Teachers</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_students')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php">Students</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_branches')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/branches/index.php">Branches</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_classes')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php">Classes</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_attendance')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">Attendance</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_billing')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/billing/index.php">Billing</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_reports')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/reports/index.php">Reports</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_audit')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/audit/index.php">Audit Logs</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN): ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/backup/index.php">Backup</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/features/index.php" class="<?php echo $currentPage === 'index.php' && strpos($_SERVER['PHP_SELF'], 'features') !== false ? 'active' : ''; ?>">Feature Flags</a></li>
+            <?php endif; ?>
+
         <?php elseif ($currentRole === ROLE_TEACHER): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/teacher/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
             <li><a href="#">My Profile</a></li>
             <li><a href="#">My Classes</a></li>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">Attendance</a></li>
+
         <?php elseif ($currentRole === ROLE_STUDENT): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/student/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
             <li><a href="#">My Profile</a></li>
             <li><a href="#">My Classes</a></li>
             <li><a href="#">Payment History</a></li>
         <?php endif; ?>
+
         <li><a href="<?php echo BASE_URL; ?>/modules/account/profile.php">My Profile</a></li>
         <li><a href="<?php echo BASE_URL; ?>/modules/account/change-password.php">Change Password</a></li>
         <li><a href="<?php echo BASE_URL; ?>/logout.php">Logout</a></li>

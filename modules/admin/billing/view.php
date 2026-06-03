@@ -69,12 +69,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div>
                     <a href="edit.php?id=<?php echo e($payment['id']); ?>" class="action-btn" style="background:#102a43;">Edit</a>
                     <a href="record-payment.php?id=<?php echo e($payment['id']); ?>" class="primary-btn" style="margin-left:8px;">Record Payment</a>
-                    <a href="waive.php?id=<?php echo e($payment['id']); ?>"
-                       class="action-btn"
-                       style="background:#e63946;margin-left:8px;"
-                       onclick="return confirm('Waive this payment?');">
-                        Waive
-                    </a>
+                    <form method="post" action="waive.php" style="display:inline;" onsubmit="return confirm('Waive this payment?');">
+                        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                        <input type="hidden" name="id" value="<?php echo e($payment['id']); ?>">
+                        <button type="submit" class="action-btn" style="background:#e63946;margin-left:8px;border:none;cursor:pointer;">
+                            Waive
+                        </button>
+                    </form>
                 </div>
             </div>
 

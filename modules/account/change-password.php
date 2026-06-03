@@ -29,7 +29,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'New password must be different from current password.';
     } else {
         $stmt = $pdo->prepare("
-            SELECT id, password
+            SELECT id, password_hash
             FROM users
             WHERE id = :id
             LIMIT 1
@@ -43,7 +43,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (!$user) {
             $error = 'User account not found.';
-        } elseif (!password_verify($currentPassword, $user['password'])) {
+        } elseif (!password_verify($currentPassword, $user['password_hash'])) {
             $error = 'Current password is incorrect.';
         } else {
             try {
@@ -51,12 +51,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $updateStmt = $pdo->prepare("
                     UPDATE users
-                    SET password = :password
+                    SET password_hash = :password_hash
                     WHERE id = :id
                 ");
 
                 $updateStmt->execute([
-                    'password' => $newPasswordHash,
+                    'password_hash' => $newPasswordHash,
                     'id' => $userId
                 ]);
 

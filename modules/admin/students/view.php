@@ -61,7 +61,7 @@ $classStmt = $pdo->prepare("
         GROUP_CONCAT(
             CONCAT(cs.day_of_week, ' ', TIME_FORMAT(cs.start_time, '%H:%i'), '-', TIME_FORMAT(cs.end_time, '%H:%i'))
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
-            SEPARATOR '<br>'
+            SEPARATOR '\n'
         ) AS session_summary
     FROM student_classes sc
     INNER JOIN classes c ON sc.class_id = c.id
@@ -143,7 +143,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <td style="padding:12px;"><?php echo e($class['branch_name']); ?></td>
                                 <td style="padding:12px;"><?php echo e($class['teacher_name'] ?? '-'); ?></td>
                                 <td style="padding:12px;">
-                                    <?php echo $class['session_summary'] ?: '<span class="muted-text">No active sessions</span>'; ?>
+                                    <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">No active sessions</span>'; ?>
                                 </td>
                             </tr>
                         <?php endforeach; ?>

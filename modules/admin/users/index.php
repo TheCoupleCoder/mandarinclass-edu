@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../../includes/header.php';
 if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
     redirect('index.php');
 }
+require_feature('module_users');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -106,10 +107,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 |
                                 <a href="reset-password.php?id=<?php echo e($user['id']); ?>">Reset Password</a>
                                 |
-                                <a href="toggle-status.php?id=<?php echo e($user['id']); ?>"
-                                   onclick="return confirm('Change this user status?');">
-                                    <?php echo $user['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
-                                </a>
+                                <form method="post" action="toggle-status.php" style="display:inline;" onsubmit="return confirm('Change this user status?');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                    <input type="hidden" name="id" value="<?php echo e($user['id']); ?>">
+                                    <button type="submit" style="background:none;border:none;color:#102a43;cursor:pointer;padding:0;font-size:inherit;">
+                                        <?php echo $user['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
+                                    </button>
+                                </form>
                             </td>
                         </tr>
                     <?php endforeach; ?>

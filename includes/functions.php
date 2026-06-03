@@ -109,3 +109,43 @@ function enforce_csrf_protection(): void
         }
     }
 }
+
+function get_feature_flags(): array
+{
+    static $flags = null;
+
+    if ($flags !== null) {
+        return $flags;
+    }
+
+    try {
+        $db = new Database();
+        $pdo = $db->connect();
+        $rows = $pdo->query("SELECT flag_key, is_enabled FROM feature_flags")->fetchAll();
+        $flags = [];
+        foreach ($rows as $row) {
+            $flags[$row['flag_key']] = (bool)$row['is_enabled'];
+        }
+    } catch (Exception $e) {
+        $flags = [];
+    }
+
+    return $flags;
+}
+
+function is_feature_enabled(string $key): bool
+{
+    $flags = get_feature_flags();
+    return $flags[$key] ?? true;
+}
+
+function require_feature(string $key): void
+{
+    if (current_user_role() === ROLE_SUPER_ADMIN) {
+        return;
+    }
+
+    if (!is_feature_enabled($key)) {
+        redirect('index.php');
+    }
+}

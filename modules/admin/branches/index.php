@@ -6,6 +6,7 @@ require_once __DIR__ . '/../../../includes/header.php';
 if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
     redirect('index.php');
 }
+require_feature('module_branches');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -104,10 +105,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td style="padding:12px;">
                                 <a href="edit.php?id=<?php echo e($branch['id']); ?>">Edit</a>
                                 |
-                                <a href="toggle-status.php?id=<?php echo e($branch['id']); ?>"
-                                   onclick="return confirm('Change this branch status?');">
-                                    <?php echo $branch['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
-                                </a>
+                                <form method="post" action="toggle-status.php" style="display:inline;" onsubmit="return confirm('Change this branch status?');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                    <input type="hidden" name="id" value="<?php echo e($branch['id']); ?>">
+                                    <button type="submit" style="background:none;border:none;color:#102a43;cursor:pointer;padding:0;font-size:inherit;">
+                                        <?php echo $branch['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
+                                    </button>
+                                </form>
                             </td>
                         </tr>
                     <?php endforeach; ?>

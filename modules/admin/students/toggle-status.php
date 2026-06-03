@@ -8,9 +8,15 @@ if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADM
     redirect('index.php');
 }
 
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    redirect('modules/admin/students/index.php');
+}
+
+enforce_csrf_protection();
+
 require_once __DIR__ . '/../../../config/database.php';
 
-$id = (int)($_GET['id'] ?? 0);
+$id = (int)($_POST['id'] ?? 0);
 
 if ($id <= 0) {
     redirect('modules/admin/students/index.php');

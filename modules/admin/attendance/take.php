@@ -112,6 +112,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $statuses = $_POST['status'] ?? [];
     $remarks = $_POST['remarks'] ?? [];
 
+    $validIdStmt = $pdo->prepare("SELECT student_id FROM student_classes WHERE class_id = :class_id");
+    $validIdStmt->execute(['class_id' => $session['class_id']]);
+    $validStudentIds = array_column($validIdStmt->fetchAll(), 'student_id');
+
     $pdo->beginTransaction();
 
     try {
@@ -138,6 +142,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         ");
 
         foreach ($statuses as $studentId => $status) {
+            if (!in_array((int)$studentId, $validStudentIds, true)) {
+                continue;
+            }
             $stmt->execute([
                 'class_id' => $session['class_id'],
                 'class_session_id' => $classSessionId,
