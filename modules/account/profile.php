@@ -153,9 +153,16 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     </p>
                 </div>
 
-                <a href="<?php echo BASE_URL; ?>/modules/account/change-password.php" class="primary-btn">
-                    Change Password
-                </a>
+                <div style="display:flex;gap:10px;">
+                    <?php if (current_user_role() === ROLE_TEACHER): ?>
+                    <a href="<?php echo BASE_URL; ?>/modules/account/edit-profile.php" class="btn-dark">
+                        Edit Profile
+                    </a>
+                    <?php endif; ?>
+                    <a href="<?php echo BASE_URL; ?>/modules/account/change-password.php" class="primary-btn">
+                        Change Password
+                    </a>
+                </div>
             </div>
 
             <div class="dashboard-grid">

@@ -1,0 +1,295 @@
+<?php
+$pageTitle = 'Edit Profile';
+
+require_once __DIR__ . '/../../includes/header.php';
+require_login();
+
+if (current_user_role() !== ROLE_TEACHER) {
+    redirect('modules/account/profile.php');
+}
+
+require_once __DIR__ . '/../../config/database.php';
+
+$db  = new Database();
+$pdo = $db->connect();
+
+$userId = $_SESSION['user_id'] ?? 0;
+
+$userStmt = $pdo->prepare("
+    SELECT id, full_name, mobile_number, gender, date_of_birth,
+           id_number, address1, address2, address3, address4, postcode, country
+    FROM users
+    WHERE id = :id
+    LIMIT 1
+");
+$userStmt->execute(['id' => $userId]);
+$user = $userStmt->fetch();
+
+if (!$user) {
+    die('User profile not found.');
+}
+
+$teacherStmt = $pdo->prepare("
+    SELECT id, specialization, years_of_experience, qualifications, biography
+    FROM teachers
+    WHERE user_id = :user_id
+    LIMIT 1
+");
+$teacherStmt->execute(['user_id' => $userId]);
+$teacher = $teacherStmt->fetch();
+
+if (!$teacher) {
+    redirect('modules/account/profile.php');
+}
+
+$error   = '';
+$success = '';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $fullName          = trim($_POST['full_name']          ?? '');
+    $mobileNumber      = trim($_POST['mobile_number']      ?? '');
+    $gender            = $_POST['gender']                  ?? '';
+    $dateOfBirth       = $_POST['date_of_birth'] !== ''    ? $_POST['date_of_birth'] : null;
+    $idNumber          = trim($_POST['id_number']          ?? '');
+    $address1          = trim($_POST['address1']           ?? '');
+    $address2          = trim($_POST['address2']           ?? '');
+    $address3          = trim($_POST['address3']           ?? '');
+    $address4          = trim($_POST['address4']           ?? '');
+    $postcode          = trim($_POST['postcode']           ?? '');
+    $country           = trim($_POST['country']            ?? '');
+    $specialization    = trim($_POST['specialization']     ?? '');
+    $yearsOfExperience = (int)($_POST['years_of_experience'] ?? 0);
+    $qualifications    = trim($_POST['qualifications']     ?? '');
+    $biography         = trim($_POST['biography']         ?? '');
+
+    if ($fullName === '') {
+        $error = 'Full name is required.';
+    } elseif (!in_array($gender, ['', 'MALE', 'FEMALE', 'OTHER'], true)) {
+        $error = 'Invalid gender selection.';
+    } else {
+        try {
+            $pdo->beginTransaction();
+
+            $pdo->prepare("
+                UPDATE users
+                SET full_name      = :full_name,
+                    mobile_number  = :mobile_number,
+                    gender         = :gender,
+                    date_of_birth  = :date_of_birth,
+                    id_number      = :id_number,
+                    address1       = :address1,
+                    address2       = :address2,
+                    address3       = :address3,
+                    address4       = :address4,
+                    postcode       = :postcode,
+                    country        = :country
+                WHERE id = :id
+            ")->execute([
+                'full_name'      => $fullName,
+                'mobile_number'  => $mobileNumber,
+                'gender'         => $gender ?: null,
+                'date_of_birth'  => $dateOfBirth,
+                'id_number'      => $idNumber,
+                'address1'       => $address1,
+                'address2'       => $address2,
+                'address3'       => $address3,
+                'address4'       => $address4,
+                'postcode'       => $postcode,
+                'country'        => $country,
+                'id'             => $userId,
+            ]);
+
+            $pdo->prepare("
+                UPDATE teachers
+                SET specialization     = :specialization,
+                    years_of_experience = :years_of_experience,
+                    qualifications     = :qualifications,
+                    biography          = :biography
+                WHERE user_id = :user_id
+            ")->execute([
+                'specialization'     => $specialization,
+                'years_of_experience' => $yearsOfExperience,
+                'qualifications'     => $qualifications,
+                'biography'          => $biography,
+                'user_id'            => $userId,
+            ]);
+
+            $pdo->commit();
+
+            $_SESSION['full_name'] = $fullName;
+
+            audit_log('EDIT_PROFILE', 'ACCOUNT', 'Teacher updated own profile.');
+
+            $success = 'Profile updated successfully.';
+
+            // Refresh data
+            $userStmt->execute(['id' => $userId]);
+            $user = $userStmt->fetch();
+
+            $teacherStmt->execute(['user_id' => $userId]);
+            $teacher = $teacherStmt->fetch();
+
+        } catch (PDOException $e) {
+            $pdo->rollBack();
+            $error = 'Failed to update profile. Please try again.';
+        }
+    }
+}
+
+require_once __DIR__ . '/../../includes/sidebar.php';
+?>
+
+<main class="main-content">
+    <div class="topbar">
+        <h1>Edit Profile</h1>
+        <div class="user-info">
+            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Teacher'); ?>
+            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
+        </div>
+    </div>
+
+    <div class="page-content">
+
+        <?php if ($error): ?>
+            <div class="alert-error"><?php echo e($error); ?></div>
+        <?php endif; ?>
+        <?php if ($success): ?>
+            <div class="alert-success"><?php echo e($success); ?></div>
+        <?php endif; ?>
+
+        <form method="post">
+
+            <!-- Personal Information -->
+            <div class="content-card">
+                <div class="page-title-row">
+                    <div>
+                        <h2>Personal Information</h2>
+                        <p class="muted-text">Update your personal details below.</p>
+                    </div>
+                    <div style="display:flex;gap:10px;">
+                        <a href="<?php echo BASE_URL; ?>/modules/account/profile.php" class="btn-dark">
+                            Cancel
+                        </a>
+                        <button type="submit" class="primary-btn">Save Changes</button>
+                    </div>
+                </div>
+
+                <div class="detail-grid">
+                    <div class="detail-item">
+                        <label>Full Name *</label>
+                        <input name="full_name" required class="form-control"
+                               value="<?php echo e($user['full_name']); ?>">
+                    </div>
+
+                    <div class="detail-item">
+                        <label>Mobile Number</label>
+                        <input name="mobile_number" class="form-control"
+                               value="<?php echo e($user['mobile_number']); ?>">
+                    </div>
+
+                    <div class="detail-item">
+                        <label>Gender</label>
+                        <select name="gender" class="form-control">
+                            <option value="">— Select —</option>
+                            <?php foreach (['MALE' => 'Male', 'FEMALE' => 'Female', 'OTHER' => 'Other'] as $val => $label): ?>
+                                <option value="<?php echo $val; ?>" <?php echo ($user['gender'] === $val) ? 'selected' : ''; ?>>
+                                    <?php echo $label; ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div class="detail-item">
+                        <label>Date of Birth</label>
+                        <input type="date" name="date_of_birth" class="form-control"
+                               value="<?php echo e($user['date_of_birth']); ?>">
+                    </div>
+
+                    <div class="detail-item">
+                        <label>ID Number</label>
+                        <input name="id_number" class="form-control"
+                               value="<?php echo e($user['id_number']); ?>">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Address -->
+            <div class="content-card">
+                <h2>Address</h2>
+
+                <div class="detail-grid">
+                    <div class="detail-item full-width">
+                        <label>Address Line 1</label>
+                        <input name="address1" class="form-control"
+                               value="<?php echo e($user['address1']); ?>">
+                    </div>
+                    <div class="detail-item full-width">
+                        <label>Address Line 2</label>
+                        <input name="address2" class="form-control"
+                               value="<?php echo e($user['address2']); ?>">
+                    </div>
+                    <div class="detail-item full-width">
+                        <label>Address Line 3</label>
+                        <input name="address3" class="form-control"
+                               value="<?php echo e($user['address3']); ?>">
+                    </div>
+                    <div class="detail-item full-width">
+                        <label>Address Line 4</label>
+                        <input name="address4" class="form-control"
+                               value="<?php echo e($user['address4']); ?>">
+                    </div>
+                    <div class="detail-item">
+                        <label>Postcode</label>
+                        <input name="postcode" class="form-control"
+                               value="<?php echo e($user['postcode']); ?>">
+                    </div>
+                    <div class="detail-item">
+                        <label>Country</label>
+                        <input name="country" class="form-control"
+                               value="<?php echo e($user['country']); ?>">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Teacher Profile -->
+            <div class="content-card">
+                <h2>Teacher Profile</h2>
+                <p class="muted-text" style="margin-bottom:20px;">
+                    These details are visible to students and admins.
+                </p>
+
+                <div class="detail-grid">
+                    <div class="detail-item">
+                        <label>Specialization</label>
+                        <input name="specialization" class="form-control"
+                               placeholder="e.g. IGCSE Mandarin, Adult Mandarin"
+                               value="<?php echo e($teacher['specialization']); ?>">
+                    </div>
+
+                    <div class="detail-item">
+                        <label>Years of Experience</label>
+                        <input type="number" name="years_of_experience" min="0" class="form-control"
+                               value="<?php echo e($teacher['years_of_experience']); ?>">
+                    </div>
+
+                    <div class="detail-item full-width">
+                        <label>Qualifications</label>
+                        <textarea name="qualifications" rows="4" class="form-control"><?php echo e($teacher['qualifications']); ?></textarea>
+                    </div>
+
+                    <div class="detail-item full-width">
+                        <label>Biography</label>
+                        <textarea name="biography" rows="5" class="form-control"><?php echo e($teacher['biography']); ?></textarea>
+                    </div>
+                </div>
+
+                <div style="margin-top:24px;display:flex;gap:10px;">
+                    <button type="submit" class="primary-btn">Save Changes</button>
+                    <a href="<?php echo BASE_URL; ?>/modules/account/profile.php" class="btn-dark">Cancel</a>
+                </div>
+            </div>
+
+        </form>
+    </div>
+
+<?php require_once __DIR__ . '/../../includes/footer.php'; ?>
