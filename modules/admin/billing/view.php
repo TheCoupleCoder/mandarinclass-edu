@@ -108,32 +108,32 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <h2>Payment Transactions</h2>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Date</th>
-                        <th style="padding:12px;text-align:left;">Amount</th>
-                        <th style="padding:12px;text-align:left;">Method</th>
-                        <th style="padding:12px;text-align:left;">Reference</th>
-                        <th style="padding:12px;text-align:left;">Remarks</th>
+                        <th>Date</th>
+                        <th>Amount</th>
+                        <th>Method</th>
+                        <th>Reference</th>
+                        <th>Remarks</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($transactions)): ?>
                         <tr>
-                            <td colspan="5" style="padding:14px;">No transactions found.</td>
+                            <td colspan="5">No transactions found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($transactions as $transaction): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($transaction['payment_date']); ?></td>
-                            <td style="padding:12px;">RM<?php echo number_format((float)$transaction['amount'], 2); ?></td>
-                            <td style="padding:12px;"><?php echo e($transaction['payment_method']); ?></td>
-                            <td style="padding:12px;"><?php echo e($transaction['reference_no']); ?></td>
-                            <td style="padding:12px;"><?php echo e($transaction['remarks']); ?></td>
+                        <tr>
+                            <td><?php echo e($transaction['payment_date']); ?></td>
+                            <td>RM<?php echo number_format((float)$transaction['amount'], 2); ?></td>
+                            <td><?php echo e($transaction['payment_method']); ?></td>
+                            <td><?php echo e($transaction['reference_no']); ?></td>
+                            <td><?php echo e($transaction['remarks']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

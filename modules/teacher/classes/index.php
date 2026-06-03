@@ -63,7 +63,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:20px;">
+            <div class="filter-form">
                 <div>
                     <h2>Classes</h2>
                     <p class="muted-text">Classes you are assigned to or have created.</p>
@@ -71,47 +71,46 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <a href="create.php" class="primary-btn">+ Create Class</a>
             </div>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
-                    <tr style="background:#f4f7fb;">
-                        <th style="padding:12px;text-align:left;">Code</th>
-                        <th style="padding:12px;text-align:left;">Class Name</th>
-                        <th style="padding:12px;text-align:left;">Branch</th>
-                        <th style="padding:12px;text-align:left;">Sessions</th>
-                        <th style="padding:12px;text-align:left;">Fee</th>
-                        <th style="padding:12px;text-align:center;">Students</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
-                        <th style="padding:12px;text-align:left;">Action</th>
+                    <tr>
+                        <th>Code</th>
+                        <th>Class Name</th>
+                        <th>Branch</th>
+                        <th>Sessions</th>
+                        <th>Fee</th>
+                        <th style="text-align:center;">Students</th>
+                        <th>Status</th>
+                        <th>Action</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($classes)): ?>
                         <tr>
-                            <td colspan="8" style="padding:14px;">No classes found. <a href="create.php">Create your first class.</a></td>
+                            <td colspan="8">No classes found. <a href="create.php">Create your first class.</a></td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($classes as $class): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($class['class_code']); ?></td>
-                            <td style="padding:12px;"><?php echo e($class['class_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($class['branch_name']); ?></td>
-                            <td style="padding:12px;font-size:13px;">
+                        <tr>
+                            <td><?php echo e($class['class_code']); ?></td>
+                            <td><?php echo e($class['class_name']); ?></td>
+                            <td><?php echo e($class['branch_name']); ?></td>
+                            <td style="font-size:13px;">
                                 <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">—</span>'; ?>
                             </td>
-                            <td style="padding:12px;">
+                            <td>
                                 RM<?php echo number_format((float)$class['fee_amount'], 2); ?><br>
                                 <small><?php echo e($class['fee_type']); ?></small>
                             </td>
-                            <td style="padding:12px;text-align:center;"><?php echo e($class['student_count']); ?></td>
-                            <td style="padding:12px;">
-                                <span style="padding:3px 10px;border-radius:20px;font-size:12px;font-weight:600;
-                                    <?php echo $class['status'] === 'ACTIVE' ? 'background:#d1fae5;color:#065f46;' : 'background:#fee2e2;color:#991b1b;'; ?>">
+                            <td style="text-align:center;"><?php echo e($class['student_count']); ?></td>
+                            <td>
+                                <span class="<?php echo $class['status'] === 'ACTIVE' ? 'pill pill-success' : 'pill pill-danger'; ?>">
                                     <?php echo e($class['status']); ?>
                                 </span>
                             </td>
-                            <td style="padding:12px;white-space:nowrap;">
+                            <td class="no-wrap">
                                 <a href="view.php?id=<?php echo e($class['id']); ?>">View</a>
                                 |
                                 <a href="edit.php?id=<?php echo e($class['id']); ?>">Edit</a>

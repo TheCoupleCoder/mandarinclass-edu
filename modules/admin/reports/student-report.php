@@ -86,10 +86,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <h2>Students</h2>
 
-            <form method="get" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px;">
+            <form method="get" class="filter-form">
                 <div>
                     <label>Status</label>
-                    <select name="status" style="padding:10px;">
+                    <select name="status" class="filter-input">
                         <option value="">All</option>
                         <option value="ACTIVE" <?php echo $status === 'ACTIVE' ? 'selected' : ''; ?>>ACTIVE</option>
                         <option value="INACTIVE" <?php echo $status === 'INACTIVE' ? 'selected' : ''; ?>>INACTIVE</option>
@@ -98,7 +98,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div>
                     <label>Branch</label>
-                    <select name="branch_id" style="padding:10px;">
+                    <select name="branch_id" class="filter-input">
                         <option value="">All Branches</option>
                         <?php foreach ($branches as $branch): ?>
                             <option value="<?php echo e($branch['id']); ?>" <?php echo (string)$branchId === (string)$branch['id'] ? 'selected' : ''; ?>>
@@ -110,7 +110,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div>
                     <label>Class</label>
-                    <select name="class_id" style="padding:10px;">
+                    <select name="class_id" class="filter-input">
                         <option value="">All Classes</option>
                         <?php foreach ($classes as $class): ?>
                             <option value="<?php echo e($class['id']); ?>" <?php echo (string)$classId === (string)$class['id'] ? 'selected' : ''; ?>>
@@ -120,7 +120,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </select>
                 </div>
 
-                <div style="align-self:end;">
+                <div class="self-end">
                     <button type="submit" class="primary-btn">Filter</button>
                 </div>
             </form>
@@ -129,35 +129,35 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 Total students found: <strong><?php echo count($students); ?></strong>
             </p>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Student Code</th>
-                        <th style="padding:12px;text-align:left;">Name</th>
-                        <th style="padding:12px;text-align:left;">Email</th>
-                        <th style="padding:12px;text-align:left;">Mobile</th>
-                        <th style="padding:12px;text-align:left;">Branches</th>
-                        <th style="padding:12px;text-align:left;">Classes</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
+                        <th>Student Code</th>
+                        <th>Name</th>
+                        <th>Email</th>
+                        <th>Mobile</th>
+                        <th>Branches</th>
+                        <th>Classes</th>
+                        <th>Status</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($students)): ?>
                         <tr>
-                            <td colspan="7" style="padding:14px;">No students found.</td>
+                            <td colspan="7">No students found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($students as $student): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($student['student_code']); ?></td>
-                            <td style="padding:12px;"><?php echo e($student['full_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($student['email']); ?></td>
-                            <td style="padding:12px;"><?php echo e($student['mobile_number']); ?></td>
-                            <td style="padding:12px;"><?php echo e($student['branches']); ?></td>
-                            <td style="padding:12px;"><?php echo e($student['classes']); ?></td>
-                            <td style="padding:12px;"><?php echo e($student['status']); ?></td>
+                        <tr>
+                            <td><?php echo e($student['student_code']); ?></td>
+                            <td><?php echo e($student['full_name']); ?></td>
+                            <td><?php echo e($student['email']); ?></td>
+                            <td><?php echo e($student['mobile_number']); ?></td>
+                            <td><?php echo e($student['branches']); ?></td>
+                            <td><?php echo e($student['classes']); ?></td>
+                            <td><?php echo e($student['status']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

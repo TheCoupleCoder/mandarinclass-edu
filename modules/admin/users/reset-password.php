@@ -64,29 +64,29 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <p>Reset password for: <strong><?php echo e($user['full_name']); ?></strong></p>
 
             <?php if ($error): ?>
-                <div style="background:#ffe8e8;color:#b00020;padding:12px;border-radius:8px;margin-bottom:20px;">
+                <div class="alert-error">
                     <?php echo e($error); ?>
                 </div>
             <?php endif; ?>
 
             <?php if ($success): ?>
-                <div style="background:#e8fff0;color:#087f23;padding:12px;border-radius:8px;margin-bottom:20px;">
+                <div class="alert-success">
                     <?php echo e($success); ?>
                 </div>
             <?php endif; ?>
 
             <form method="post">
                 <label>New Password</label>
-                <input type="password" name="new_password" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <input type="password" name="new_password" required class="form-control">
 
                 <label>Confirm Password</label>
-                <input type="password" name="confirm_password" required style="width:100%;padding:10px;margin-bottom:20px;">
+                <input type="password" name="confirm_password" required class="form-control-lg">
 
-                <button type="submit" style="background:#25CBD6;color:white;border:none;padding:12px 20px;border-radius:8px;font-weight:bold;">
+                <button type="submit" class="primary-btn">
                     Reset Password
                 </button>
 
-                <a href="index.php" style="margin-left:10px;">Back</a>
+                <a href="index.php" class="ml-10">Back</a>
             </form>
         </div>
     </div>

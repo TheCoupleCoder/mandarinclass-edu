@@ -122,27 +122,27 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php if (empty($classes)): ?>
                 <p>No class assigned.</p>
             <?php else: ?>
-                <div style="overflow-x:auto;">
-                    <table style="width:100%;border-collapse:collapse;">
+                <div class="table-scroll">
+                    <table>
                         <thead>
                         <tr>
-                            <th style="padding:12px;text-align:left;">Class</th>
-                            <th style="padding:12px;text-align:left;">Branch</th>
-                            <th style="padding:12px;text-align:left;">Teacher</th>
-                            <th style="padding:12px;text-align:left;">Sessions</th>
+                            <th>Class</th>
+                            <th>Branch</th>
+                            <th>Teacher</th>
+                            <th>Sessions</th>
                         </tr>
                         </thead>
                         <tbody>
                         <?php foreach ($classes as $class): ?>
-                            <tr style="border-bottom:1px solid #eee;">
-                                <td style="padding:12px;">
+                            <tr>
+                                <td>
                                     <?php echo e($class['class_name']); ?>
                                     <br>
                                     <small><?php echo e($class['class_code']); ?></small>
                                 </td>
-                                <td style="padding:12px;"><?php echo e($class['branch_name']); ?></td>
-                                <td style="padding:12px;"><?php echo e($class['teacher_name'] ?? '-'); ?></td>
-                                <td style="padding:12px;">
+                                <td><?php echo e($class['branch_name']); ?></td>
+                                <td><?php echo e($class['teacher_name'] ?? '-'); ?></td>
+                                <td>
                                     <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">No active sessions</span>'; ?>
                                 </td>
                             </tr>

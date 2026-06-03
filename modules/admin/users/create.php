@@ -90,7 +90,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
         <div class="content-card">
             <?php if ($error): ?>
-                <div style="background:#ffe8e8;color:#b00020;padding:12px;border-radius:8px;margin-bottom:20px;">
+                <div class="alert-error">
                     <?php echo e($error); ?>
                 </div>
             <?php endif; ?>
@@ -99,16 +99,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <h3>Login Information</h3>
 
                 <label>Username *</label>
-                <input name="username" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="username" required class="form-control">
 
                 <label>Email *</label>
-                <input type="email" name="email" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <input type="email" name="email" required class="form-control">
 
                 <label>Password *</label>
-                <input type="password" name="password" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <input type="password" name="password" required class="form-control">
 
                 <label>Role *</label>
-                <select name="role" required style="width:100%;padding:10px;margin-bottom:20px;">
+                <select name="role" required class="form-control-lg">
                     <option value="">-- Select Role --</option>
                     <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
                     <option value="SUPER_ADMIN">Super Admin</option>
@@ -122,10 +122,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <h3>Personal Information</h3>
 
                 <label>Full Name *</label>
-                <input name="full_name" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="full_name" required class="form-control">
 
                 <label>Gender</label>
-                <select name="gender" style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="gender" class="form-control">
                     <option value="">-- Select Gender --</option>
                     <option value="MALE">Male</option>
                     <option value="FEMALE">Female</option>
@@ -133,39 +133,39 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
 
                 <label>Date of Birth</label>
-                <input type="date" name="date_of_birth" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input type="date" name="date_of_birth" class="form-control">
 
                 <label>ID Number</label>
-                <input name="id_number" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="id_number" class="form-control">
 
                 <label>Mobile Number</label>
-                <input name="mobile_number" style="width:100%;padding:10px;margin-bottom:20px;">
+                <input name="mobile_number" class="form-control-lg">
 
                 <h3>Address</h3>
 
                 <label>Address 1</label>
-                <input name="address1" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address1" class="form-control">
 
                 <label>Address 2</label>
-                <input name="address2" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address2" class="form-control">
 
                 <label>Address 3</label>
-                <input name="address3" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address3" class="form-control">
 
                 <label>Address 4</label>
-                <input name="address4" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address4" class="form-control">
 
                 <label>Postcode</label>
-                <input name="postcode" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="postcode" class="form-control">
 
                 <label>Country</label>
-                <input name="country" value="Malaysia" style="width:100%;padding:10px;margin-bottom:20px;">
+                <input name="country" value="Malaysia" class="form-control-lg">
 
-                <button type="submit" style="background:#25CBD6;color:white;border:none;padding:12px 20px;border-radius:8px;font-weight:bold;">
+                <button type="submit" class="primary-btn">
                     Save User
                 </button>
 
-                <a href="index.php" style="margin-left:10px;">Cancel</a>
+                <a href="index.php" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

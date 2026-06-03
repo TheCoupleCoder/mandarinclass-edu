@@ -160,45 +160,45 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php echo e(substr($session['end_time'], 0, 5)); ?>
             </p>
 
-            <form method="get" style="margin-bottom:20px;">
+            <form method="get" class="mb-20">
                 <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
                 <input type="date" name="date" value="<?php echo e($attendanceDate); ?>"
-                       style="padding:10px;border:1px solid #ddd;border-radius:8px;">
-                <button type="submit" style="padding:10px 16px;border:none;background:#102a43;color:white;border-radius:8px;">
+                       class="filter-input">
+                <button type="submit" class="btn-dark">
                     View
                 </button>
             </form>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Student Code</th>
-                        <th style="padding:12px;text-align:left;">Name</th>
-                        <th style="padding:12px;text-align:left;">Student Status</th>
-                        <th style="padding:12px;text-align:left;">Attendance Status</th>
-                        <th style="padding:12px;text-align:left;">Remarks</th>
-                        <th style="padding:12px;text-align:left;">Updated At</th>
+                        <th>Student Code</th>
+                        <th>Name</th>
+                        <th>Student Status</th>
+                        <th>Attendance Status</th>
+                        <th>Remarks</th>
+                        <th>Updated At</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td colspan="6" style="padding:14px;">No students enrolled in this class.</td>
+                            <td colspan="6">No students enrolled in this class.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($records as $record): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($record['student_code']); ?></td>
-                            <td style="padding:12px;"><?php echo e($record['full_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($record['student_status']); ?></td>
-                            <td style="padding:12px;">
+                        <tr>
+                            <td><?php echo e($record['student_code']); ?></td>
+                            <td><?php echo e($record['full_name']); ?></td>
+                            <td><?php echo e($record['student_status']); ?></td>
+                            <td>
                                 <?php echo e($record['attendance_status'] ?? 'NOT_MARKED'); ?>
                             </td>
-                            <td style="padding:12px;"><?php echo e($record['remarks']); ?></td>
-                            <td style="padding:12px;"><?php echo e($record['updated_at']); ?></td>
+                            <td><?php echo e($record['remarks']); ?></td>
+                            <td><?php echo e($record['updated_at']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -206,8 +206,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <a href="take.php?class_session_id=<?php echo e($classSessionId); ?>&date=<?php echo e($attendanceDate); ?>"
-               class="primary-btn"
-               style="margin-top:20px;">
+               class="primary-btn mt-20">
                 Take / Edit Attendance
             </a>
         </div>

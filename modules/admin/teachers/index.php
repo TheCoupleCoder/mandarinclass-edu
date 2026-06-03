@@ -63,58 +63,58 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
+            <div class="filter-form">
                 <h2>Teachers</h2>
-                <a href="create.php" style="background:#25CBD6;color:white;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold;">
+                <a href="create.php" class="primary-btn">
                     + Add Teacher
                 </a>
             </div>
 
-            <form method="get" style="margin-bottom:20px;">
+            <form method="get" class="filter-form">
                 <input
                     type="text"
                     name="search"
                     placeholder="Search teacher..."
                     value="<?php echo e($search); ?>"
-                    style="padding:10px;width:320px;border:1px solid #ddd;border-radius:8px;"
+                    class="filter-input" style="width:320px;"
                 >
-                <button type="submit" style="padding:10px 16px;border:none;background:#102a43;color:white;border-radius:8px;">
+                <button type="submit" class="btn-dark">
                     Search
                 </button>
             </form>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
-                    <tr style="background:#f4f7fb;">
-                        <th style="padding:12px;text-align:left;">ID</th>
-                        <th style="padding:12px;text-align:left;">Employee Code</th>
-                        <th style="padding:12px;text-align:left;">Name</th>
-                        <th style="padding:12px;text-align:left;">Email</th>
-                        <th style="padding:12px;text-align:left;">Branches</th>
-                        <th style="padding:12px;text-align:left;">Specialization</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
-                        <th style="padding:12px;text-align:left;">Action</th>
+                    <tr>
+                        <th>ID</th>
+                        <th>Employee Code</th>
+                        <th>Name</th>
+                        <th>Email</th>
+                        <th>Branches</th>
+                        <th>Specialization</th>
+                        <th>Status</th>
+                        <th>Action</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($teachers)): ?>
                         <tr>
-                            <td colspan="8" style="padding:14px;">No teachers found.</td>
+                            <td colspan="8">No teachers found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($teachers as $teacher): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($teacher['id']); ?></td>
-                            <td style="padding:12px;"><?php echo e($teacher['employee_code']); ?></td>
-                            <td style="padding:12px;"><?php echo e($teacher['full_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($teacher['email']); ?></td>
-                            <td style="padding:12px;"><?php echo e($teacher['branches']); ?></td>
-                            <td style="padding:12px;"><?php echo e($teacher['specialization']); ?></td>
-                            <td style="padding:12px;"><?php echo e($teacher['status']); ?></td>
-                            <td style="padding:12px;">
+                        <tr>
+                            <td><?php echo e($teacher['id']); ?></td>
+                            <td><?php echo e($teacher['employee_code']); ?></td>
+                            <td><?php echo e($teacher['full_name']); ?></td>
+                            <td><?php echo e($teacher['email']); ?></td>
+                            <td><?php echo e($teacher['branches']); ?></td>
+                            <td><?php echo e($teacher['specialization']); ?></td>
+                            <td><?php echo e($teacher['status']); ?></td>
+                            <td>
                                 <a href="view.php?id=<?php echo e($teacher['id']); ?>">View</a>
                                 |
                                 <a href="edit.php?id=<?php echo e($teacher['id']); ?>">Edit</a>
@@ -122,7 +122,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <form method="post" action="toggle-status.php" style="display:inline;" onsubmit="return confirm('Change this teacher status?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                     <input type="hidden" name="id" value="<?php echo e($teacher['id']); ?>">
-                                    <button type="submit" style="background:none;border:none;color:#102a43;cursor:pointer;padding:0;font-size:inherit;">
+                                    <button type="submit" class="btn-link">
                                         <?php echo $teacher['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                     </button>
                                 </form>

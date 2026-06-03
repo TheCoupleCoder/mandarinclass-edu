@@ -230,12 +230,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
             <?php endif; ?>
 
-            <form method="get" style="margin-bottom:20px;">
+            <form method="get" class="mb-20">
                 <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
                 <label>Attendance Date</label>
                 <input type="date" name="date" value="<?php echo e($attendanceDate); ?>"
-                       style="padding:10px;border:1px solid #ddd;border-radius:8px;">
-                <button type="submit" style="padding:10px 16px;border:none;background:#102a43;color:white;border-radius:8px;">
+                       class="filter-input">
+                <button type="submit" class="btn-dark">
                     Load
                 </button>
             </form>
@@ -243,22 +243,22 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <form method="post">
                 <input type="hidden" name="attendance_date" value="<?php echo e($attendanceDate); ?>">
 
-                <div style="overflow-x:auto;">
-                    <table style="width:100%;border-collapse:collapse;">
+                <div class="table-scroll">
+                    <table>
                         <thead>
                         <tr>
-                            <th style="padding:12px;text-align:left;">Student Code</th>
-                            <th style="padding:12px;text-align:left;">Student Name</th>
-                            <th style="padding:12px;text-align:left;">Student Status</th>
-                            <th style="padding:12px;text-align:left;">Attendance Status</th>
-                            <th style="padding:12px;text-align:left;">Remarks</th>
+                            <th>Student Code</th>
+                            <th>Student Name</th>
+                            <th>Student Status</th>
+                            <th>Attendance Status</th>
+                            <th>Remarks</th>
                         </tr>
                         </thead>
 
                         <tbody>
                         <?php if (empty($students)): ?>
                             <tr>
-                                <td colspan="5" style="padding:14px;">
+                                <td colspan="5">
                                     No students enrolled in this class.
                                 </td>
                             </tr>
@@ -267,13 +267,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php foreach ($students as $student): ?>
                             <?php $currentStatus = $student['attendance_status'] ?? 'PRESENT'; ?>
 
-                            <tr style="border-bottom:1px solid #eee;">
-                                <td style="padding:12px;"><?php echo e($student['student_code']); ?></td>
-                                <td style="padding:12px;"><?php echo e($student['full_name']); ?></td>
-                                <td style="padding:12px;"><?php echo e($student['student_status']); ?></td>
-                                <td style="padding:12px;">
+                            <tr>
+                                <td><?php echo e($student['student_code']); ?></td>
+                                <td><?php echo e($student['full_name']); ?></td>
+                                <td><?php echo e($student['student_status']); ?></td>
+                                <td>
                                     <select name="status[<?php echo e($student['student_id']); ?>]"
-                                            style="padding:8px;border:1px solid #ddd;border-radius:8px;">
+                                            class="filter-input">
                                         <?php foreach (['PRESENT', 'ABSENT', 'LATE', 'MC', 'HOLIDAY'] as $status): ?>
                                             <option value="<?php echo $status; ?>" <?php echo $currentStatus === $status ? 'selected' : ''; ?>>
                                                 <?php echo $status; ?>
@@ -281,11 +281,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                         <?php endforeach; ?>
                                     </select>
                                 </td>
-                                <td style="padding:12px;">
+                                <td>
                                     <input
                                         name="remarks[<?php echo e($student['student_id']); ?>]"
                                         value="<?php echo e($student['attendance_remarks']); ?>"
-                                        style="width:100%;padding:8px;border:1px solid #ddd;border-radius:8px;"
+                                        class="form-control"
                                     >
                                 </td>
                             </tr>
@@ -295,7 +295,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <?php if (!empty($students)): ?>
-                    <button type="submit" class="primary-btn" style="margin-top:20px;">
+                    <button type="submit" class="primary-btn mt-20">
                         Save Attendance
                     </button>
                 <?php endif; ?>

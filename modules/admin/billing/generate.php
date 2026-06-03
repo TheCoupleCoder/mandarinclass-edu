@@ -156,7 +156,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
             <form method="post">
                 <label>Class *</label>
-                <select name="class_id" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="class_id" required class="form-control">
                     <option value="">-- Select Class --</option>
                     <?php foreach ($classes as $class): ?>
                         <option value="<?php echo e($class['id']); ?>">
@@ -169,15 +169,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Billing Period Start *</label>
                 <input type="date" name="billing_period_start" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Billing Period End *</label>
                 <input type="date" name="billing_period_end" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Due Date</label>
                 <input type="date" name="due_date"
-                       style="width:100%;padding:10px;margin-bottom:20px;">
+                       class="form-control-lg">
 
                 <button type="submit" class="primary-btn">
                     Generate Billing

@@ -79,16 +79,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 View recent important system actions. Showing latest 300 records.
             </p>
 
-            <form method="get" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px;">
+            <form method="get" class="filter-form">
                 <input
                     type="text"
                     name="search"
                     placeholder="Search action, user, description..."
                     value="<?php echo e($search); ?>"
-                    style="padding:10px;width:320px;"
+                    class="filter-input" style="width:320px;"
                 >
 
-                <select name="module" style="padding:10px;">
+                <select name="module" class="filter-input">
                     <option value="">All Modules</option>
                     <?php foreach ($modules as $moduleRow): ?>
                         <option value="<?php echo e($moduleRow['module']); ?>" <?php echo $module === $moduleRow['module'] ? 'selected' : ''; ?>>
@@ -102,40 +102,40 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </button>
             </form>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Date/Time</th>
-                        <th style="padding:12px;text-align:left;">User</th>
-                        <th style="padding:12px;text-align:left;">Role</th>
-                        <th style="padding:12px;text-align:left;">Module</th>
-                        <th style="padding:12px;text-align:left;">Action</th>
-                        <th style="padding:12px;text-align:left;">Description</th>
-                        <th style="padding:12px;text-align:left;">IP</th>
+                        <th>Date/Time</th>
+                        <th>User</th>
+                        <th>Role</th>
+                        <th>Module</th>
+                        <th>Action</th>
+                        <th>Description</th>
+                        <th>IP</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($logs)): ?>
                         <tr>
-                            <td colspan="7" style="padding:14px;">No audit logs found.</td>
+                            <td colspan="7">No audit logs found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($logs as $log): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($log['created_at']); ?></td>
-                            <td style="padding:12px;">
+                        <tr>
+                            <td><?php echo e($log['created_at']); ?></td>
+                            <td>
                                 <?php echo e($log['full_name'] ?? 'System/Unknown'); ?>
                                 <br>
                                 <small><?php echo e($log['username'] ?? '-'); ?></small>
                             </td>
-                            <td style="padding:12px;"><?php echo e($log['role'] ?? '-'); ?></td>
-                            <td style="padding:12px;"><?php echo e($log['module']); ?></td>
-                            <td style="padding:12px;"><?php echo e($log['action']); ?></td>
-                            <td style="padding:12px;"><?php echo e($log['description']); ?></td>
-                            <td style="padding:12px;"><?php echo e($log['ip_address']); ?></td>
+                            <td><?php echo e($log['role'] ?? '-'); ?></td>
+                            <td><?php echo e($log['module']); ?></td>
+                            <td><?php echo e($log['action']); ?></td>
+                            <td><?php echo e($log['description']); ?></td>
+                            <td><?php echo e($log['ip_address']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

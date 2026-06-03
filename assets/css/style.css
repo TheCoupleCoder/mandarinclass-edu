@@ -12,6 +12,7 @@
     --text-main: #102a43;
     --text-muted: #627d98;
     --border: #e5e7eb;
+    --border-light: #eee;
     --danger: #e63946;
     --success: #087f23;
     --shadow-sm: 0 4px 14px rgba(15, 23, 42, 0.06);
@@ -177,11 +178,16 @@ a:hover {
     box-shadow: var(--shadow-sm);
     border: 1px solid rgba(229, 231, 235, 0.8);
     transition: all 0.18s ease;
+    text-decoration: none;
+    color: inherit;
+    display: block;
 }
 
 .dashboard-card:hover {
     transform: translateY(-3px);
     box-shadow: var(--shadow-md);
+    text-decoration: none;
+    color: inherit;
 }
 
 .dashboard-card h3 {
@@ -252,6 +258,67 @@ textarea {
     resize: vertical;
 }
 
+/* Standard form field — full width with consistent padding */
+.form-control {
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 12px;
+}
+
+/* Form field with extra bottom spacing (last field before a button) */
+.form-control-lg {
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 20px;
+}
+
+/* Filter/search inputs inside horizontal filter bars */
+.filter-input {
+    padding: 10px;
+    border: 1px solid #ddd;
+    border-radius: 8px;
+    background: #fff;
+    font-family: inherit;
+    font-size: 14px;
+    color: #334e68;
+}
+
+/* Horizontal filter bar — date pickers, selects, search inputs in a row */
+.filter-form {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 20px;
+    align-items: flex-start;
+}
+
+/* Aligns a filter-form child (e.g. a submit button) to the bottom of the row */
+.self-end {
+    align-self: flex-end;
+}
+
+/* Checkbox group wrapper */
+.checkbox-group {
+    margin-bottom: 18px;
+}
+
+/* Individual checkbox label row */
+.checkbox-item {
+    display: block;
+    margin-bottom: 8px;
+    font-weight: normal;
+    cursor: pointer;
+}
+
+/* Small hint text beneath a checkbox label */
+.checkbox-hint {
+    display: block;
+    margin-left: 22px;
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: normal;
+}
+
 /* =========================
    Buttons
 ========================= */
@@ -271,6 +338,7 @@ button[type="submit"] {
     cursor: pointer;
 }
 
+/* Primary teal button — main CTA, forms, links */
 .primary-btn,
 .action-btn {
     background: var(--primary);
@@ -281,6 +349,9 @@ button[type="submit"] {
     font-weight: 700;
     text-decoration: none;
     display: inline-block;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 14px;
 }
 
 .primary-btn:hover,
@@ -290,14 +361,97 @@ button[type="submit"] {
     text-decoration: none;
 }
 
+/* Dark navy button — secondary actions (search, add session) */
+.btn-dark {
+    background: var(--sidebar-bg);
+    color: #ffffff;
+    border: none;
+    padding: 10px 16px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: 600;
+    font-size: 14px;
+    display: inline-block;
+    text-decoration: none;
+}
+
+.btn-dark:hover {
+    background: var(--sidebar-bg-soft);
+    color: #ffffff;
+    text-decoration: none;
+}
+
+/* Red/danger button — delete, remove */
+.btn-danger {
+    background: var(--danger);
+    color: #ffffff;
+    border: none;
+    padding: 10px 14px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-family: inherit;
+    font-weight: 600;
+    font-size: 14px;
+    display: inline-block;
+    text-decoration: none;
+}
+
+.btn-danger:hover {
+    background: #c82333;
+    color: #ffffff;
+    text-decoration: none;
+}
+
+/* Transparent link-style button — used for inline table actions */
+.btn-link {
+    background: none;
+    border: none;
+    color: var(--text-main);
+    cursor: pointer;
+    padding: 0;
+    font-size: inherit;
+    font-family: inherit;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.btn-link:hover {
+    color: var(--primary);
+    text-decoration: underline;
+}
+
+/* Small button — used for compact toggle/action cells */
+.btn-sm {
+    padding: 7px 16px;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: 600;
+    font-size: 13px;
+    font-family: inherit;
+}
+
+.btn-sm-enable {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.btn-sm-disable {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
 /* =========================
    Tables
 ========================= */
 
 table {
+    width: 100%;
     background: #ffffff;
     border-radius: 12px;
     overflow: hidden;
+    border-collapse: collapse;
 }
 
 thead tr {
@@ -309,19 +463,33 @@ th {
     color: #52616b;
     text-transform: uppercase;
     letter-spacing: 0.35px;
+    padding: 12px;
+    text-align: left;
 }
 
 td {
     font-size: 14px;
     color: #334e68;
+    padding: 12px;
+    text-align: left;
 }
 
 tbody tr {
+    border-bottom: 1px solid var(--border-light);
     transition: background 0.15s ease;
+}
+
+tbody tr:last-child {
+    border-bottom: none;
 }
 
 tbody tr:hover {
     background: #f8fbfd;
+}
+
+/* Wrapper that allows horizontal scroll on narrow screens */
+.table-scroll {
+    overflow-x: auto;
 }
 
 /* =========================
@@ -331,7 +499,8 @@ tbody tr:hover {
 .alert,
 .alert-error,
 .alert-success,
-.alert-warning {
+.alert-warning,
+.alert-notice {
     padding: 13px 15px;
     border-radius: 12px;
     margin-bottom: 20px;
@@ -354,18 +523,47 @@ tbody tr:hover {
     color: #8a5a00;
 }
 
-/* =========================
-   Footer
-========================= */
-
-.footer {
-    padding: 20px 28px;
-    font-size: 13px;
-    color: #829ab1;
+/* Subtle info/notice box with left accent border */
+.alert-notice {
+    background: #fffbeb;
+    border-left: 4px solid #f59e0b;
+    border-radius: var(--radius-sm);
 }
 
 /* =========================
-   Small UI Helpers
+   Status Pills (inline badges)
+========================= */
+
+.pill {
+    display: inline-block;
+    padding: 4px 12px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.pill-success {
+    background: #d1fae5;
+    color: #065f46;
+}
+
+.pill-danger {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.pill-warning {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.pill-neutral {
+    background: #f1f5f9;
+    color: #64748b;
+}
+
+/* =========================
+   Badge chips
 ========================= */
 
 .badge {
@@ -391,6 +589,51 @@ tbody tr:hover {
     color: #b00020;
 }
 
+/* =========================
+   Session row (class schedule builder)
+========================= */
+
+.session-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr auto;
+    gap: 10px;
+    margin-bottom: 12px;
+    align-items: end;
+}
+
+/* Inputs/selects inside a session-row get full width + padding with no bottom margin */
+.session-row input,
+.session-row select {
+    width: 100%;
+    padding: 10px;
+    margin-bottom: 0;
+}
+
+/* =========================
+   Two-column info grid (detail pages)
+========================= */
+
+.info-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 20px;
+    margin-top: 16px;
+}
+
+/* =========================
+   Footer
+========================= */
+
+.footer {
+    padding: 20px 28px;
+    font-size: 13px;
+    color: #829ab1;
+}
+
+/* =========================
+   Layout Helpers
+========================= */
+
 .page-title-row {
     display: flex;
     justify-content: space-between;
@@ -402,6 +645,19 @@ tbody tr:hover {
 .muted-text {
     color: var(--text-muted);
 }
+
+.no-wrap {
+    white-space: nowrap;
+}
+
+.ml-8  { margin-left: 8px; }
+.ml-10 { margin-left: 10px; }
+.mt-20 { margin-top: 20px; }
+.mb-20 { margin-bottom: 20px; }
+
+/* Smaller number sizes for dashboard cards used as info tiles */
+.number-md { font-size: 22px !important; }
+.number-sm { font-size: 18px !important; }
 
 /* =========================
    Responsive
@@ -426,6 +682,10 @@ tbody tr:hover {
     .sidebar-menu li a {
         font-size: 14px;
         padding: 11px 12px;
+    }
+
+    .session-row {
+        grid-template-columns: 1fr 1fr;
     }
 }
 
@@ -466,5 +726,17 @@ tbody tr:hover {
     .page-title-row {
         flex-direction: column;
         align-items: flex-start;
+    }
+
+    .info-grid {
+        grid-template-columns: 1fr;
+    }
+
+    .session-row {
+        grid-template-columns: 1fr;
+    }
+
+    .filter-form {
+        flex-direction: column;
     }
 }

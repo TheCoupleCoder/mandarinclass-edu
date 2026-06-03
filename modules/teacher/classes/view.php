@@ -82,8 +82,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         Code: <strong><?php echo e($class['class_code']); ?></strong>
                         &nbsp;|&nbsp; Branch: <strong><?php echo e($class['branch_name']); ?></strong>
                         &nbsp;|&nbsp; Status:
-                        <span style="padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;
-                            <?php echo $class['status'] === 'ACTIVE' ? 'background:#d1fae5;color:#065f46;' : 'background:#fee2e2;color:#991b1b;'; ?>">
+                        <span class="<?php echo $class['status'] === 'ACTIVE' ? 'pill pill-success' : 'pill pill-danger'; ?>">
                             <?php echo e($class['status']); ?>
                         </span>
                     </p>
@@ -91,7 +90,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <a href="edit.php?id=<?php echo e($class['id']); ?>" class="primary-btn">Edit Class</a>
             </div>
 
-            <div style="display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:16px;">
+            <div class="info-grid">
                 <div>
                     <p><strong>Fee Type:</strong> <?php echo e($class['fee_type']); ?></p>
                     <p><strong>Fee Amount:</strong> RM<?php echo number_format((float)$class['fee_amount'], 2); ?></p>
@@ -108,22 +107,22 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php if (empty($sessions)): ?>
                 <p class="muted-text">No sessions configured.</p>
             <?php else: ?>
-                <table style="width:100%;border-collapse:collapse;">
+                <table>
                     <thead>
-                    <tr style="background:#f4f7fb;">
-                        <th style="padding:12px;text-align:left;">Day</th>
-                        <th style="padding:12px;text-align:left;">Start Time</th>
-                        <th style="padding:12px;text-align:left;">End Time</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
+                    <tr>
+                        <th>Day</th>
+                        <th>Start Time</th>
+                        <th>End Time</th>
+                        <th>Status</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php foreach ($sessions as $session): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($session['day_of_week']); ?></td>
-                            <td style="padding:12px;"><?php echo e(substr($session['start_time'], 0, 5)); ?></td>
-                            <td style="padding:12px;"><?php echo e(substr($session['end_time'], 0, 5)); ?></td>
-                            <td style="padding:12px;"><?php echo e($session['status']); ?></td>
+                        <tr>
+                            <td><?php echo e($session['day_of_week']); ?></td>
+                            <td><?php echo e(substr($session['start_time'], 0, 5)); ?></td>
+                            <td><?php echo e(substr($session['end_time'], 0, 5)); ?></td>
+                            <td><?php echo e($session['status']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -136,27 +135,26 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php if (empty($students)): ?>
                 <p class="muted-text">No students enrolled in this class.</p>
             <?php else: ?>
-                <div style="overflow-x:auto;">
-                    <table style="width:100%;border-collapse:collapse;">
+                <div class="table-scroll">
+                    <table>
                         <thead>
-                        <tr style="background:#f4f7fb;">
-                            <th style="padding:12px;text-align:left;">Code</th>
-                            <th style="padding:12px;text-align:left;">Name</th>
-                            <th style="padding:12px;text-align:left;">Email</th>
-                            <th style="padding:12px;text-align:left;">Mobile</th>
-                            <th style="padding:12px;text-align:left;">Status</th>
+                        <tr>
+                            <th>Code</th>
+                            <th>Name</th>
+                            <th>Email</th>
+                            <th>Mobile</th>
+                            <th>Status</th>
                         </tr>
                         </thead>
                         <tbody>
                         <?php foreach ($students as $student): ?>
-                            <tr style="border-bottom:1px solid #eee;">
-                                <td style="padding:12px;"><?php echo e($student['student_code']); ?></td>
-                                <td style="padding:12px;"><?php echo e($student['full_name']); ?></td>
-                                <td style="padding:12px;"><?php echo e($student['email']); ?></td>
-                                <td style="padding:12px;"><?php echo e($student['mobile_number']); ?></td>
-                                <td style="padding:12px;">
-                                    <span style="padding:2px 10px;border-radius:20px;font-size:12px;font-weight:600;
-                                        <?php echo $student['student_status'] === 'ACTIVE' ? 'background:#d1fae5;color:#065f46;' : 'background:#fee2e2;color:#991b1b;'; ?>">
+                            <tr>
+                                <td><?php echo e($student['student_code']); ?></td>
+                                <td><?php echo e($student['full_name']); ?></td>
+                                <td><?php echo e($student['email']); ?></td>
+                                <td><?php echo e($student['mobile_number']); ?></td>
+                                <td>
+                                    <span class="<?php echo $student['student_status'] === 'ACTIVE' ? 'pill pill-success' : 'pill pill-danger'; ?>">
                                         <?php echo e($student['student_status']); ?>
                                     </span>
                                 </td>

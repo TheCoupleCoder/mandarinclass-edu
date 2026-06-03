@@ -52,63 +52,63 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
+            <div class="filter-form">
                 <h2>Branches</h2>
-                <a href="create.php" style="background:#25CBD6;color:white;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold;">
+                <a href="create.php" class="primary-btn">
                     + Add Branch
                 </a>
             </div>
 
-            <form method="get" style="margin-bottom:20px;">
+            <form method="get" class="filter-form">
                 <input
                     type="text"
                     name="search"
                     placeholder="Search by code, name, contact, email..."
                     value="<?php echo e($search); ?>"
-                    style="padding:10px;width:320px;border:1px solid #ddd;border-radius:8px;"
+                    class="filter-input" style="width:320px;"
                 >
-                <button type="submit" style="padding:10px 16px;border:none;background:#102a43;color:white;border-radius:8px;">
+                <button type="submit" class="btn-dark">
                     Search
                 </button>
             </form>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
-                    <tr style="background:#f4f7fb;">
-                        <th style="padding:12px;text-align:left;">ID</th>
-                        <th style="padding:12px;text-align:left;">Code</th>
-                        <th style="padding:12px;text-align:left;">Branch Name</th>
-                        <th style="padding:12px;text-align:left;">Contact</th>
-                        <th style="padding:12px;text-align:left;">Email</th>
-                        <th style="padding:12px;text-align:left;">Postcode</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
-                        <th style="padding:12px;text-align:left;">Action</th>
+                    <tr>
+                        <th>ID</th>
+                        <th>Code</th>
+                        <th>Branch Name</th>
+                        <th>Contact</th>
+                        <th>Email</th>
+                        <th>Postcode</th>
+                        <th>Status</th>
+                        <th>Action</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($branches)): ?>
                         <tr>
-                            <td colspan="8" style="padding:14px;">No branches found.</td>
+                            <td colspan="8">No branches found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($branches as $branch): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($branch['id']); ?></td>
-                            <td style="padding:12px;"><?php echo e($branch['branch_code']); ?></td>
-                            <td style="padding:12px;"><?php echo e($branch['branch_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($branch['contact_number']); ?></td>
-                            <td style="padding:12px;"><?php echo e($branch['email']); ?></td>
-                            <td style="padding:12px;"><?php echo e($branch['postcode']); ?></td>
-                            <td style="padding:12px;"><?php echo e($branch['status']); ?></td>
-                            <td style="padding:12px;">
+                        <tr>
+                            <td><?php echo e($branch['id']); ?></td>
+                            <td><?php echo e($branch['branch_code']); ?></td>
+                            <td><?php echo e($branch['branch_name']); ?></td>
+                            <td><?php echo e($branch['contact_number']); ?></td>
+                            <td><?php echo e($branch['email']); ?></td>
+                            <td><?php echo e($branch['postcode']); ?></td>
+                            <td><?php echo e($branch['status']); ?></td>
+                            <td>
                                 <a href="edit.php?id=<?php echo e($branch['id']); ?>">Edit</a>
                                 |
                                 <form method="post" action="toggle-status.php" style="display:inline;" onsubmit="return confirm('Change this branch status?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                     <input type="hidden" name="id" value="<?php echo e($branch['id']); ?>">
-                                    <button type="submit" style="background:none;border:none;color:#102a43;cursor:pointer;padding:0;font-size:inherit;">
+                                    <button type="submit" class="btn-link">
                                         <?php echo $branch['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                     </button>
                                 </form>

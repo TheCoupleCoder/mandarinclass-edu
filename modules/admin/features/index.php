@@ -115,7 +115,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="alert-success" style="margin-bottom:20px;"><?php echo e($success); ?></div>
         <?php endif; ?>
 
-        <div class="content-card" style="margin-bottom:20px;background:#fffbeb;border-left:4px solid #f59e0b;padding:16px 20px;">
+        <div class="alert-notice">
             <strong>Note:</strong> SUPER_ADMIN always has full access regardless of these settings.
             Disabling a feature hides it from the sidebar and blocks direct URL access for Admin, Teacher, and Student roles.
         </div>
@@ -127,42 +127,39 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php echo $category === 'Admin Modules' ? 'Control which admin modules are accessible to ADMIN-role users.' : 'Control which user portals are open for login and access.'; ?>
             </p>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
-                    <tr style="background:#f4f7fb;">
-                        <th style="padding:12px;text-align:left;">Module / Feature</th>
-                        <th style="padding:12px;text-align:left;">Description</th>
-                        <th style="padding:12px;text-align:center;width:110px;">Status</th>
-                        <th style="padding:12px;text-align:center;width:120px;">Action</th>
+                    <tr>
+                        <th>Module / Feature</th>
+                        <th>Description</th>
+                        <th style="text-align:center;width:110px;">Status</th>
+                        <th style="text-align:center;width:120px;">Action</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php foreach ($items as $flag): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:14px;font-weight:600;"><?php echo e($flag['label']); ?></td>
-                            <td style="padding:14px;color:#555;"><?php echo e($flag['description']); ?></td>
-                            <td style="padding:14px;text-align:center;">
+                        <tr>
+                            <td style="font-weight:600;"><?php echo e($flag['label']); ?></td>
+                            <td style="color:#555;"><?php echo e($flag['description']); ?></td>
+                            <td style="text-align:center;">
                                 <?php if ($flag['is_enabled']): ?>
-                                    <span style="background:#d1fae5;color:#065f46;padding:4px 12px;border-radius:20px;font-size:13px;font-weight:600;">
+                                    <span class="pill pill-success">
                                         Released
                                     </span>
                                 <?php else: ?>
-                                    <span style="background:#fee2e2;color:#991b1b;padding:4px 12px;border-radius:20px;font-size:13px;font-weight:600;">
+                                    <span class="pill pill-danger">
                                         Hidden
                                     </span>
                                 <?php endif; ?>
                             </td>
-                            <td style="padding:14px;text-align:center;">
+                            <td style="text-align:center;">
                                 <form method="post" style="display:inline;">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                     <input type="hidden" name="flag_key" value="<?php echo e($flag['flag_key']); ?>">
                                     <input type="hidden" name="is_enabled" value="<?php echo $flag['is_enabled'] ? '0' : '1'; ?>">
                                     <button type="submit"
-                                        style="padding:7px 16px;border:none;border-radius:6px;cursor:pointer;font-weight:600;font-size:13px;
-                                               <?php echo $flag['is_enabled']
-                                                   ? 'background:#fee2e2;color:#991b1b;'
-                                                   : 'background:#d1fae5;color:#065f46;'; ?>">
+                                        class="<?php echo $flag['is_enabled'] ? 'btn-sm btn-sm-disable' : 'btn-sm btn-sm-enable'; ?>">
                                         <?php echo $flag['is_enabled'] ? 'Disable' : 'Enable'; ?>
                                     </button>
                                 </form>

@@ -208,7 +208,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
             <form method="post">
                 <label>Student User *</label>
-                <select name="user_id" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="user_id" required class="form-control">
                     <option value="">-- Select Student User --</option>
                     <?php foreach ($studentUsers as $user): ?>
                         <option value="<?php echo e($user['id']); ?>">
@@ -219,16 +219,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Student Code *</label>
                 <input name="student_code" required placeholder="e.g. S001"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Enrollment Date</label>
                 <input type="date" name="enrollment_date"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Branches *</label>
-                <div style="margin-bottom:18px;">
+                <div class="checkbox-group">
                     <?php foreach ($branches as $branch): ?>
-                        <label style="display:block;margin-bottom:8px;">
+                        <label class="checkbox-item">
                             <input type="checkbox" name="branch_ids[]" value="<?php echo e($branch['id']); ?>">
                             <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
                         </label>
@@ -236,14 +236,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <label>Classes</label>
-                <div style="margin-bottom:18px;">
+                <div class="checkbox-group">
                     <?php foreach ($classes as $class): ?>
-                        <label style="display:block;margin-bottom:10px;">
+                        <label class="checkbox-item">
                             <input type="checkbox" name="class_ids[]" value="<?php echo e($class['id']); ?>">
                             <strong><?php echo e($class['class_name']); ?></strong>
                             - <?php echo e($class['branch_name']); ?>
                             <br>
-                            <small style="margin-left:22px;color:#627d98;">
+                            <small class="checkbox-hint">
                                 <?php echo e($class['session_summary'] ?: 'No active sessions'); ?>
                             </small>
                         </label>
@@ -251,13 +251,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <label>Remarks</label>
-                <textarea name="remarks" rows="4" style="width:100%;padding:10px;margin-bottom:20px;"></textarea>
+                <textarea name="remarks" rows="4" class="form-control-lg"></textarea>
 
                 <button type="submit" class="primary-btn">
                     Save Student
                 </button>
 
-                <a href="index.php" style="margin-left:10px;">Cancel</a>
+                <a href="index.php" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

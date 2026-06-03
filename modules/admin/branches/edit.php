@@ -82,7 +82,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
         <div class="content-card">
             <?php if ($error): ?>
-                <div style="background:#ffe8e8;color:#b00020;padding:12px;border-radius:8px;margin-bottom:20px;">
+                <div class="alert-error">
                     <?php echo e($error); ?>
                 </div>
             <?php endif; ?>
@@ -90,51 +90,51 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <form method="post">
                 <label>Branch Code *</label>
                 <input name="branch_code" value="<?php echo e($branch['branch_code']); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Branch Name *</label>
                 <input name="branch_name" value="<?php echo e($branch['branch_name']); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Contact Number</label>
                 <input name="contact_number" value="<?php echo e($branch['contact_number']); ?>"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Email</label>
                 <input type="email" name="email" value="<?php echo e($branch['email']); ?>"
-                       style="width:100%;padding:10px;margin-bottom:20px;">
+                       class="form-control-lg">
 
                 <h3>Address</h3>
 
                 <label>Address 1</label>
-                <input name="address1" value="<?php echo e($branch['address1']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address1" value="<?php echo e($branch['address1']); ?>" class="form-control">
 
                 <label>Address 2</label>
-                <input name="address2" value="<?php echo e($branch['address2']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address2" value="<?php echo e($branch['address2']); ?>" class="form-control">
 
                 <label>Address 3</label>
-                <input name="address3" value="<?php echo e($branch['address3']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address3" value="<?php echo e($branch['address3']); ?>" class="form-control">
 
                 <label>Address 4</label>
-                <input name="address4" value="<?php echo e($branch['address4']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address4" value="<?php echo e($branch['address4']); ?>" class="form-control">
 
                 <label>Postcode</label>
-                <input name="postcode" value="<?php echo e($branch['postcode']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="postcode" value="<?php echo e($branch['postcode']); ?>" class="form-control">
 
                 <label>Country</label>
-                <input name="country" value="<?php echo e($branch['country']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="country" value="<?php echo e($branch['country']); ?>" class="form-control">
 
                 <label>Status</label>
-                <select name="status" required style="width:100%;padding:10px;margin-bottom:20px;">
+                <select name="status" required class="form-control-lg">
                     <option value="ACTIVE" <?php echo $branch['status'] === 'ACTIVE' ? 'selected' : ''; ?>>ACTIVE</option>
                     <option value="INACTIVE" <?php echo $branch['status'] === 'INACTIVE' ? 'selected' : ''; ?>>INACTIVE</option>
                 </select>
 
-                <button type="submit" style="background:#25CBD6;color:white;border:none;padding:12px 20px;border-radius:8px;font-weight:bold;">
+                <button type="submit" class="primary-btn">
                     Update Branch
                 </button>
 
-                <a href="index.php" style="margin-left:10px;">Cancel</a>
+                <a href="index.php" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

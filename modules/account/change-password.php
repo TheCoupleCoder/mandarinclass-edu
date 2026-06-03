@@ -108,7 +108,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     name="current_password"
                     required
                     autocomplete="current-password"
-                    style="width:100%;padding:10px;margin-bottom:12px;"
+                    class="form-control"
                 >
 
                 <label>New Password *</label>
@@ -118,7 +118,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     required
                     autocomplete="new-password"
                     minlength="8"
-                    style="width:100%;padding:10px;margin-bottom:12px;"
+                    class="form-control"
                 >
 
                 <label>Confirm New Password *</label>
@@ -128,7 +128,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     required
                     autocomplete="new-password"
                     minlength="8"
-                    style="width:100%;padding:10px;margin-bottom:20px;"
+                    class="form-control-lg"
                 >
 
                 <button type="submit" class="primary-btn">

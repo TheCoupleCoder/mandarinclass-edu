@@ -219,14 +219,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Class Code *</label>
                 <input name="class_code" value="<?php echo e($class['class_code']); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Class Name *</label>
                 <input name="class_name" value="<?php echo e($class['class_name']); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Branch *</label>
-                <select name="branch_id" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="branch_id" required class="form-control">
                     <?php foreach ($branches as $branch): ?>
                         <option value="<?php echo e($branch['id']); ?>" <?php echo $class['branch_id'] == $branch['id'] ? 'selected' : ''; ?>>
                             <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
@@ -235,7 +235,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
 
                 <label>Teacher</label>
-                <select name="teacher_id" style="width:100%;padding:10px;margin-bottom:20px;">
+                <select name="teacher_id" class="form-control-lg">
                     <option value="">-- No Teacher Assigned --</option>
                     <?php foreach ($teachers as $teacher): ?>
                         <option value="<?php echo e($teacher['id']); ?>" <?php echo $class['teacher_id'] == $teacher['id'] ? 'selected' : ''; ?>>
@@ -248,10 +248,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div id="session-wrapper">
                     <?php foreach ($classSessions as $session): ?>
-                        <div class="session-row" style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:10px;margin-bottom:12px;align-items:end;">
+                        <div class="session-row">
                             <div>
                                 <label>Day *</label>
-                                <select name="session_day_of_week[]" required style="width:100%;padding:10px;">
+                                <select name="session_day_of_week[]" required class="form-control">
                                     <option value="">-- Select Day --</option>
                                     <?php foreach ($days as $day): ?>
                                         <option value="<?php echo $day; ?>" <?php echo $session['day_of_week'] === $day ? 'selected' : ''; ?>>
@@ -263,29 +263,29 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                             <div>
                                 <label>Start Time *</label>
-                                <input type="time" name="session_start_time[]" value="<?php echo e(substr($session['start_time'], 0, 5)); ?>" required style="width:100%;padding:10px;">
+                                <input type="time" name="session_start_time[]" value="<?php echo e(substr($session['start_time'], 0, 5)); ?>" required class="form-control">
                             </div>
 
                             <div>
                                 <label>End Time *</label>
-                                <input type="time" name="session_end_time[]" value="<?php echo e(substr($session['end_time'], 0, 5)); ?>" required style="width:100%;padding:10px;">
+                                <input type="time" name="session_end_time[]" value="<?php echo e(substr($session['end_time'], 0, 5)); ?>" required class="form-control">
                             </div>
 
-                            <button type="button" onclick="removeSessionRow(this)" style="padding:10px 14px;border:none;background:#e63946;color:white;border-radius:8px;">
+                            <button type="button" onclick="removeSessionRow(this)" class="btn-danger">
                                 Remove
                             </button>
                         </div>
                     <?php endforeach; ?>
                 </div>
 
-                <button type="button" onclick="addSessionRow()" style="margin-bottom:20px;padding:10px 14px;border:none;background:#102a43;color:white;border-radius:8px;">
+                <button type="button" onclick="addSessionRow()" class="btn-dark mb-20">
                     + Add Session
                 </button>
 
                 <h3>Tuition Fee</h3>
 
                 <label>Fee Type *</label>
-                <select name="fee_type" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="fee_type" required class="form-control">
                     <option value="DAILY" <?php echo $class['fee_type'] === 'DAILY' ? 'selected' : ''; ?>>Daily</option>
                     <option value="WEEKLY" <?php echo $class['fee_type'] === 'WEEKLY' ? 'selected' : ''; ?>>Weekly</option>
                     <option value="MONTHLY" <?php echo $class['fee_type'] === 'MONTHLY' ? 'selected' : ''; ?>>Monthly</option>
@@ -295,10 +295,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <input type="number" step="0.01" min="0" name="fee_amount"
                        value="<?php echo e(number_format((float)$class['fee_amount'], 2, '.', '')); ?>"
                        required
-                       style="width:100%;padding:10px;margin-bottom:20px;">
+                       class="form-control-lg">
 
                 <label>Status</label>
-                <select name="status" style="width:100%;padding:10px;margin-bottom:20px;">
+                <select name="status" class="form-control-lg">
                     <option value="ACTIVE" <?php echo $class['status'] === 'ACTIVE' ? 'selected' : ''; ?>>ACTIVE</option>
                     <option value="INACTIVE" <?php echo $class['status'] === 'INACTIVE' ? 'selected' : ''; ?>>INACTIVE</option>
                 </select>
@@ -307,7 +307,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     Update Class
                 </button>
 
-                <a href="index.php" style="margin-left:10px;">Cancel</a>
+                <a href="index.php" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

@@ -116,20 +116,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <h2>Attendance Records</h2>
 
-            <form method="get" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:20px;">
+            <form method="get" class="filter-form">
                 <div>
                     <label>Start Date</label>
-                    <input type="date" name="start_date" value="<?php echo e($startDate); ?>" style="padding:10px;">
+                    <input type="date" name="start_date" value="<?php echo e($startDate); ?>" class="filter-input">
                 </div>
 
                 <div>
                     <label>End Date</label>
-                    <input type="date" name="end_date" value="<?php echo e($endDate); ?>" style="padding:10px;">
+                    <input type="date" name="end_date" value="<?php echo e($endDate); ?>" class="filter-input">
                 </div>
 
                 <div>
                     <label>Status</label>
-                    <select name="status" style="padding:10px;">
+                    <select name="status" class="filter-input">
                         <option value="">All</option>
                         <?php foreach (['PRESENT', 'ABSENT', 'LATE', 'MC', 'HOLIDAY'] as $option): ?>
                             <option value="<?php echo $option; ?>" <?php echo $status === $option ? 'selected' : ''; ?>>
@@ -141,7 +141,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div>
                     <label>Branch</label>
-                    <select name="branch_id" style="padding:10px;">
+                    <select name="branch_id" class="filter-input">
                         <option value="">All Branches</option>
                         <?php foreach ($branches as $branch): ?>
                             <option value="<?php echo e($branch['id']); ?>" <?php echo (string)$branchId === (string)$branch['id'] ? 'selected' : ''; ?>>
@@ -151,51 +151,51 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </select>
                 </div>
 
-                <div style="align-self:end;">
+                <div class="self-end">
                     <button type="submit" class="primary-btn">Filter</button>
                 </div>
             </form>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Date</th>
-                        <th style="padding:12px;text-align:left;">Student</th>
-                        <th style="padding:12px;text-align:left;">Class</th>
-                        <th style="padding:12px;text-align:left;">Branch</th>
-                        <th style="padding:12px;text-align:left;">Session</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
-                        <th style="padding:12px;text-align:left;">Remarks</th>
+                        <th>Date</th>
+                        <th>Student</th>
+                        <th>Class</th>
+                        <th>Branch</th>
+                        <th>Session</th>
+                        <th>Status</th>
+                        <th>Remarks</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td colspan="7" style="padding:14px;">No attendance records found.</td>
+                            <td colspan="7">No attendance records found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($records as $record): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($record['attendance_date']); ?></td>
-                            <td style="padding:12px;">
+                        <tr>
+                            <td><?php echo e($record['attendance_date']); ?></td>
+                            <td>
                                 <?php echo e($record['student_name']); ?><br>
                                 <small><?php echo e($record['student_code']); ?></small>
                             </td>
-                            <td style="padding:12px;">
+                            <td>
                                 <?php echo e($record['class_name']); ?><br>
                                 <small><?php echo e($record['class_code']); ?></small>
                             </td>
-                            <td style="padding:12px;"><?php echo e($record['branch_name']); ?></td>
-                            <td style="padding:12px;">
+                            <td><?php echo e($record['branch_name']); ?></td>
+                            <td>
                                 <?php echo e($record['day_of_week']); ?>
                                 <?php echo e(substr($record['start_time'], 0, 5)); ?>
                                 -
                                 <?php echo e(substr($record['end_time'], 0, 5)); ?>
                             </td>
-                            <td style="padding:12px;"><?php echo e($record['status']); ?></td>
-                            <td style="padding:12px;"><?php echo e($record['remarks']); ?></td>
+                            <td><?php echo e($record['status']); ?></td>
+                            <td><?php echo e($record['remarks']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

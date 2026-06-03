@@ -84,11 +84,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <h3>Biography</h3>
             <p><?php echo nl2br(e($teacher['biography'])); ?></p>
 
-            <a href="edit.php?id=<?php echo e($teacher['id']); ?>" style="background:#25CBD6;color:white;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold;">
+            <a href="edit.php?id=<?php echo e($teacher['id']); ?>" class="primary-btn">
                 Edit Teacher
             </a>
 
-            <a href="index.php" style="margin-left:10px;">Back</a>
+            <a href="index.php" class="ml-10">Back</a>
         </div>
     </div>
 

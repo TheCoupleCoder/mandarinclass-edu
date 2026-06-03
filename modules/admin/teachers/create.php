@@ -121,20 +121,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
         <div class="content-card">
             <?php if ($error): ?>
-                <div style="background:#ffe8e8;color:#b00020;padding:12px;border-radius:8px;margin-bottom:20px;">
+                <div class="alert-error">
                     <?php echo e($error); ?>
                 </div>
             <?php endif; ?>
 
             <?php if (empty($teacherUsers)): ?>
-                <div style="background:#fff8e1;color:#8a5a00;padding:12px;border-radius:8px;margin-bottom:20px;">
+                <div class="alert-warning">
                     No available teacher user found. Please create a user with role TEACHER first.
                 </div>
             <?php endif; ?>
 
             <form method="post">
                 <label>Teacher User *</label>
-                <select name="user_id" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="user_id" required class="form-control">
                     <option value="">-- Select Teacher User --</option>
                     <?php foreach ($teacherUsers as $user): ?>
                         <option value="<?php echo e($user['id']); ?>">
@@ -145,12 +145,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Employee Code *</label>
                 <input name="employee_code" required placeholder="e.g. T001"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Branches *</label>
-                <div style="margin-bottom:18px;">
+                <div class="checkbox-group">
                     <?php foreach ($branches as $branch): ?>
-                        <label style="display:block;margin-bottom:8px;">
+                        <label class="checkbox-item">
                             <input type="checkbox" name="branch_ids[]" value="<?php echo e($branch['id']); ?>">
                             <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
                         </label>
@@ -159,33 +159,33 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Specialization</label>
                 <input name="specialization" placeholder="e.g. IGCSE Mandarin, Adult Mandarin"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Years of Experience</label>
                 <input type="number" name="years_of_experience" min="0" value="0"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Hourly Rate</label>
                 <input type="number" step="0.01" name="hourly_rate"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Join Date</label>
                 <input type="date" name="join_date"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Qualifications</label>
                 <textarea name="qualifications" rows="4"
-                          style="width:100%;padding:10px;margin-bottom:12px;"></textarea>
+                          class="form-control"></textarea>
 
                 <label>Biography</label>
                 <textarea name="biography" rows="5"
-                          style="width:100%;padding:10px;margin-bottom:20px;"></textarea>
+                          class="form-control-lg"></textarea>
 
-                <button type="submit" style="background:#25CBD6;color:white;border:none;padding:12px 20px;border-radius:8px;font-weight:bold;">
+                <button type="submit" class="primary-btn">
                     Save Teacher
                 </button>
 
-                <a href="index.php" style="margin-left:10px;">Cancel</a>
+                <a href="index.php" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

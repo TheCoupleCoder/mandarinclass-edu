@@ -124,22 +124,22 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <div class="dashboard-grid">
                 <div class="dashboard-card">
                     <h3>Role</h3>
-                    <div class="number" style="font-size:22px;"><?php echo e($user['role']); ?></div>
+                    <div class="number number-md"><?php echo e($user['role']); ?></div>
                 </div>
 
                 <div class="dashboard-card">
                     <h3>Status</h3>
-                    <div class="number" style="font-size:22px;"><?php echo e($user['status']); ?></div>
+                    <div class="number number-md"><?php echo e($user['status']); ?></div>
                 </div>
 
                 <div class="dashboard-card">
                     <h3>Username</h3>
-                    <div class="number" style="font-size:22px;"><?php echo e($user['username']); ?></div>
+                    <div class="number number-md"><?php echo e($user['username']); ?></div>
                 </div>
 
                 <div class="dashboard-card">
                     <h3>Last Login</h3>
-                    <div class="number" style="font-size:18px;">
+                    <div class="number number-sm">
                         <?php echo e($user['last_login'] ?? '-'); ?>
                     </div>
                 </div>
@@ -149,47 +149,47 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         <div class="content-card">
             <h2>Account Details</h2>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <tbody>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <th style="padding:12px;text-align:left;width:220px;">Full Name</th>
-                            <td style="padding:12px;"><?php echo e($user['full_name']); ?></td>
-                        </tr>
-
-                        <tr style="border-bottom:1px solid #eee;">
-                            <th style="padding:12px;text-align:left;">Email</th>
-                            <td style="padding:12px;"><?php echo e($user['email']); ?></td>
-                        </tr>
-
-                        <tr style="border-bottom:1px solid #eee;">
-                            <th style="padding:12px;text-align:left;">Mobile Number</th>
-                            <td style="padding:12px;"><?php echo e($user['mobile_number']); ?></td>
-                        </tr>
-
-                        <tr style="border-bottom:1px solid #eee;">
-                            <th style="padding:12px;text-align:left;">Gender</th>
-                            <td style="padding:12px;"><?php echo e($user['gender']); ?></td>
-                        </tr>
-
-                        <tr style="border-bottom:1px solid #eee;">
-                            <th style="padding:12px;text-align:left;">Date of Birth</th>
-                            <td style="padding:12px;"><?php echo e($user['date_of_birth']); ?></td>
-                        </tr>
-
-                        <tr style="border-bottom:1px solid #eee;">
-                            <th style="padding:12px;text-align:left;">ID Number</th>
-                            <td style="padding:12px;"><?php echo e($user['id_number']); ?></td>
-                        </tr>
-
-                        <tr style="border-bottom:1px solid #eee;">
-                            <th style="padding:12px;text-align:left;">Created At</th>
-                            <td style="padding:12px;"><?php echo e($user['created_at']); ?></td>
+                        <tr>
+                            <th style="width:220px;">Full Name</th>
+                            <td><?php echo e($user['full_name']); ?></td>
                         </tr>
 
                         <tr>
-                            <th style="padding:12px;text-align:left;">Updated At</th>
-                            <td style="padding:12px;"><?php echo e($user['updated_at']); ?></td>
+                            <th>Email</th>
+                            <td><?php echo e($user['email']); ?></td>
+                        </tr>
+
+                        <tr>
+                            <th>Mobile Number</th>
+                            <td><?php echo e($user['mobile_number']); ?></td>
+                        </tr>
+
+                        <tr>
+                            <th>Gender</th>
+                            <td><?php echo e($user['gender']); ?></td>
+                        </tr>
+
+                        <tr>
+                            <th>Date of Birth</th>
+                            <td><?php echo e($user['date_of_birth']); ?></td>
+                        </tr>
+
+                        <tr>
+                            <th>ID Number</th>
+                            <td><?php echo e($user['id_number']); ?></td>
+                        </tr>
+
+                        <tr>
+                            <th>Created At</th>
+                            <td><?php echo e($user['created_at']); ?></td>
+                        </tr>
+
+                        <tr>
+                            <th>Updated At</th>
+                            <td><?php echo e($user['updated_at']); ?></td>
                         </tr>
                     </tbody>
                 </table>

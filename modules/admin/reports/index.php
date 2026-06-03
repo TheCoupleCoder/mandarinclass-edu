@@ -25,22 +25,22 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <h2>Report Center</h2>
             <p class="muted-text">View attendance, billing, and student reports.</p>
 
-            <div class="dashboard-grid" style="margin-top:24px;">
-                <a href="billing-report.php" class="dashboard-card" style="text-decoration:none;">
+            <div class="dashboard-grid mt-20">
+                <a href="billing-report.php" class="dashboard-card">
                     <h3>Billing Report</h3>
-                    <div class="number" style="font-size:22px;">Payments</div>
+                    <div class="number number-md">Payments</div>
                     <p class="muted-text">View unpaid, partial, paid, and waived records.</p>
                 </a>
 
-                <a href="attendance-report.php" class="dashboard-card" style="text-decoration:none;">
+                <a href="attendance-report.php" class="dashboard-card">
                     <h3>Attendance Report</h3>
-                    <div class="number" style="font-size:22px;">Attendance</div>
+                    <div class="number number-md">Attendance</div>
                     <p class="muted-text">Track student attendance by date, class, and status.</p>
                 </a>
 
-                <a href="student-report.php" class="dashboard-card" style="text-decoration:none;">
+                <a href="student-report.php" class="dashboard-card">
                     <h3>Student Report</h3>
-                    <div class="number" style="font-size:22px;">Students</div>
+                    <div class="number number-md">Students</div>
                     <p class="muted-text">View students by branch, class, and status.</p>
                 </a>
             </div>

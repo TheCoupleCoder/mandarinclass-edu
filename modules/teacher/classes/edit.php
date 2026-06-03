@@ -187,10 +187,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Class Name *</label>
                 <input name="class_name" required
                        value="<?php echo e($_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['class_name'] ?? '') : $class['class_name']); ?>"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Branch *</label>
-                <select name="branch_id" required style="width:100%;padding:10px;margin-bottom:20px;">
+                <select name="branch_id" required class="form-control-lg">
                     <option value="">-- Select Branch --</option>
                     <?php
                     $selectedBranch = $_SERVER['REQUEST_METHOD'] === 'POST' ? (int)($_POST['branch_id'] ?? 0) : (int)$class['branch_id'];
@@ -216,10 +216,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                     foreach ($renderSessions as $s):
                     ?>
-                    <div class="session-row" style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:10px;margin-bottom:12px;align-items:end;">
+                    <div class="session-row">
                         <div>
                             <label>Day *</label>
-                            <select name="session_day_of_week[]" required style="width:100%;padding:10px;">
+                            <select name="session_day_of_week[]" required class="form-control">
                                 <option value="">-- Select Day --</option>
                                 <?php foreach ($days as $day): ?>
                                     <option value="<?php echo $day; ?>" <?php echo ($s['day_of_week'] ?? '') === $day ? 'selected' : ''; ?>>
@@ -232,16 +232,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <label>Start Time *</label>
                             <input type="time" name="session_start_time[]" required
                                    value="<?php echo e(substr($s['start_time'] ?? '', 0, 5)); ?>"
-                                   style="width:100%;padding:10px;">
+                                   class="form-control">
                         </div>
                         <div>
                             <label>End Time *</label>
                             <input type="time" name="session_end_time[]" required
                                    value="<?php echo e(substr($s['end_time'] ?? '', 0, 5)); ?>"
-                                   style="width:100%;padding:10px;">
+                                   class="form-control">
                         </div>
                         <button type="button" onclick="removeSessionRow(this)"
-                                style="padding:10px 14px;border:none;background:#e63946;color:white;border-radius:8px;cursor:pointer;">
+                                class="btn-danger">
                             Remove
                         </button>
                     </div>
@@ -249,14 +249,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <button type="button" onclick="addSessionRow()"
-                        style="margin-bottom:20px;padding:10px 14px;border:none;background:#102a43;color:white;border-radius:8px;cursor:pointer;">
+                        class="btn-dark mb-20">
                     + Add Session
                 </button>
 
                 <h3>Tuition Fee</h3>
 
                 <label>Fee Type *</label>
-                <select name="fee_type" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="fee_type" required class="form-control">
                     <?php
                     $selectedFeeType = $_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['fee_type'] ?? '') : $class['fee_type'];
                     foreach (['DAILY','WEEKLY','MONTHLY'] as $ft):
@@ -270,10 +270,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Fee Amount (RM) *</label>
                 <input type="number" step="0.01" min="0" name="fee_amount" required
                        value="<?php echo e($_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['fee_amount'] ?? '') : number_format((float)$class['fee_amount'], 2)); ?>"
-                       style="width:100%;padding:10px;margin-bottom:24px;">
+                       class="form-control-lg">
 
                 <button type="submit" class="primary-btn">Update Class</button>
-                <a href="index.php" style="margin-left:10px;">Cancel</a>
+                <a href="index.php" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

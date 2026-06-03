@@ -225,43 +225,43 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <h2>My Weekly Sessions</h2>
             <p class="muted-text">Your active class schedule.</p>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Day</th>
-                        <th style="padding:12px;text-align:left;">Time</th>
-                        <th style="padding:12px;text-align:left;">Class</th>
-                        <th style="padding:12px;text-align:left;">Branch</th>
-                        <th style="padding:12px;text-align:left;">Teacher</th>
+                        <th>Day</th>
+                        <th>Time</th>
+                        <th>Class</th>
+                        <th>Branch</th>
+                        <th>Teacher</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($weeklySessions)): ?>
                         <tr>
-                            <td colspan="5" style="padding:14px;">No active sessions found.</td>
+                            <td colspan="5">No active sessions found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($weeklySessions as $session): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($session['day_of_week']); ?></td>
+                        <tr>
+                            <td><?php echo e($session['day_of_week']); ?></td>
 
-                            <td style="padding:12px;">
+                            <td>
                                 <?php echo e(substr($session['start_time'], 0, 5)); ?>
                                 -
                                 <?php echo e(substr($session['end_time'], 0, 5)); ?>
                             </td>
 
-                            <td style="padding:12px;">
+                            <td>
                                 <?php echo e($session['class_name']); ?><br>
                                 <small><?php echo e($session['class_code']); ?></small>
                             </td>
 
-                            <td style="padding:12px;"><?php echo e($session['branch_name']); ?></td>
+                            <td><?php echo e($session['branch_name']); ?></td>
 
-                            <td style="padding:12px;"><?php echo e($session['teacher_name'] ?? '-'); ?></td>
+                            <td><?php echo e($session['teacher_name'] ?? '-'); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -273,51 +273,51 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <h2>Outstanding Payments</h2>
             <p class="muted-text">Unpaid or partially paid class fees.</p>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Class</th>
-                        <th style="padding:12px;text-align:left;">Branch</th>
-                        <th style="padding:12px;text-align:left;">Period</th>
-                        <th style="padding:12px;text-align:left;">Due</th>
-                        <th style="padding:12px;text-align:left;">Paid</th>
-                        <th style="padding:12px;text-align:left;">Balance</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
+                        <th>Class</th>
+                        <th>Branch</th>
+                        <th>Period</th>
+                        <th>Due</th>
+                        <th>Paid</th>
+                        <th>Balance</th>
+                        <th>Status</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($outstandingPayments)): ?>
                         <tr>
-                            <td colspan="7" style="padding:14px;">No outstanding payments.</td>
+                            <td colspan="7">No outstanding payments.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($outstandingPayments as $payment): ?>
                         <?php $balance = (float)$payment['amount_due'] - (float)$payment['amount_paid']; ?>
 
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;">
+                        <tr>
+                            <td>
                                 <?php echo e($payment['class_name']); ?><br>
                                 <small><?php echo e($payment['class_code']); ?></small>
                             </td>
 
-                            <td style="padding:12px;"><?php echo e($payment['branch_name']); ?></td>
+                            <td><?php echo e($payment['branch_name']); ?></td>
 
-                            <td style="padding:12px;">
+                            <td>
                                 <?php echo e($payment['billing_period_start']); ?>
                                 to
                                 <?php echo e($payment['billing_period_end']); ?>
                             </td>
 
-                            <td style="padding:12px;">RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
+                            <td>RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
 
-                            <td style="padding:12px;">RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
+                            <td>RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
 
-                            <td style="padding:12px;">RM<?php echo number_format($balance, 2); ?></td>
+                            <td>RM<?php echo number_format($balance, 2); ?></td>
 
-                            <td style="padding:12px;"><?php echo e($payment['payment_status']); ?></td>
+                            <td><?php echo e($payment['payment_status']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -329,44 +329,44 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <h2>Recent Attendance</h2>
             <p class="muted-text">Your latest attendance records.</p>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Date</th>
-                        <th style="padding:12px;text-align:left;">Class</th>
-                        <th style="padding:12px;text-align:left;">Session</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
-                        <th style="padding:12px;text-align:left;">Remarks</th>
+                        <th>Date</th>
+                        <th>Class</th>
+                        <th>Session</th>
+                        <th>Status</th>
+                        <th>Remarks</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($recentAttendance)): ?>
                         <tr>
-                            <td colspan="5" style="padding:14px;">No attendance records found.</td>
+                            <td colspan="5">No attendance records found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($recentAttendance as $attendance): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($attendance['attendance_date']); ?></td>
+                        <tr>
+                            <td><?php echo e($attendance['attendance_date']); ?></td>
 
-                            <td style="padding:12px;">
+                            <td>
                                 <?php echo e($attendance['class_name']); ?><br>
                                 <small><?php echo e($attendance['class_code']); ?></small>
                             </td>
 
-                            <td style="padding:12px;">
+                            <td>
                                 <?php echo e($attendance['day_of_week']); ?>
                                 <?php echo e(substr($attendance['start_time'], 0, 5)); ?>
                                 -
                                 <?php echo e(substr($attendance['end_time'], 0, 5)); ?>
                             </td>
 
-                            <td style="padding:12px;"><?php echo e($attendance['status']); ?></td>
+                            <td><?php echo e($attendance['status']); ?></td>
 
-                            <td style="padding:12px;"><?php echo e($attendance['remarks']); ?></td>
+                            <td><?php echo e($attendance['remarks']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

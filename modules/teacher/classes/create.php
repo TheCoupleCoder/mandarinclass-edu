@@ -145,16 +145,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Class Code *</label>
                 <input name="class_code" required placeholder="e.g. CLS001"
-                       style="width:100%;padding:10px;margin-bottom:12px;"
+                       class="form-control"
                        value="<?php echo e($_POST['class_code'] ?? ''); ?>">
 
                 <label>Class Name *</label>
                 <input name="class_name" required placeholder="e.g. Beginner Mandarin A"
-                       style="width:100%;padding:10px;margin-bottom:12px;"
+                       class="form-control"
                        value="<?php echo e($_POST['class_name'] ?? ''); ?>">
 
                 <label>Branch *</label>
-                <select name="branch_id" required style="width:100%;padding:10px;margin-bottom:20px;">
+                <select name="branch_id" required class="form-control-lg">
                     <option value="">-- Select Branch --</option>
                     <?php foreach ($branches as $branch): ?>
                         <option value="<?php echo e($branch['id']); ?>"
@@ -167,10 +167,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <h3>Weekly Sessions</h3>
 
                 <div id="session-wrapper">
-                    <div class="session-row" style="display:grid;grid-template-columns:1fr 1fr 1fr auto;gap:10px;margin-bottom:12px;align-items:end;">
+                    <div class="session-row">
                         <div>
                             <label>Day *</label>
-                            <select name="session_day_of_week[]" required style="width:100%;padding:10px;">
+                            <select name="session_day_of_week[]" required class="form-control">
                                 <option value="">-- Select Day --</option>
                                 <?php foreach ($days as $day): ?>
                                     <option value="<?php echo $day; ?>"><?php echo $day; ?></option>
@@ -179,28 +179,28 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </div>
                         <div>
                             <label>Start Time *</label>
-                            <input type="time" name="session_start_time[]" required style="width:100%;padding:10px;">
+                            <input type="time" name="session_start_time[]" required class="form-control">
                         </div>
                         <div>
                             <label>End Time *</label>
-                            <input type="time" name="session_end_time[]" required style="width:100%;padding:10px;">
+                            <input type="time" name="session_end_time[]" required class="form-control">
                         </div>
                         <button type="button" onclick="removeSessionRow(this)"
-                                style="padding:10px 14px;border:none;background:#e63946;color:white;border-radius:8px;cursor:pointer;">
+                                class="btn-danger">
                             Remove
                         </button>
                     </div>
                 </div>
 
                 <button type="button" onclick="addSessionRow()"
-                        style="margin-bottom:20px;padding:10px 14px;border:none;background:#102a43;color:white;border-radius:8px;cursor:pointer;">
+                        class="btn-dark mb-20">
                     + Add Session
                 </button>
 
                 <h3>Tuition Fee</h3>
 
                 <label>Fee Type *</label>
-                <select name="fee_type" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="fee_type" required class="form-control">
                     <?php foreach (['DAILY','WEEKLY','MONTHLY'] as $ft): ?>
                         <option value="<?php echo $ft; ?>" <?php echo ($_POST['fee_type'] ?? 'MONTHLY') === $ft ? 'selected' : ''; ?>>
                             <?php echo ucfirst(strtolower($ft)); ?>
@@ -211,10 +211,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Fee Amount (RM) *</label>
                 <input type="number" step="0.01" min="0" name="fee_amount"
                        value="<?php echo e($_POST['fee_amount'] ?? '0.00'); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:24px;">
+                       class="form-control-lg">
 
                 <button type="submit" class="primary-btn">Save Class</button>
-                <a href="index.php" style="margin-left:10px;">Cancel</a>
+                <a href="index.php" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

@@ -125,14 +125,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <form method="post">
                 <label>Billing Period Start *</label>
                 <input type="date" name="billing_period_start" value="<?php echo e($payment['billing_period_start']); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Billing Period End *</label>
                 <input type="date" name="billing_period_end" value="<?php echo e($payment['billing_period_end']); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Fee Type *</label>
-                <select name="fee_type" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="fee_type" required class="form-control">
                     <?php foreach (['DAILY', 'WEEKLY', 'MONTHLY'] as $type): ?>
                         <option value="<?php echo $type; ?>" <?php echo $payment['fee_type'] === $type ? 'selected' : ''; ?>>
                             <?php echo $type; ?>
@@ -144,20 +144,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <input type="number" step="0.01" min="0" name="amount_due"
                        value="<?php echo e(number_format((float)$payment['amount_due'], 2, '.', '')); ?>"
                        required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Due Date</label>
                 <input type="date" name="due_date" value="<?php echo e($payment['due_date']); ?>"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Remarks</label>
-                <textarea name="remarks" rows="4" style="width:100%;padding:10px;margin-bottom:20px;"><?php echo e($payment['remarks']); ?></textarea>
+                <textarea name="remarks" rows="4" class="form-control-lg"><?php echo e($payment['remarks']); ?></textarea>
 
                 <button type="submit" class="primary-btn">
                     Update Billing
                 </button>
 
-                <a href="view.php?id=<?php echo e($id); ?>" style="margin-left:10px;">Cancel</a>
+                <a href="view.php?id=<?php echo e($id); ?>" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

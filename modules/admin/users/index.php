@@ -52,57 +52,57 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px;">
+            <div class="filter-form">
                 <h2>Users</h2>
-                <a href="create.php" style="background:#25CBD6;color:white;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:bold;">
+                <a href="create.php" class="primary-btn">
                     + Add User
                 </a>
             </div>
 
-            <form method="get" style="margin-bottom:20px;">
+            <form method="get" class="filter-form">
                 <input
                     type="text"
                     name="search"
                     placeholder="Search by name, username, email, mobile..."
                     value="<?php echo e($search); ?>"
-                    style="padding:10px;width:300px;border:1px solid #ddd;border-radius:8px;"
+                    class="filter-input" style="width:300px;"
                 >
-                <button type="submit" style="padding:10px 16px;border:none;background:#102a43;color:white;border-radius:8px;">
+                <button type="submit" class="btn-dark">
                     Search
                 </button>
             </form>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
-                    <tr style="background:#f4f7fb;">
-                        <th style="padding:12px;text-align:left;">ID</th>
-                        <th style="padding:12px;text-align:left;">Name</th>
-                        <th style="padding:12px;text-align:left;">Username</th>
-                        <th style="padding:12px;text-align:left;">Email</th>
-                        <th style="padding:12px;text-align:left;">Role</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
-                        <th style="padding:12px;text-align:left;">Last Login</th>
-                        <th style="padding:12px;text-align:left;">Action</th>
+                    <tr>
+                        <th>ID</th>
+                        <th>Name</th>
+                        <th>Username</th>
+                        <th>Email</th>
+                        <th>Role</th>
+                        <th>Status</th>
+                        <th>Last Login</th>
+                        <th>Action</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($users)): ?>
                         <tr>
-                            <td colspan="8" style="padding:14px;">No users found.</td>
+                            <td colspan="8">No users found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($users as $user): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($user['id']); ?></td>
-                            <td style="padding:12px;"><?php echo e($user['full_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($user['username']); ?></td>
-                            <td style="padding:12px;"><?php echo e($user['email']); ?></td>
-                            <td style="padding:12px;"><?php echo e($user['role']); ?></td>
-                            <td style="padding:12px;"><?php echo e($user['status']); ?></td>
-                            <td style="padding:12px;"><?php echo e($user['last_login']); ?></td>
-                            <td style="padding:12px;">
+                        <tr>
+                            <td><?php echo e($user['id']); ?></td>
+                            <td><?php echo e($user['full_name']); ?></td>
+                            <td><?php echo e($user['username']); ?></td>
+                            <td><?php echo e($user['email']); ?></td>
+                            <td><?php echo e($user['role']); ?></td>
+                            <td><?php echo e($user['status']); ?></td>
+                            <td><?php echo e($user['last_login']); ?></td>
+                            <td>
                                 <a href="edit.php?id=<?php echo e($user['id']); ?>">Edit</a>
                                 |
                                 <a href="reset-password.php?id=<?php echo e($user['id']); ?>">Reset Password</a>
@@ -110,7 +110,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <form method="post" action="toggle-status.php" style="display:inline;" onsubmit="return confirm('Change this user status?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                     <input type="hidden" name="id" value="<?php echo e($user['id']); ?>">
-                                    <button type="submit" style="background:none;border:none;color:#102a43;cursor:pointer;padding:0;font-size:inherit;">
+                                    <button type="submit" class="btn-link">
                                         <?php echo $user['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                     </button>
                                 </form>

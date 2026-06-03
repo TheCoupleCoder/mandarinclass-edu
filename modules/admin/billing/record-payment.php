@@ -141,32 +141,32 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <form method="post">
                 <label>Payment Date *</label>
                 <input type="date" name="payment_date" value="<?php echo date('Y-m-d'); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Amount (RM) *</label>
                 <input type="number" step="0.01" min="0.01" name="amount"
                        value="<?php echo e(number_format(max($balance, 0), 2, '.', '')); ?>"
                        required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Payment Method *</label>
-                <select name="payment_method" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="payment_method" required class="form-control">
                     <?php foreach (['CASH', 'BANK_TRANSFER', 'ONLINE_TRANSFER', 'CARD', 'E_WALLET', 'OTHER'] as $method): ?>
                         <option value="<?php echo $method; ?>"><?php echo $method; ?></option>
                     <?php endforeach; ?>
                 </select>
 
                 <label>Reference No.</label>
-                <input name="reference_no" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="reference_no" class="form-control">
 
                 <label>Remarks</label>
-                <textarea name="remarks" rows="4" style="width:100%;padding:10px;margin-bottom:20px;"></textarea>
+                <textarea name="remarks" rows="4" class="form-control-lg"></textarea>
 
                 <button type="submit" class="primary-btn">
                     Save Payment
                 </button>
 
-                <a href="view.php?id=<?php echo e($id); ?>" style="margin-left:10px;">Cancel</a>
+                <a href="view.php?id=<?php echo e($id); ?>" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

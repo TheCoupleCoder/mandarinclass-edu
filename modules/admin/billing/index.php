@@ -113,20 +113,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div>
                     <a href="generate.php" class="primary-btn">+ Generate Billing</a>
-                    <a href="transactions.php" class="action-btn" style="background:#102a43;margin-left:8px;">Transactions</a>
+                    <a href="transactions.php" class="action-btn ml-8" style="background:var(--sidebar-bg);">Transactions</a>
                 </div>
             </div>
 
-            <form method="get" style="margin-bottom:20px;display:flex;gap:10px;flex-wrap:wrap;">
+            <form method="get" class="filter-form">
                 <input
                     type="text"
                     name="search"
                     placeholder="Search student, class, branch..."
                     value="<?php echo e($search); ?>"
-                    style="padding:10px;width:300px;"
+                    class="filter-input" style="width:300px;"
                 >
 
-                <select name="status" style="padding:10px;">
+                <select name="status" class="filter-input">
                     <option value="">All Status</option>
                     <?php foreach (['UNPAID', 'PARTIAL', 'PAID', 'WAIVED'] as $option): ?>
                         <option value="<?php echo $option; ?>" <?php echo $status === $option ? 'selected' : ''; ?>>
@@ -135,31 +135,31 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endforeach; ?>
                 </select>
 
-                <button type="submit" style="padding:10px 16px;border:none;background:#102a43;color:white;border-radius:8px;">
+                <button type="submit" class="btn-dark">
                     Filter
                 </button>
             </form>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Student</th>
-                        <th style="padding:12px;text-align:left;">Class</th>
-                        <th style="padding:12px;text-align:left;">Branch</th>
-                        <th style="padding:12px;text-align:left;">Period</th>
-                        <th style="padding:12px;text-align:left;">Due</th>
-                        <th style="padding:12px;text-align:left;">Paid</th>
-                        <th style="padding:12px;text-align:left;">Balance</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
-                        <th style="padding:12px;text-align:left;">Action</th>
+                        <th>Student</th>
+                        <th>Class</th>
+                        <th>Branch</th>
+                        <th>Period</th>
+                        <th>Due</th>
+                        <th>Paid</th>
+                        <th>Balance</th>
+                        <th>Status</th>
+                        <th>Action</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($payments)): ?>
                         <tr>
-                            <td colspan="9" style="padding:14px;">No billing records found.</td>
+                            <td colspan="9">No billing records found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -167,28 +167,28 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php
                         $balance = (float)$payment['amount_due'] - (float)$payment['amount_paid'];
                         ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;">
+                        <tr>
+                            <td>
                                 <?php echo e($payment['student_name']); ?><br>
                                 <small><?php echo e($payment['student_code']); ?></small>
                             </td>
-                            <td style="padding:12px;">
+                            <td>
                                 <?php echo e($payment['class_name']); ?><br>
                                 <small><?php echo e($payment['class_code']); ?></small>
                             </td>
-                            <td style="padding:12px;"><?php echo e($payment['branch_name']); ?></td>
-                            <td style="padding:12px;">
+                            <td><?php echo e($payment['branch_name']); ?></td>
+                            <td>
                                 <?php echo e($payment['billing_period_start']); ?>
                                 to
                                 <?php echo e($payment['billing_period_end']); ?>
                                 <br>
                                 <small><?php echo e($payment['fee_type']); ?></small>
                             </td>
-                            <td style="padding:12px;">RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
-                            <td style="padding:12px;">RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
-                            <td style="padding:12px;">RM<?php echo number_format($balance, 2); ?></td>
-                            <td style="padding:12px;"><?php echo e($payment['payment_status']); ?></td>
-                            <td style="padding:12px;white-space:nowrap;">
+                            <td>RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
+                            <td>RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
+                            <td>RM<?php echo number_format($balance, 2); ?></td>
+                            <td><?php echo e($payment['payment_status']); ?></td>
+                            <td class="no-wrap">
                                 <a href="view.php?id=<?php echo e($payment['id']); ?>">View</a>
                                 |
                                 <a href="edit.php?id=<?php echo e($payment['id']); ?>">Edit</a>

@@ -92,23 +92,23 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
         <div class="content-card">
             <?php if ($error): ?>
-                <div style="background:#ffe8e8;color:#b00020;padding:12px;border-radius:8px;margin-bottom:20px;">
+                <div class="alert-error">
                     <?php echo e($error); ?>
                 </div>
             <?php endif; ?>
 
             <form method="post">
                 <label>Username</label>
-                <input name="username" value="<?php echo e($user['username']); ?>" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="username" value="<?php echo e($user['username']); ?>" required class="form-control">
 
                 <label>Email</label>
-                <input type="email" name="email" value="<?php echo e($user['email']); ?>" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <input type="email" name="email" value="<?php echo e($user['email']); ?>" required class="form-control">
 
                 <label>Full Name</label>
-                <input name="full_name" value="<?php echo e($user['full_name']); ?>" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="full_name" value="<?php echo e($user['full_name']); ?>" required class="form-control">
 
                 <label>Role</label>
-                <select name="role" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="role" required class="form-control">
                     <?php
                     $roles = [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
                     if (current_user_role() === ROLE_SUPER_ADMIN) {
@@ -123,7 +123,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
 
                 <label>Status</label>
-                <select name="status" required style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="status" required class="form-control">
                     <?php foreach (['ACTIVE', 'INACTIVE', 'SUSPENDED'] as $status): ?>
                         <option value="<?php echo $status; ?>" <?php echo $user['status'] === $status ? 'selected' : ''; ?>>
                             <?php echo $status; ?>
@@ -132,7 +132,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
 
                 <label>Gender</label>
-                <select name="gender" style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="gender" class="form-control">
                     <option value="">-- Select Gender --</option>
                     <?php foreach (['MALE', 'FEMALE', 'OTHER'] as $gender): ?>
                         <option value="<?php echo $gender; ?>" <?php echo $user['gender'] === $gender ? 'selected' : ''; ?>>
@@ -142,37 +142,37 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
 
                 <label>Date of Birth</label>
-                <input type="date" name="date_of_birth" value="<?php echo e($user['date_of_birth']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input type="date" name="date_of_birth" value="<?php echo e($user['date_of_birth']); ?>" class="form-control">
 
                 <label>ID Number</label>
-                <input name="id_number" value="<?php echo e($user['id_number']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="id_number" value="<?php echo e($user['id_number']); ?>" class="form-control">
 
                 <label>Mobile Number</label>
-                <input name="mobile_number" value="<?php echo e($user['mobile_number']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="mobile_number" value="<?php echo e($user['mobile_number']); ?>" class="form-control">
 
                 <label>Address 1</label>
-                <input name="address1" value="<?php echo e($user['address1']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address1" value="<?php echo e($user['address1']); ?>" class="form-control">
 
                 <label>Address 2</label>
-                <input name="address2" value="<?php echo e($user['address2']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address2" value="<?php echo e($user['address2']); ?>" class="form-control">
 
                 <label>Address 3</label>
-                <input name="address3" value="<?php echo e($user['address3']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address3" value="<?php echo e($user['address3']); ?>" class="form-control">
 
                 <label>Address 4</label>
-                <input name="address4" value="<?php echo e($user['address4']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="address4" value="<?php echo e($user['address4']); ?>" class="form-control">
 
                 <label>Postcode</label>
-                <input name="postcode" value="<?php echo e($user['postcode']); ?>" style="width:100%;padding:10px;margin-bottom:12px;">
+                <input name="postcode" value="<?php echo e($user['postcode']); ?>" class="form-control">
 
                 <label>Country</label>
-                <input name="country" value="<?php echo e($user['country']); ?>" style="width:100%;padding:10px;margin-bottom:20px;">
+                <input name="country" value="<?php echo e($user['country']); ?>" class="form-control-lg">
 
-                <button type="submit" style="background:#25CBD6;color:white;border:none;padding:12px 20px;border-radius:8px;font-weight:bold;">
+                <button type="submit" class="primary-btn">
                     Update User
                 </button>
 
-                <a href="index.php" style="margin-left:10px;">Cancel</a>
+                <a href="index.php" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>

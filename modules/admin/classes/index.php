@@ -94,63 +94,63 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </a>
             </div>
 
-            <form method="get" style="margin-bottom:20px;display:flex;gap:10px;flex-wrap:wrap;">
+            <form method="get" class="filter-form">
                 <input
                     type="text"
                     name="search"
                     placeholder="Search class, branch, teacher..."
                     value="<?php echo e($search); ?>"
-                    style="padding:10px;width:320px;"
+                    class="filter-input" style="width:320px;"
                 >
-                <button type="submit" style="padding:10px 16px;border:none;background:#102a43;color:white;border-radius:8px;">
+                <button type="submit" class="btn-dark">
                     Search
                 </button>
             </form>
 
-            <div style="overflow-x:auto;">
-                <table style="width:100%;border-collapse:collapse;">
+            <div class="table-scroll">
+                <table>
                     <thead>
                     <tr>
-                        <th style="padding:12px;text-align:left;">Code</th>
-                        <th style="padding:12px;text-align:left;">Class Name</th>
-                        <th style="padding:12px;text-align:left;">Branch</th>
-                        <th style="padding:12px;text-align:left;">Teacher</th>
-                        <th style="padding:12px;text-align:left;">Sessions</th>
-                        <th style="padding:12px;text-align:left;">Fee</th>
-                        <th style="padding:12px;text-align:left;">Status</th>
-                        <th style="padding:12px;text-align:left;">Action</th>
+                        <th>Code</th>
+                        <th>Class Name</th>
+                        <th>Branch</th>
+                        <th>Teacher</th>
+                        <th>Sessions</th>
+                        <th>Fee</th>
+                        <th>Status</th>
+                        <th>Action</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($classes)): ?>
                         <tr>
-                            <td colspan="8" style="padding:14px;">No classes found.</td>
+                            <td colspan="8">No classes found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($classes as $class): ?>
-                        <tr style="border-bottom:1px solid #eee;">
-                            <td style="padding:12px;"><?php echo e($class['class_code']); ?></td>
-                            <td style="padding:12px;"><?php echo e($class['class_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($class['branch_name']); ?></td>
-                            <td style="padding:12px;"><?php echo e($class['teacher_name'] ?? '-'); ?></td>
-                            <td style="padding:12px;">
+                        <tr>
+                            <td><?php echo e($class['class_code']); ?></td>
+                            <td><?php echo e($class['class_name']); ?></td>
+                            <td><?php echo e($class['branch_name']); ?></td>
+                            <td><?php echo e($class['teacher_name'] ?? '-'); ?></td>
+                            <td>
                                 <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">No sessions</span>'; ?>
                             </td>
-                            <td style="padding:12px;">
+                            <td>
                                 RM<?php echo number_format((float)$class['fee_amount'], 2); ?>
                                 <br>
                                 <small><?php echo e($class['fee_type']); ?></small>
                             </td>
-                            <td style="padding:12px;"><?php echo e($class['status']); ?></td>
-                            <td style="padding:12px;">
+                            <td><?php echo e($class['status']); ?></td>
+                            <td>
                                 <a href="edit.php?id=<?php echo e($class['id']); ?>">Edit</a>
                                 |
                                 <form method="post" action="toggle-status.php" style="display:inline;" onsubmit="return confirm('Change this class status?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                     <input type="hidden" name="id" value="<?php echo e($class['id']); ?>">
-                                    <button type="submit" style="background:none;border:none;color:#102a43;cursor:pointer;padding:0;font-size:inherit;">
+                                    <button type="submit" class="btn-link">
                                         <?php echo $class['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                     </button>
                                 </form>

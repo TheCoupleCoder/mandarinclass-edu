@@ -130,7 +130,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
         <div class="content-card">
             <?php if ($error): ?>
-                <div style="background:#ffe8e8;color:#b00020;padding:12px;border-radius:8px;margin-bottom:20px;">
+                <div class="alert-error">
                     <?php echo e($error); ?>
                 </div>
             <?php endif; ?>
@@ -144,12 +144,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <form method="post">
                 <label>Employee Code *</label>
                 <input name="employee_code" value="<?php echo e($teacher['employee_code']); ?>" required
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Branches *</label>
-                <div style="margin-bottom:18px;">
+                <div class="checkbox-group">
                     <?php foreach ($branches as $branch): ?>
-                        <label style="display:block;margin-bottom:8px;">
+                        <label class="checkbox-item">
                             <input
                                 type="checkbox"
                                 name="branch_ids[]"
@@ -163,41 +163,41 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Specialization</label>
                 <input name="specialization" value="<?php echo e($teacher['specialization']); ?>"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Years of Experience</label>
                 <input type="number" name="years_of_experience" min="0"
                        value="<?php echo e($teacher['years_of_experience']); ?>"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Hourly Rate</label>
                 <input type="number" step="0.01" name="hourly_rate"
                        value="<?php echo e($teacher['hourly_rate']); ?>"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Join Date</label>
                 <input type="date" name="join_date" value="<?php echo e($teacher['join_date']); ?>"
-                       style="width:100%;padding:10px;margin-bottom:12px;">
+                       class="form-control">
 
                 <label>Status</label>
-                <select name="status" style="width:100%;padding:10px;margin-bottom:12px;">
+                <select name="status" class="form-control">
                     <option value="ACTIVE" <?php echo $teacher['status'] === 'ACTIVE' ? 'selected' : ''; ?>>ACTIVE</option>
                     <option value="INACTIVE" <?php echo $teacher['status'] === 'INACTIVE' ? 'selected' : ''; ?>>INACTIVE</option>
                 </select>
 
                 <label>Qualifications</label>
                 <textarea name="qualifications" rows="4"
-                          style="width:100%;padding:10px;margin-bottom:12px;"><?php echo e($teacher['qualifications']); ?></textarea>
+                          class="form-control"><?php echo e($teacher['qualifications']); ?></textarea>
 
                 <label>Biography</label>
                 <textarea name="biography" rows="5"
-                          style="width:100%;padding:10px;margin-bottom:20px;"><?php echo e($teacher['biography']); ?></textarea>
+                          class="form-control-lg"><?php echo e($teacher['biography']); ?></textarea>
 
-                <button type="submit" style="background:#25CBD6;color:white;border:none;padding:12px 20px;border-radius:8px;font-weight:bold;">
+                <button type="submit" class="primary-btn">
                     Update Teacher
                 </button>
 
-                <a href="index.php" style="margin-left:10px;">Cancel</a>
+                <a href="index.php" class="ml-10">Cancel</a>
             </form>
         </div>
     </div>
