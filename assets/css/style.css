@@ -825,6 +825,147 @@ tbody tr:hover {
 }
 
 /* =========================
+   Kanban / Trello board
+========================= */
+
+.kanban-board {
+    display: flex;
+    gap: 14px;
+    overflow-x: auto;
+    padding: 4px 0 16px;
+    scroll-snap-type: x mandatory;
+}
+
+.kanban-board::-webkit-scrollbar {
+    height: 6px;
+}
+
+.kanban-board::-webkit-scrollbar-track {
+    background: var(--border-light);
+    border-radius: 999px;
+}
+
+.kanban-board::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+}
+
+.kanban-col {
+    min-width: 230px;
+    flex-shrink: 0;
+    scroll-snap-align: start;
+}
+
+.kanban-col-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 14px;
+    background: var(--page-bg);
+    border-radius: 10px;
+    margin-bottom: 10px;
+    border: 1px solid var(--border-light);
+}
+
+.kanban-col-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-main);
+    text-transform: uppercase;
+    letter-spacing: 0.9px;
+    font-family: 'Inter', Arial, sans-serif;
+}
+
+.kanban-col-count {
+    font-size: 11px;
+    font-weight: 700;
+    background: rgba(139, 69, 30, 0.1);
+    color: var(--primary);
+    padding: 3px 9px;
+    border-radius: 999px;
+}
+
+.kanban-card {
+    background: var(--card-bg);
+    border-radius: 12px;
+    border: 1px solid var(--border-light);
+    border-left: 4px solid var(--primary);
+    padding: 14px 16px;
+    margin-bottom: 10px;
+    box-shadow: var(--shadow-sm);
+    transition: transform 0.18s ease, box-shadow 0.18s ease;
+    cursor: default;
+}
+
+.kanban-card:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-md);
+}
+
+.kanban-card-title {
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text-main);
+    margin-bottom: 3px;
+    font-family: 'Playfair Display', serif;
+    line-height: 1.35;
+}
+
+.kanban-card-code {
+    font-size: 11px;
+    color: var(--text-muted);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    margin-bottom: 10px;
+}
+
+.kanban-card-meta {
+    font-size: 13px;
+    color: var(--text-body);
+    margin-bottom: 3px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.kanban-card-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-light);
+}
+
+.kanban-card-time {
+    font-size: 13px;
+    font-weight: 700;
+    color: var(--primary);
+    font-family: 'Inter', Arial, sans-serif;
+}
+
+.kanban-card-students {
+    font-size: 11px;
+    background: rgba(139, 69, 30, 0.08);
+    color: var(--primary-dark);
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-weight: 700;
+}
+
+.kanban-empty {
+    font-size: 13px;
+    color: var(--text-muted);
+    font-style: italic;
+    text-align: center;
+    padding: 28px 16px;
+    background: var(--page-bg);
+    border-radius: 10px;
+    border: 1px dashed var(--border);
+}
+
+/* =========================
    Section divider inside content-card
 ========================= */
 

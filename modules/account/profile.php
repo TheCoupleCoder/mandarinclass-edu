@@ -47,12 +47,16 @@ if (!$user) {
     die('User profile not found.');
 }
 
-$teacherProfile = null;
-$studentProfile = null;
+$teacherProfile  = null;
+$studentProfile  = null;
+$teacherSessions = [];
+$sessionsByDay   = [];
+
+$days = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
 
 if ($user['role'] === ROLE_TEACHER) {
     $teacherStmt = $pdo->prepare("
-        SELECT 
+        SELECT
             t.*,
             GROUP_CONCAT(b.branch_name SEPARATOR ', ') AS branches
         FROM teachers t
@@ -63,11 +67,44 @@ if ($user['role'] === ROLE_TEACHER) {
         LIMIT 1
     ");
 
-    $teacherStmt->execute([
-        'user_id' => $userId
-    ]);
-
+    $teacherStmt->execute(['user_id' => $userId]);
     $teacherProfile = $teacherStmt->fetch();
+
+    if ($teacherProfile) {
+        $sessionsStmt = $pdo->prepare("
+            SELECT
+                cs.id          AS session_id,
+                cs.day_of_week,
+                cs.start_time,
+                cs.end_time,
+                c.id           AS class_id,
+                c.class_name,
+                c.class_code,
+                b.branch_name,
+                COUNT(sc.student_id) AS student_count
+            FROM class_sessions cs
+            INNER JOIN classes c  ON cs.class_id  = c.id
+            INNER JOIN branches b ON c.branch_id   = b.id
+            LEFT  JOIN student_classes sc ON c.id  = sc.class_id
+            WHERE c.teacher_id  = :teacher_id
+              AND c.status       = 'ACTIVE'
+              AND cs.status      = 'ACTIVE'
+            GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time,
+                     c.id, c.class_name, c.class_code, b.branch_name
+            ORDER BY FIELD(cs.day_of_week,
+                'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
+                cs.start_time ASC
+        ");
+        $sessionsStmt->execute(['teacher_id' => $teacherProfile['id']]);
+        $teacherSessions = $sessionsStmt->fetchAll();
+
+        foreach ($days as $day) {
+            $sessionsByDay[$day] = [];
+        }
+        foreach ($teacherSessions as $s) {
+            $sessionsByDay[$s['day_of_week']][] = $s;
+        }
+    }
 }
 
 if ($user['role'] === ROLE_STUDENT) {
@@ -257,6 +294,59 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         <?php endif; ?>
     </div>
 </div>
+        <?php endif; ?>
+
+        <?php if ($teacherProfile && !empty($teacherSessions)): ?>
+        <div class="content-card">
+            <div class="page-title-row">
+                <div>
+                    <h2>My Weekly Schedule</h2>
+                    <p class="muted-text">Active class sessions assigned to you this week.</p>
+                </div>
+                <span class="pill pill-success"><?php echo count($teacherSessions); ?> session<?php echo count($teacherSessions) !== 1 ? 's' : ''; ?></span>
+            </div>
+
+            <?php
+            $cardColors = ['#8b451e','#b36633','#c47253','#7a3a12','#a05228','#d4814a','#6e3415'];
+            $activeDays = array_filter($sessionsByDay, fn($s) => !empty($s));
+            ?>
+
+            <div class="kanban-board">
+                <?php foreach ($activeDays as $day => $sessions): ?>
+                <div class="kanban-col">
+                    <div class="kanban-col-header">
+                        <span class="kanban-col-title"><?php echo ucfirst(strtolower($day)); ?></span>
+                        <span class="kanban-col-count"><?php echo count($sessions); ?></span>
+                    </div>
+
+                    <?php foreach ($sessions as $s): ?>
+                    <?php $accentColor = $cardColors[$s['class_id'] % count($cardColors)]; ?>
+                    <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">
+                        <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
+                        <div class="kanban-card-code"><?php echo e($s['class_code']); ?></div>
+                        <div class="kanban-card-meta">
+                            <span style="color:<?php echo $accentColor; ?>;">&#9679;</span>
+                            <?php echo e($s['branch_name']); ?>
+                        </div>
+                        <div class="kanban-card-footer">
+                            <span class="kanban-card-time">
+                                <?php echo e(substr($s['start_time'], 0, 5)); ?> – <?php echo e(substr($s['end_time'], 0, 5)); ?>
+                            </span>
+                            <span class="kanban-card-students">
+                                <?php echo e($s['student_count']); ?> student<?php echo (int)$s['student_count'] !== 1 ? 's' : ''; ?>
+                            </span>
+                        </div>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <?php elseif ($teacherProfile): ?>
+        <div class="content-card">
+            <h2>My Weekly Schedule</h2>
+            <div class="kanban-empty">No active class sessions assigned yet.</div>
+        </div>
         <?php endif; ?>
 
         <?php if ($studentProfile): ?>
