@@ -78,6 +78,9 @@ $classes = $classStmt->fetchAll();
 
 $avatarFile = get_user_avatar($pdo, (int)$student['user_id']);
 
+ensure_enrollment_history_table($pdo);
+$enrollmentHistory = get_enrollment_history($pdo, $id);
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -168,6 +171,51 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </a>
 
             <a href="index.php" style="margin-left:10px;">Back</a>
+        </div>
+
+        <div class="content-card">
+            <h2>Enrollment History</h2>
+            <p class="muted-text" style="margin-bottom:18px;">
+                Every period this student was enrolled in a class. An open period (no end date) means they are currently enrolled.
+            </p>
+
+            <?php if (empty($enrollmentHistory)): ?>
+                <p class="muted-text">No enrollment history recorded.</p>
+            <?php else: ?>
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                        <tr>
+                            <th>Class</th>
+                            <th>Branch</th>
+                            <th>Joined</th>
+                            <th>Left</th>
+                            <th>Status</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($enrollmentHistory as $period): ?>
+                            <tr>
+                                <td data-label="Class">
+                                    <?php echo e($period['class_name']); ?>
+                                    <br><small><?php echo e($period['class_code']); ?></small>
+                                </td>
+                                <td data-label="Branch"><?php echo e($period['branch_name']); ?></td>
+                                <td data-label="Joined"><?php echo e($period['start_date']); ?></td>
+                                <td data-label="Left"><?php echo e($period['end_date'] ?: '—'); ?></td>
+                                <td data-label="Status">
+                                    <?php if ($period['end_date'] === null): ?>
+                                        <span class="pill pill-success">Active</span>
+                                    <?php else: ?>
+                                        <span class="pill pill-neutral">Ended</span>
+                                    <?php endif; ?>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+            <?php endif; ?>
         </div>
     </div>
 

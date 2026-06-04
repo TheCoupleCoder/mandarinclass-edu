@@ -57,9 +57,12 @@ if ($hasAttendance->fetch()) {
     redirect('modules/admin/classes/index.php?error=' . $msg);
 }
 
+ensure_enrollment_history_table($pdo);
+
 try {
     $pdo->beginTransaction();
     $pdo->prepare("DELETE FROM class_sessions WHERE class_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM student_enrollment_history WHERE class_id = :id")->execute(['id' => $id]);
     $pdo->prepare("DELETE FROM classes WHERE id = :id")->execute(['id' => $id]);
     $pdo->commit();
 } catch (PDOException $e) {

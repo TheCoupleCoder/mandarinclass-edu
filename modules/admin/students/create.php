@@ -122,6 +122,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($error === '') {
+        if (!empty($classIds)) {
+            ensure_enrollment_history_table($pdo); // DDL — must run outside the transaction
+        }
+
         try {
             $pdo->beginTransaction();
 
@@ -168,11 +172,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     VALUES (:student_id, :class_id)
                 ");
 
+                $enrollStart = $enrollmentDate ?: date('Y-m-d');
+
                 foreach ($classIds as $classId) {
                     $classInsert->execute([
                         'student_id' => $studentId,
                         'class_id' => (int)$classId
                     ]);
+
+                    open_enrollment_period($pdo, (int)$studentId, (int)$classId, $enrollStart);
                 }
             }
 

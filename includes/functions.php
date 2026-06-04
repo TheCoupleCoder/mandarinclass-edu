@@ -219,3 +219,100 @@ function render_avatar(?string $filename, ?string $fullName, string $extraClass 
 
     return '<div class="' . e($cls) . ' avatar-placeholder">' . e(user_initials($fullName)) . '</div>';
 }
+
+/* =========================
+   Student enrollment history
+   Tracks every period a student is enrolled in a class so attendance
+   stays accurate across leave / rejoin. end_date IS NULL = still enrolled.
+   `student_classes` remains the "currently enrolled" roster.
+========================= */
+
+function ensure_enrollment_history_table(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS student_enrollment_history (
+            id         INT AUTO_INCREMENT PRIMARY KEY,
+            student_id INT  NOT NULL,
+            class_id   INT  NOT NULL,
+            start_date DATE NOT NULL,
+            end_date   DATE NULL,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_seh_student (student_id),
+            INDEX idx_seh_class (class_id),
+            INDEX idx_seh_open (student_id, class_id, end_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    // Backfill: open a period for any current enrollment missing an open history row.
+    // Idempotent — re-running inserts nothing once history exists.
+    $pdo->exec("
+        INSERT INTO student_enrollment_history (student_id, class_id, start_date, end_date)
+        SELECT sc.student_id, sc.class_id, COALESCE(s.enrollment_date, CURDATE()), NULL
+        FROM student_classes sc
+        INNER JOIN students s ON sc.student_id = s.id
+        WHERE NOT EXISTS (
+            SELECT 1 FROM student_enrollment_history h
+            WHERE h.student_id = sc.student_id
+              AND h.class_id   = sc.class_id
+              AND h.end_date IS NULL
+        )
+    ");
+}
+
+/** Opens an enrollment period (if one isn't already open). */
+function open_enrollment_period(PDO $pdo, int $studentId, int $classId, ?string $startDate = null): void
+{
+    $check = $pdo->prepare("
+        SELECT id FROM student_enrollment_history
+        WHERE student_id = :s AND class_id = :c AND end_date IS NULL
+        LIMIT 1
+    ");
+    $check->execute(['s' => $studentId, 'c' => $classId]);
+
+    if ($check->fetch()) {
+        return; // already enrolled, leave the existing period untouched
+    }
+
+    $pdo->prepare("
+        INSERT INTO student_enrollment_history (student_id, class_id, start_date, end_date)
+        VALUES (:s, :c, :start, NULL)
+    ")->execute([
+        's'     => $studentId,
+        'c'     => $classId,
+        'start' => $startDate ?: date('Y-m-d'),
+    ]);
+}
+
+/** Closes the open enrollment period (sets end_date) when a student leaves. */
+function close_enrollment_period(PDO $pdo, int $studentId, int $classId, ?string $endDate = null): void
+{
+    $pdo->prepare("
+        UPDATE student_enrollment_history
+        SET end_date = :end
+        WHERE student_id = :s AND class_id = :c AND end_date IS NULL
+    ")->execute([
+        'end' => $endDate ?: date('Y-m-d'),
+        's'   => $studentId,
+        'c'   => $classId,
+    ]);
+}
+
+/** Full enrollment timeline for a student, newest period first. */
+function get_enrollment_history(PDO $pdo, int $studentId): array
+{
+    try {
+        $stmt = $pdo->prepare("
+            SELECT h.start_date, h.end_date,
+                   c.class_code, c.class_name, b.branch_name
+            FROM student_enrollment_history h
+            INNER JOIN classes  c ON h.class_id = c.id
+            INNER JOIN branches b ON c.branch_id = b.id
+            WHERE h.student_id = :s
+            ORDER BY h.start_date DESC, c.class_name ASC
+        ");
+        $stmt->execute(['s' => $studentId]);
+        return $stmt->fetchAll();
+    } catch (Exception $e) {
+        return [];
+    }
+}

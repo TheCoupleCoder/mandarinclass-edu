@@ -47,13 +47,16 @@ if ($hasBilling->fetch()) {
     redirect('modules/admin/students/index.php?error=' . $msg);
 }
 
+ensure_enrollment_history_table($pdo);
+
 try {
     $pdo->beginTransaction();
 
-    $pdo->prepare("DELETE FROM attendance       WHERE student_id = :id")->execute(['id' => $id]);
-    $pdo->prepare("DELETE FROM student_classes  WHERE student_id = :id")->execute(['id' => $id]);
-    $pdo->prepare("DELETE FROM student_branches WHERE student_id = :id")->execute(['id' => $id]);
-    $pdo->prepare("DELETE FROM students         WHERE id = :id")        ->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM attendance                 WHERE student_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM student_classes            WHERE student_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM student_branches           WHERE student_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM student_enrollment_history WHERE student_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM students                   WHERE id = :id")        ->execute(['id' => $id]);
 
     $pdo->commit();
 } catch (PDOException $e) {

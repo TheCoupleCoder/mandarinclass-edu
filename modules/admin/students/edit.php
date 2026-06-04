@@ -147,6 +147,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($error === '') {
+        ensure_enrollment_history_table($pdo); // DDL — must run outside the transaction
+
         try {
             $pdo->beginTransaction();
 
@@ -186,24 +188,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
             }
 
-            $deleteClasses = $pdo->prepare("
-                DELETE FROM student_classes
-                WHERE student_id = :student_id
+            // Enrollment changes are diffed (not wiped) so leave/rejoin history survives.
+            $existingClassIds = array_map('intval', $assignedClassIds);
+            $selectedClassIds = array_map('intval', $classIds);
+
+            $classesToAdd    = array_diff($selectedClassIds, $existingClassIds);
+            $classesToRemove = array_diff($existingClassIds, $selectedClassIds);
+
+            $today = date('Y-m-d');
+
+            $insertClass = $pdo->prepare("
+                INSERT INTO student_classes (student_id, class_id)
+                VALUES (:student_id, :class_id)
             ");
-            $deleteClasses->execute(['student_id' => $id]);
+            $removeClass = $pdo->prepare("
+                DELETE FROM student_classes
+                WHERE student_id = :student_id AND class_id = :class_id
+            ");
 
-            if (!empty($classIds)) {
-                $insertClass = $pdo->prepare("
-                    INSERT INTO student_classes (student_id, class_id)
-                    VALUES (:student_id, :class_id)
-                ");
+            foreach ($classesToAdd as $classId) {
+                $insertClass->execute(['student_id' => $id, 'class_id' => $classId]);
+                open_enrollment_period($pdo, (int)$id, (int)$classId, $today);
+            }
 
-                foreach ($classIds as $classId) {
-                    $insertClass->execute([
-                        'student_id' => $id,
-                        'class_id' => (int)$classId
-                    ]);
-                }
+            foreach ($classesToRemove as $classId) {
+                $removeClass->execute(['student_id' => $id, 'class_id' => $classId]);
+                close_enrollment_period($pdo, (int)$id, (int)$classId, $today);
             }
 
             $pdo->commit();

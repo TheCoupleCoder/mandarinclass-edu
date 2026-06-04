@@ -12,10 +12,13 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
-$startDate = $_GET['start_date'] ?? date('Y-m-01');
-$endDate = $_GET['end_date'] ?? date('Y-m-t');
-$status = $_GET['status'] ?? '';
-$branchId = $_GET['branch_id'] ?? '';
+ensure_enrollment_history_table($pdo);
+
+$startDate   = $_GET['start_date'] ?? date('Y-m-01');
+$endDate     = $_GET['end_date'] ?? date('Y-m-t');
+$status      = $_GET['status'] ?? '';
+$branchId    = $_GET['branch_id'] ?? '';
+$onlyFlagged = isset($_GET['only_flagged']) && $_GET['only_flagged'] === '1';
 
 $branches = $pdo->query("
     SELECT id, branch_name, branch_code
@@ -34,7 +37,14 @@ $sql = "
         b.branch_name,
         cs.day_of_week,
         cs.start_time,
-        cs.end_time
+        cs.end_time,
+        EXISTS (
+            SELECT 1 FROM student_enrollment_history h
+            WHERE h.student_id = a.student_id
+              AND h.class_id   = a.class_id
+              AND a.attendance_date >= h.start_date
+              AND (h.end_date IS NULL OR a.attendance_date <= h.end_date)
+        ) AS enrolled_on_date
     FROM attendance a
     INNER JOIN students s ON a.student_id = s.id
     INNER JOIN users u ON s.user_id = u.id
@@ -59,6 +69,18 @@ if ($branchId !== '') {
     $params['branch_id'] = $branchId;
 }
 
+if ($onlyFlagged) {
+    $sql .= "
+        AND NOT EXISTS (
+            SELECT 1 FROM student_enrollment_history h2
+            WHERE h2.student_id = a.student_id
+              AND h2.class_id   = a.class_id
+              AND a.attendance_date >= h2.start_date
+              AND (h2.end_date IS NULL OR a.attendance_date <= h2.end_date)
+        )
+    ";
+}
+
 $sql .= " ORDER BY a.attendance_date DESC, b.branch_name, c.class_name, u.full_name ";
 
 $stmt = $pdo->prepare($sql);
@@ -73,9 +95,14 @@ $counts = [
     'HOLIDAY' => 0
 ];
 
+$flaggedCount = 0;
+
 foreach ($records as $record) {
     if (isset($counts[$record['status']])) {
         $counts[$record['status']]++;
+    }
+    if ((int)$record['enrolled_on_date'] === 0) {
+        $flaggedCount++;
     }
 }
 
@@ -111,7 +138,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <h3>Total Records</h3>
                 <div class="number"><?php echo count($records); ?></div>
             </div>
+
+            <div class="dashboard-card" style="<?php echo $flaggedCount > 0 ? 'border-color:#fbbf24;background:#fffbeb;' : ''; ?>">
+                <h3>Outside Enrollment</h3>
+                <div class="number" style="<?php echo $flaggedCount > 0 ? 'color:#92400e;' : ''; ?>"><?php echo $flaggedCount; ?></div>
+            </div>
         </div>
+
+        <?php if ($flaggedCount > 0): ?>
+        <div class="alert-warning" style="margin-top:20px;">
+            <strong><?php echo $flaggedCount; ?></strong> attendance record<?php echo $flaggedCount !== 1 ? 's' : ''; ?>
+            fall outside the student's enrolled period for that class — i.e. attendance was taken when the student was not actually enrolled.
+            These should usually be excluded from absence calculations.
+        </div>
+        <?php endif; ?>
 
         <div class="content-card">
             <h2>Attendance Records</h2>
@@ -151,6 +191,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </select>
                 </div>
 
+                <div class="self-end" style="display:flex;align-items:center;gap:8px;height:44px;">
+                    <label style="display:flex;align-items:center;gap:7px;margin:0;text-transform:none;letter-spacing:normal;font-size:14px;color:var(--text-body);cursor:pointer;">
+                        <input type="checkbox" name="only_flagged" value="1" <?php echo $onlyFlagged ? 'checked' : ''; ?> style="width:16px;height:16px;">
+                        Only outside-enrollment
+                    </label>
+                </div>
+
                 <div class="self-end">
                     <button type="submit" class="primary-btn">Filter</button>
                 </div>
@@ -166,18 +213,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Branch</th>
                         <th>Session</th>
                         <th>Status</th>
+                        <th>Enrollment</th>
                         <th>Remarks</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td data-label="" colspan="7">No attendance records found.</td>
+                            <td data-label="" colspan="8">No attendance records found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($records as $record): ?>
-                        <tr>
+                        <?php $outside = (int)$record['enrolled_on_date'] === 0; ?>
+                        <tr <?php echo $outside ? 'style="background:#fffbeb;"' : ''; ?>>
                             <td data-label="Date"><?php echo e($record['attendance_date']); ?></td>
                             <td data-label="Student">
                                 <?php echo e($record['student_name']); ?><br>
@@ -195,6 +244,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <?php echo e(substr($record['end_time'], 0, 5)); ?>
                             </td>
                             <td data-label="Status"><?php echo e($record['status']); ?></td>
+                            <td data-label="Enrollment">
+                                <?php if ($outside): ?>
+                                    <span class="pill pill-warning">⚠ Outside</span>
+                                <?php else: ?>
+                                    <span class="pill pill-success">In period</span>
+                                <?php endif; ?>
+                            </td>
                             <td data-label="Remarks"><?php echo e($record['remarks']); ?></td>
                         </tr>
                     <?php endforeach; ?>
