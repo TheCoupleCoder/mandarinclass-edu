@@ -149,6 +149,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Status"><?php echo e($class['status']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
+                                    <a href="students.php?id=<?php echo e($class['id']); ?>">Students</a>
                                     <a href="edit.php?id=<?php echo e($class['id']); ?>">Edit</a>
                                     <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this class status?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
