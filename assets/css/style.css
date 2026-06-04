@@ -267,6 +267,51 @@ h3, h4, h5, h6 {
     line-height: 1;
 }
 
+/* Stat card with leading icon (dashboard launchpad) */
+.stat-card {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.stat-icon {
+    width: 50px;
+    height: 50px;
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    background: rgba(139, 69, 30, 0.1);
+    color: var(--primary);
+    transition: background 0.2s ease, color 0.2s ease;
+}
+
+.stat-icon svg {
+    width: 26px;
+    height: 26px;
+}
+
+.stat-card:hover .stat-icon {
+    background: var(--primary);
+    color: #fff;
+}
+
+/* Attention variant — e.g. outstanding billing */
+.stat-card-alert .stat-icon {
+    background: rgba(245, 158, 11, 0.16);
+    color: #b45309;
+}
+
+.stat-card-alert:hover .stat-icon {
+    background: #b45309;
+    color: #fff;
+}
+
+.stat-card-alert .number {
+    color: #b45309;
+}
+
 .content-card {
     margin-top: 24px;
     background: var(--card-bg);
@@ -1269,6 +1314,44 @@ tbody tr:hover {
     opacity: 0;
     visibility: hidden;
     transition: opacity 0.3s ease, visibility 0.3s ease;
+}
+
+/* =========================
+   Accessibility — focus & motion
+========================= */
+
+a:focus-visible,
+button:focus-visible,
+.primary-btn:focus-visible,
+.action-btn:focus-visible,
+.btn-dark:focus-visible,
+.btn-danger:focus-visible,
+.btn-link:focus-visible,
+.dashboard-card:focus-visible,
+.kanban-card:focus-visible,
+[tabindex]:focus-visible {
+    outline: 3px solid rgba(139, 69, 30, 0.5);
+    outline-offset: 2px;
+    border-radius: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+    }
+
+    .dashboard-card:hover,
+    .kanban-card:hover,
+    .primary-btn:hover,
+    .action-btn:hover,
+    .sidebar-menu li a:hover {
+        transform: none;
+    }
 }
 
 /* =========================
