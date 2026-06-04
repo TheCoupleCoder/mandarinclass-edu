@@ -1051,6 +1051,80 @@ tbody tr:hover {
 }
 
 /* =========================
+   Mobile drawer controls (hidden on desktop)
+========================= */
+
+.sidebar-toggle {
+    display: none;
+    position: fixed;
+    top: 13px;
+    left: 16px;
+    z-index: 60;
+    width: 46px;
+    height: 46px;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    background: var(--card-bg);
+    box-shadow: var(--shadow-md);
+    cursor: pointer;
+    transition: opacity 0.25s ease, transform 0.15s ease;
+}
+
+.sidebar-toggle:active {
+    transform: scale(0.94);
+}
+
+.sidebar-toggle span {
+    display: block;
+    width: 22px;
+    height: 2.5px;
+    border-radius: 3px;
+    background: var(--primary);
+    transition: all 0.2s ease;
+}
+
+.sidebar-close {
+    display: none;
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    width: 36px;
+    height: 36px;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 10px;
+    background: rgba(245, 238, 228, 0.12);
+    color: #f5eee4;
+    font-size: 26px;
+    line-height: 1;
+    cursor: pointer;
+    transition: background 0.18s ease;
+}
+
+.sidebar-close:hover {
+    background: rgba(245, 238, 228, 0.22);
+}
+
+.sidebar-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(20, 10, 5, 0.5);
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.3s ease, visibility 0.3s ease;
+}
+
+/* =========================
    Responsive
 ========================= */
 
@@ -1058,10 +1132,53 @@ tbody tr:hover {
     .dashboard-grid { grid-template-columns: repeat(2, 1fr); }
 }
 
+/* ---- Drawer mode: tablets and phones ---- */
 @media (max-width: 900px) {
-    .sidebar { width: 220px; }
-    .main-content { margin-left: 220px; width: calc(100% - 220px); }
-    .sidebar-menu li a { font-size: 13px; padding: 10px 12px; }
+    .sidebar-toggle { display: flex; }
+    .sidebar-close  { display: flex; }
+    .sidebar-backdrop { display: block; }
+
+    .sidebar {
+        width: 274px;
+        z-index: 50;
+        transform: translateX(-100%);
+        transition: transform 0.32s cubic-bezier(0.4, 0, 0.2, 1);
+        box-shadow: 12px 0 44px rgba(10, 5, 2, 0.5);
+    }
+
+    body.sidebar-open .sidebar {
+        transform: translateX(0);
+    }
+
+    body.sidebar-open .sidebar-toggle {
+        opacity: 0;
+        pointer-events: none;
+    }
+
+    body.sidebar-open .sidebar-backdrop {
+        opacity: 1;
+        visibility: visible;
+    }
+
+    body.sidebar-open {
+        overflow: hidden;
+    }
+
+    .main-content {
+        margin-left: 0;
+        width: 100%;
+    }
+
+    .topbar {
+        padding-left: 74px;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+    }
+
+    .topbar h1 {
+        font-size: 19px;
+    }
+
     .session-row { grid-template-columns: 1fr 1fr; }
     .detail-grid-3 { grid-template-columns: repeat(2, 1fr); }
 }
@@ -1160,13 +1277,10 @@ tbody tr:hover {
 }
 
 @media (max-width: 700px) {
-    .sidebar { position: relative; width: 100%; height: auto; }
-    .app-wrapper { flex-direction: column; }
-    .main-content { margin-left: 0; width: 100%; }
     .page-content { padding: 16px; }
     .content-card { padding: 20px; }
     .dashboard-grid { grid-template-columns: 1fr; }
-    .topbar { flex-direction: column; align-items: flex-start; gap: 10px; padding: 14px 18px; }
+    .topbar { padding: 12px 18px 12px 70px; }
     .page-title-row { flex-direction: column; align-items: flex-start; }
     .info-grid { grid-template-columns: 1fr; }
     .session-row { grid-template-columns: 1fr; }

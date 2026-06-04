@@ -3,7 +3,15 @@ $currentRole = current_user_role();
 $currentPage = basename($_SERVER['PHP_SELF']);
 ?>
 
-<aside class="sidebar">
+<button class="sidebar-toggle" id="sidebarToggle" aria-label="Open menu">
+    <span></span><span></span><span></span>
+</button>
+
+<div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+<aside class="sidebar" id="appSidebar">
+    <button class="sidebar-close" id="sidebarClose" aria-label="Close menu">&times;</button>
+
     <div class="sidebar-logo">
         <h2>Mandarin EDU</h2>
         <p><?php echo e($currentRole); ?></p>
@@ -72,3 +80,28 @@ $currentPage = basename($_SERVER['PHP_SELF']);
         <li><a href="<?php echo BASE_URL; ?>/logout.php">Logout</a></li>
     </ul>
 </aside>
+
+<script>
+(function () {
+    var body     = document.body;
+    var toggle   = document.getElementById('sidebarToggle');
+    var closeBtn = document.getElementById('sidebarClose');
+    var backdrop = document.getElementById('sidebarBackdrop');
+
+    function openMenu()  { body.classList.add('sidebar-open'); }
+    function closeMenu() { body.classList.remove('sidebar-open'); }
+
+    if (toggle)   toggle.addEventListener('click', openMenu);
+    if (closeBtn) closeBtn.addEventListener('click', closeMenu);
+    if (backdrop) backdrop.addEventListener('click', closeMenu);
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeMenu();
+    });
+
+    // Reset state if resized back to desktop
+    window.addEventListener('resize', function () {
+        if (window.innerWidth > 900) closeMenu();
+    });
+})();
+</script>
