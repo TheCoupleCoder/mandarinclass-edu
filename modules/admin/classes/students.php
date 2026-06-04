@@ -141,7 +141,7 @@ $enrolledStmt = $pdo->prepare("
         u.email,
         (SELECT h.start_date
          FROM student_enrollment_history h
-         WHERE h.student_id = s.id AND h.class_id = :class_id AND h.end_date IS NULL
+         WHERE h.student_id = s.id AND h.class_id = :class_id_sub AND h.end_date IS NULL
          ORDER BY h.start_date DESC LIMIT 1) AS joined_date
     FROM student_classes sc
     INNER JOIN students s ON sc.student_id = s.id
@@ -149,7 +149,10 @@ $enrolledStmt = $pdo->prepare("
     WHERE sc.class_id = :class_id
     ORDER BY u.full_name ASC
 ");
-$enrolledStmt->execute(['class_id' => $classId]);
+$enrolledStmt->execute([
+    'class_id'     => $classId,
+    'class_id_sub' => $classId,
+]);
 $enrolled = $enrolledStmt->fetchAll();
 
 // Active students not currently enrolled in this class
