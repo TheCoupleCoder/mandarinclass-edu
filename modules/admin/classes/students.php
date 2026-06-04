@@ -204,20 +204,18 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php if (empty($available)): ?>
                 <p class="muted-text">All active students are already enrolled in this class.</p>
             <?php else: ?>
-                <form method="post" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;">
+                <form method="post" style="max-width:480px;">
                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                     <input type="hidden" name="action" value="add">
-                    <div style="flex:1;min-width:260px;">
-                        <label>Student</label>
-                        <select name="student_id" required class="filter-input js-searchable" style="width:100%;">
-                            <option value="">-- Select a student --</option>
-                            <?php foreach ($available as $a): ?>
-                                <option value="<?php echo e($a['id']); ?>">
-                                    <?php echo e($a['full_name']); ?> (<?php echo e($a['student_code']); ?>)
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
+                    <label>Student</label>
+                    <select name="student_id" required class="form-control js-searchable">
+                        <option value="">-- Select a student --</option>
+                        <?php foreach ($available as $a): ?>
+                            <option value="<?php echo e($a['id']); ?>">
+                                <?php echo e($a['full_name']); ?> (<?php echo e($a['student_code']); ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
                     <button type="submit" class="primary-btn">+ Enroll Student</button>
                 </form>
             <?php endif; ?>

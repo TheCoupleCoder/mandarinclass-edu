@@ -829,7 +829,10 @@ tbody tr:hover {
 ========================= */
 
 .ts-wrapper {
+    display: block;
     width: 100%;
+    position: relative;
+    margin-bottom: 16px;
 }
 
 .ts-wrapper.single .ts-control,
@@ -865,6 +868,7 @@ tbody tr:hover {
     margin-top: 4px;
     font-size: 14px;
     overflow: hidden;
+    z-index: 100;
 }
 
 .ts-dropdown .option {
