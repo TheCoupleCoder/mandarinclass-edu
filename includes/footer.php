@@ -5,5 +5,7 @@
 
 </div>
 
+<?php require_once __DIR__ . '/select-search.php'; ?>
+
 </body>
 </html>

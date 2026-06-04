@@ -134,7 +134,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
             <form method="post">
                 <label>Teacher User *</label>
-                <select name="user_id" required class="form-control">
+                <select name="user_id" required class="form-control js-searchable">
                     <option value="">-- Select Teacher User --</option>
                     <?php foreach ($teacherUsers as $user): ?>
                         <option value="<?php echo e($user['id']); ?>">

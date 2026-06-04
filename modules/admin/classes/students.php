@@ -209,7 +209,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <input type="hidden" name="action" value="add">
                     <div style="flex:1;min-width:260px;">
                         <label>Student</label>
-                        <select name="student_id" required class="filter-input" style="width:100%;">
+                        <select name="student_id" required class="filter-input js-searchable" style="width:100%;">
                             <option value="">-- Select a student --</option>
                             <?php foreach ($available as $a): ?>
                                 <option value="<?php echo e($a['id']); ?>">

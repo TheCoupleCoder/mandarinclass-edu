@@ -156,7 +156,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
             <form method="post">
                 <label>Class *</label>
-                <select name="class_id" required class="form-control">
+                <select name="class_id" required class="form-control js-searchable">
                     <option value="">-- Select Class --</option>
                     <?php foreach ($classes as $class): ?>
                         <option value="<?php echo e($class['id']); ?>">

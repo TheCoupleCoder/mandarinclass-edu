@@ -825,6 +825,66 @@ tbody tr:hover {
 }
 
 /* =========================
+   Tom Select (searchable dropdowns)
+========================= */
+
+.ts-wrapper {
+    width: 100%;
+}
+
+.ts-wrapper.single .ts-control,
+.ts-control {
+    border: 1.5px solid var(--border) !important;
+    border-radius: 10px !important;
+    background: var(--input-bg) !important;
+    min-height: 44px;
+    padding: 9px 14px !important;
+    font-family: 'Inter', Arial, sans-serif;
+    font-size: 14px;
+    color: var(--text-body) !important;
+    box-shadow: none !important;
+}
+
+.ts-wrapper.focus .ts-control {
+    border-color: var(--primary) !important;
+    background: #fff !important;
+    box-shadow: 0 0 0 3px rgba(139, 69, 30, 0.13) !important;
+}
+
+.ts-control input,
+.ts-control input::placeholder {
+    color: var(--text-muted) !important;
+    font-family: 'Inter', Arial, sans-serif;
+}
+
+.ts-dropdown {
+    border: 1.5px solid var(--border);
+    border-radius: 10px;
+    box-shadow: var(--shadow-md);
+    background: #fff;
+    margin-top: 4px;
+    font-size: 14px;
+    overflow: hidden;
+}
+
+.ts-dropdown .option {
+    padding: 10px 14px;
+    color: var(--text-body);
+}
+
+.ts-dropdown .option:hover,
+.ts-dropdown .active {
+    background: rgba(139, 69, 30, 0.1);
+    color: var(--primary-dark);
+}
+
+.ts-dropdown .no-results {
+    padding: 10px 14px;
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+/* =========================
    Avatar / Profile picture
 ========================= */
 
