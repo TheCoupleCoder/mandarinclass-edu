@@ -7,6 +7,8 @@ csrf_token();
 enforce_csrf_protection();
 
 $pageTitle = $pageTitle ?? 'Dashboard';
+
+$cssVersion = @filemtime(__DIR__ . '/../assets/css/style.css') ?: time();
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -17,7 +19,7 @@ $pageTitle = $pageTitle ?? 'Dashboard';
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/style.css">
+    <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/style.css?v=<?php echo $cssVersion; ?>">
 
     <script>
         window.CSRF_TOKEN = "<?php echo e(csrf_token()); ?>";
