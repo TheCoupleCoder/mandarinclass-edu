@@ -61,25 +61,25 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($transactions)): ?>
                         <tr>
-                            <td colspan="7">No transactions found.</td>
+                            <td data-label="" colspan="7">No transactions found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($transactions as $transaction): ?>
                         <tr>
-                            <td><?php echo e($transaction['payment_date']); ?></td>
-                            <td>
+                            <td data-label="Date"><?php echo e($transaction['payment_date']); ?></td>
+                            <td data-label="Student">
                                 <?php echo e($transaction['student_name']); ?><br>
                                 <small><?php echo e($transaction['student_code']); ?></small>
                             </td>
-                            <td>
+                            <td data-label="Class">
                                 <?php echo e($transaction['class_name']); ?><br>
                                 <small><?php echo e($transaction['class_code']); ?></small>
                             </td>
-                            <td>RM<?php echo number_format((float)$transaction['amount'], 2); ?></td>
-                            <td><?php echo e($transaction['payment_method']); ?></td>
-                            <td><?php echo e($transaction['reference_no']); ?></td>
-                            <td><?php echo e($transaction['remarks']); ?></td>
+                            <td data-label="Amount">RM<?php echo number_format((float)$transaction['amount'], 2); ?></td>
+                            <td data-label="Method"><?php echo e($transaction['payment_method']); ?></td>
+                            <td data-label="Reference"><?php echo e($transaction['reference_no']); ?></td>
+                            <td data-label="Remarks"><?php echo e($transaction['remarks']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

@@ -92,20 +92,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($branches)): ?>
                         <tr>
-                            <td colspan="8">No branches found.</td>
+                            <td data-label="" colspan="8">No branches found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($branches as $branch): ?>
                         <tr>
-                            <td><?php echo e($branch['id']); ?></td>
-                            <td><?php echo e($branch['branch_code']); ?></td>
-                            <td><?php echo e($branch['branch_name']); ?></td>
-                            <td><?php echo e($branch['contact_number']); ?></td>
-                            <td><?php echo e($branch['email']); ?></td>
-                            <td><?php echo e($branch['postcode']); ?></td>
-                            <td><?php echo e($branch['status']); ?></td>
-                            <td>
+                            <td data-label="ID"><?php echo e($branch['id']); ?></td>
+                            <td data-label="Code"><?php echo e($branch['branch_code']); ?></td>
+                            <td data-label="Branch Name"><?php echo e($branch['branch_name']); ?></td>
+                            <td data-label="Contact"><?php echo e($branch['contact_number']); ?></td>
+                            <td data-label="Email"><?php echo e($branch['email']); ?></td>
+                            <td data-label="Postcode"><?php echo e($branch['postcode']); ?></td>
+                            <td data-label="Status"><?php echo e($branch['status']); ?></td>
+                            <td data-label="">
                                 <div class="table-actions">
                                     <a href="edit.php?id=<?php echo e($branch['id']); ?>">Edit</a>
                                     <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this branch status?');">

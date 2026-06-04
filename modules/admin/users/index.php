@@ -117,20 +117,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($users)): ?>
                         <tr>
-                            <td colspan="8">No users found.</td>
+                            <td data-label="" colspan="8">No users found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($users as $user): ?>
                         <tr>
-                            <td><?php echo e($user['id']); ?></td>
-                            <td><?php echo e($user['full_name']); ?></td>
-                            <td><?php echo e($user['username']); ?></td>
-                            <td><?php echo e($user['email']); ?></td>
-                            <td><?php echo e($user['role']); ?></td>
-                            <td><?php echo e($user['status']); ?></td>
-                            <td><?php echo e($user['last_login']); ?></td>
-                            <td>
+                            <td data-label="ID"><?php echo e($user['id']); ?></td>
+                            <td data-label="Name"><?php echo e($user['full_name']); ?></td>
+                            <td data-label="Username"><?php echo e($user['username']); ?></td>
+                            <td data-label="Email"><?php echo e($user['email']); ?></td>
+                            <td data-label="Role"><?php echo e($user['role']); ?></td>
+                            <td data-label="Status"><?php echo e($user['status']); ?></td>
+                            <td data-label="Last Login"><?php echo e($user['last_login']); ?></td>
+                            <td data-label="">
                                 <div class="table-actions">
                                     <a href="edit.php?id=<?php echo e($user['id']); ?>">Edit</a>
                                     <a href="reset-password.php?id=<?php echo e($user['id']); ?>">Reset Password</a>

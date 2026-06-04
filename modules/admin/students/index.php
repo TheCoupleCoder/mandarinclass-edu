@@ -102,13 +102,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php foreach ($students as $student): ?>
                         <tr>
-                            <td><?php echo e($student['student_code']); ?></td>
-                            <td><?php echo e($student['full_name']); ?></td>
-                            <td><?php echo e($student['email']); ?></td>
-                            <td><?php echo e($student['branches']); ?></td>
-                            <td><?php echo e($student['classes']); ?></td>
-                            <td><?php echo e($student['status']); ?></td>
-                            <td>
+                            <td data-label="Code"><?php echo e($student['student_code']); ?></td>
+                            <td data-label="Name"><?php echo e($student['full_name']); ?></td>
+                            <td data-label="Email"><?php echo e($student['email']); ?></td>
+                            <td data-label="Branches"><?php echo e($student['branches']); ?></td>
+                            <td data-label="Classes"><?php echo e($student['classes']); ?></td>
+                            <td data-label="Status"><?php echo e($student['status']); ?></td>
+                            <td data-label="">
                                 <div class="table-actions">
                                     <a href="view.php?id=<?php echo e($student['id']); ?>">View</a>
                                     <a href="edit.php?id=<?php echo e($student['id']); ?>">Edit</a>
@@ -133,7 +133,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                     <?php if (empty($students)): ?>
                         <tr>
-                            <td colspan="7">No students found.</td>
+                            <td data-label="" colspan="7">No students found.</td>
                         </tr>
                     <?php endif; ?>
                     </tbody>

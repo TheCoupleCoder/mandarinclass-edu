@@ -119,23 +119,23 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($logs)): ?>
                         <tr>
-                            <td colspan="7">No audit logs found.</td>
+                            <td data-label="" colspan="7">No audit logs found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($logs as $log): ?>
                         <tr>
-                            <td><?php echo e($log['created_at']); ?></td>
-                            <td>
+                            <td data-label="Date/Time"><?php echo e($log['created_at']); ?></td>
+                            <td data-label="User">
                                 <?php echo e($log['full_name'] ?? 'System/Unknown'); ?>
                                 <br>
                                 <small><?php echo e($log['username'] ?? '-'); ?></small>
                             </td>
-                            <td><?php echo e($log['role'] ?? '-'); ?></td>
-                            <td><?php echo e($log['module']); ?></td>
-                            <td><?php echo e($log['action']); ?></td>
-                            <td><?php echo e($log['description']); ?></td>
-                            <td><?php echo e($log['ip_address']); ?></td>
+                            <td data-label="Role"><?php echo e($log['role'] ?? '-'); ?></td>
+                            <td data-label="Module"><?php echo e($log['module']); ?></td>
+                            <td data-label="Action"><?php echo e($log['action']); ?></td>
+                            <td data-label="Description"><?php echo e($log['description']); ?></td>
+                            <td data-label="IP"><?php echo e($log['ip_address']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

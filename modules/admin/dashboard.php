@@ -163,25 +163,25 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($todaySessions)): ?>
                         <tr>
-                            <td colspan="6">No sessions scheduled today.</td>
+                            <td data-label="" colspan="6">No sessions scheduled today.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($todaySessions as $session): ?>
                         <tr>
-                            <td>
+                            <td data-label="Time">
                                 <?php echo e(substr($session['start_time'], 0, 5)); ?>
                                 -
                                 <?php echo e(substr($session['end_time'], 0, 5)); ?>
                             </td>
-                            <td>
+                            <td data-label="Class">
                                 <?php echo e($session['class_name']); ?><br>
                                 <small><?php echo e($session['class_code']); ?></small>
                             </td>
-                            <td><?php echo e($session['branch_name']); ?></td>
-                            <td><?php echo e($session['teacher_name'] ?? '-'); ?></td>
-                            <td><?php echo e($session['student_count']); ?></td>
-                            <td>
+                            <td data-label="Branch"><?php echo e($session['branch_name']); ?></td>
+                            <td data-label="Teacher"><?php echo e($session['teacher_name'] ?? '-'); ?></td>
+                            <td data-label="Students"><?php echo e($session['student_count']); ?></td>
+                            <td data-label="">
                                 <div class="table-actions">
                                     <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">View Attendance</a>
                                 </div>
@@ -221,21 +221,21 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($recentPayments)): ?>
                         <tr>
-                            <td colspan="6">No recent payments found.</td>
+                            <td data-label="" colspan="6">No recent payments found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($recentPayments as $payment): ?>
                         <tr>
-                            <td><?php echo e($payment['payment_date']); ?></td>
-                            <td>
+                            <td data-label="Date"><?php echo e($payment['payment_date']); ?></td>
+                            <td data-label="Student">
                                 <?php echo e($payment['student_name']); ?><br>
                                 <small><?php echo e($payment['student_code']); ?></small>
                             </td>
-                            <td><?php echo e($payment['class_name']); ?></td>
-                            <td>RM<?php echo number_format((float)$payment['amount'], 2); ?></td>
-                            <td><?php echo e($payment['payment_method']); ?></td>
-                            <td><?php echo e($payment['reference_no']); ?></td>
+                            <td data-label="Class"><?php echo e($payment['class_name']); ?></td>
+                            <td data-label="Amount">RM<?php echo number_format((float)$payment['amount'], 2); ?></td>
+                            <td data-label="Method"><?php echo e($payment['payment_method']); ?></td>
+                            <td data-label="Reference"><?php echo e($payment['reference_no']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

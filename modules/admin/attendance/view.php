@@ -167,7 +167,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td colspan="<?php echo current_user_role() === ROLE_SUPER_ADMIN ? 6 : 5; ?>">
+                            <td data-label="" colspan="<?php echo current_user_role() === ROLE_SUPER_ADMIN ? 6 : 5; ?>">
                                 No attendance records found for this period.
                             </td>
                         </tr>
@@ -176,20 +176,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php foreach ($records as $record): ?>
                         <?php $color = $statusColors[$record['status']] ?? '#4b5563'; ?>
                         <tr>
-                            <td><?php echo e($record['attendance_date']); ?></td>
-                            <td>
+                            <td data-label="Date"><?php echo e($record['attendance_date']); ?></td>
+                            <td data-label="Student">
                                 <?php echo e($record['full_name']); ?>
                                 <small><?php echo e($record['student_code']); ?></small>
                             </td>
-                            <td>
+                            <td data-label="Status">
                                 <span style="color:<?php echo $color; ?>;font-weight:700;">
                                     <?php echo e($record['status']); ?>
                                 </span>
                             </td>
-                            <td><?php echo e($record['remarks']); ?></td>
-                            <td><?php echo e($record['updated_at'] ? substr($record['updated_at'], 0, 16) : '—'); ?></td>
+                            <td data-label="Remarks"><?php echo e($record['remarks']); ?></td>
+                            <td data-label="Updated At"><?php echo e($record['updated_at'] ? substr($record['updated_at'], 0, 16) : '—'); ?></td>
                             <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
-                            <td>
+                            <td data-label="">
                                 <form method="post" action="delete.php" onsubmit="return confirm('Delete this attendance record?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                     <input type="hidden" name="attendance_id"   value="<?php echo e($record['attendance_id']); ?>">

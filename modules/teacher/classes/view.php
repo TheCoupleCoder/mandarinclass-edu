@@ -119,10 +119,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php foreach ($sessions as $session): ?>
                         <tr>
-                            <td><?php echo e($session['day_of_week']); ?></td>
-                            <td><?php echo e(substr($session['start_time'], 0, 5)); ?></td>
-                            <td><?php echo e(substr($session['end_time'], 0, 5)); ?></td>
-                            <td><?php echo e($session['status']); ?></td>
+                            <td data-label="Day"><?php echo e($session['day_of_week']); ?></td>
+                            <td data-label="Start Time"><?php echo e(substr($session['start_time'], 0, 5)); ?></td>
+                            <td data-label="End Time"><?php echo e(substr($session['end_time'], 0, 5)); ?></td>
+                            <td data-label="Status"><?php echo e($session['status']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -149,11 +149,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tbody>
                         <?php foreach ($students as $student): ?>
                             <tr>
-                                <td><?php echo e($student['student_code']); ?></td>
-                                <td><?php echo e($student['full_name']); ?></td>
-                                <td><?php echo e($student['email']); ?></td>
-                                <td><?php echo e($student['mobile_number']); ?></td>
-                                <td>
+                                <td data-label="Code"><?php echo e($student['student_code']); ?></td>
+                                <td data-label="Name"><?php echo e($student['full_name']); ?></td>
+                                <td data-label="Email"><?php echo e($student['email']); ?></td>
+                                <td data-label="Mobile"><?php echo e($student['mobile_number']); ?></td>
+                                <td data-label="Status">
                                     <span class="<?php echo $student['student_status'] === 'ACTIVE' ? 'pill pill-success' : 'pill pill-danger'; ?>">
                                         <?php echo e($student['student_status']); ?>
                                     </span>

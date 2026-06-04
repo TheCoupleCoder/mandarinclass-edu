@@ -1066,6 +1066,99 @@ tbody tr:hover {
     .detail-grid-3 { grid-template-columns: repeat(2, 1fr); }
 }
 
+/* =========================
+   Mobile — table card flip
+   Each <tr> becomes a card; <td data-label="..."> shows column name inline
+========================= */
+
+@media (max-width: 768px) {
+    .table-scroll {
+        overflow-x: visible;
+        border: none;
+        border-radius: 0;
+    }
+
+    table {
+        background: transparent;
+        border-radius: 0;
+        overflow: visible;
+    }
+
+    table thead {
+        display: none;
+    }
+
+    table tbody tr {
+        display: block;
+        background: var(--card-bg);
+        border: 1px solid var(--border-light) !important;
+        border-radius: var(--radius-md);
+        margin-bottom: 14px;
+        box-shadow: var(--shadow-sm);
+        overflow: hidden;
+    }
+
+    table tbody tr:last-child {
+        margin-bottom: 0;
+    }
+
+    table tbody tr:hover {
+        background: var(--card-bg);
+        transform: none;
+    }
+
+    table td {
+        display: flex;
+        align-items: flex-start;
+        gap: 14px;
+        padding: 11px 16px;
+        border-bottom: 1px solid var(--border-light);
+        text-align: left !important;
+        vertical-align: top;
+        font-size: 14px;
+    }
+
+    table td:last-child {
+        border-bottom: none;
+    }
+
+    /* Column label shown before the value */
+    table td::before {
+        content: attr(data-label);
+        font-size: 11px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.8px;
+        color: var(--text-muted);
+        min-width: 100px;
+        flex-shrink: 0;
+        padding-top: 2px;
+        line-height: 1.5;
+    }
+
+    /* Action cell — no label, right-aligned, subtle bg */
+    table td[data-label=""] {
+        justify-content: flex-end;
+        background: var(--page-bg);
+        padding: 10px 16px;
+    }
+
+    table td[data-label=""]::before {
+        display: none;
+    }
+
+    /* Keep <small> inline within the value */
+    table td small {
+        display: inline;
+        margin-top: 0;
+    }
+
+    .table-actions {
+        flex-wrap: wrap;
+        justify-content: flex-end;
+    }
+}
+
 @media (max-width: 700px) {
     .sidebar { position: relative; width: 100%; height: auto; }
     .app-wrapper { flex-direction: column; }

@@ -172,30 +172,30 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td colspan="7">No attendance records found.</td>
+                            <td data-label="" colspan="7">No attendance records found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($records as $record): ?>
                         <tr>
-                            <td><?php echo e($record['attendance_date']); ?></td>
-                            <td>
+                            <td data-label="Date"><?php echo e($record['attendance_date']); ?></td>
+                            <td data-label="Student">
                                 <?php echo e($record['student_name']); ?><br>
                                 <small><?php echo e($record['student_code']); ?></small>
                             </td>
-                            <td>
+                            <td data-label="Class">
                                 <?php echo e($record['class_name']); ?><br>
                                 <small><?php echo e($record['class_code']); ?></small>
                             </td>
-                            <td><?php echo e($record['branch_name']); ?></td>
-                            <td>
+                            <td data-label="Branch"><?php echo e($record['branch_name']); ?></td>
+                            <td data-label="Session">
                                 <?php echo e($record['day_of_week']); ?>
                                 <?php echo e(substr($record['start_time'], 0, 5)); ?>
                                 -
                                 <?php echo e(substr($record['end_time'], 0, 5)); ?>
                             </td>
-                            <td><?php echo e($record['status']); ?></td>
-                            <td><?php echo e($record['remarks']); ?></td>
+                            <td data-label="Status"><?php echo e($record['status']); ?></td>
+                            <td data-label="Remarks"><?php echo e($record['remarks']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

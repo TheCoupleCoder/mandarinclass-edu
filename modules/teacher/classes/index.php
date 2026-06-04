@@ -88,29 +88,29 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($classes)): ?>
                         <tr>
-                            <td colspan="8">No classes found. <a href="create.php">Create your first class.</a></td>
+                            <td data-label="" colspan="8">No classes found. <a href="create.php">Create your first class.</a></td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($classes as $class): ?>
                         <tr>
-                            <td><?php echo e($class['class_code']); ?></td>
-                            <td><?php echo e($class['class_name']); ?></td>
-                            <td><?php echo e($class['branch_name']); ?></td>
-                            <td style="font-size:13px;">
+                            <td data-label="Code"><?php echo e($class['class_code']); ?></td>
+                            <td data-label="Class Name"><?php echo e($class['class_name']); ?></td>
+                            <td data-label="Branch"><?php echo e($class['branch_name']); ?></td>
+                            <td data-label="Sessions" style="font-size:13px;">
                                 <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">—</span>'; ?>
                             </td>
-                            <td>
+                            <td data-label="Fee">
                                 RM<?php echo number_format((float)$class['fee_amount'], 2); ?><br>
                                 <small><?php echo e($class['fee_type']); ?></small>
                             </td>
-                            <td style="text-align:center;"><?php echo e($class['student_count']); ?></td>
-                            <td>
+                            <td data-label="Students" style="text-align:center;"><?php echo e($class['student_count']); ?></td>
+                            <td data-label="Status">
                                 <span class="<?php echo $class['status'] === 'ACTIVE' ? 'pill pill-success' : 'pill pill-danger'; ?>">
                                     <?php echo e($class['status']); ?>
                                 </span>
                             </td>
-                            <td class="no-wrap">
+                            <td data-label="" class="no-wrap">
                                 <a href="view.php?id=<?php echo e($class['id']); ?>">View</a>
                                 |
                                 <a href="edit.php?id=<?php echo e($class['id']); ?>">Edit</a>

@@ -258,7 +258,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tbody>
                         <?php if (empty($students)): ?>
                             <tr>
-                                <td colspan="5">
+                                <td data-label="" colspan="5">
                                     No students enrolled in this class.
                                 </td>
                             </tr>
@@ -268,10 +268,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <?php $currentStatus = $student['attendance_status'] ?? 'PRESENT'; ?>
 
                             <tr>
-                                <td><?php echo e($student['student_code']); ?></td>
-                                <td><?php echo e($student['full_name']); ?></td>
-                                <td><?php echo e($student['student_status']); ?></td>
-                                <td>
+                                <td data-label="Student Code"><?php echo e($student['student_code']); ?></td>
+                                <td data-label="Student Name"><?php echo e($student['full_name']); ?></td>
+                                <td data-label="Student Status"><?php echo e($student['student_status']); ?></td>
+                                <td data-label="Attendance Status">
                                     <select name="status[<?php echo e($student['student_id']); ?>]"
                                             class="filter-input">
                                         <?php foreach (['PRESENT', 'ABSENT', 'LATE', 'MC', 'HOLIDAY'] as $status): ?>
@@ -281,7 +281,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                         <?php endforeach; ?>
                                     </select>
                                 </td>
-                                <td>
+                                <td data-label="Remarks">
                                     <input
                                         name="remarks[<?php echo e($student['student_id']); ?>]"
                                         value="<?php echo e($student['attendance_remarks']); ?>"

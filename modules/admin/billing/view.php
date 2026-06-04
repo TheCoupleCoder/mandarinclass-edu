@@ -170,19 +170,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($transactions)): ?>
                         <tr>
-                            <td colspan="<?php echo current_user_role() === ROLE_SUPER_ADMIN ? 6 : 5; ?>">No transactions found.</td>
+                            <td data-label="" colspan="<?php echo current_user_role() === ROLE_SUPER_ADMIN ? 6 : 5; ?>">No transactions found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($transactions as $transaction): ?>
                         <tr>
-                            <td><?php echo e($transaction['payment_date']); ?></td>
-                            <td>RM<?php echo number_format((float)$transaction['amount'], 2); ?></td>
-                            <td><?php echo e($transaction['payment_method']); ?></td>
-                            <td><?php echo e($transaction['reference_no']); ?></td>
-                            <td><?php echo e($transaction['remarks']); ?></td>
+                            <td data-label="Date"><?php echo e($transaction['payment_date']); ?></td>
+                            <td data-label="Amount">RM<?php echo number_format((float)$transaction['amount'], 2); ?></td>
+                            <td data-label="Method"><?php echo e($transaction['payment_method']); ?></td>
+                            <td data-label="Reference"><?php echo e($transaction['reference_no']); ?></td>
+                            <td data-label="Remarks"><?php echo e($transaction['remarks']); ?></td>
                             <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
-                            <td>
+                            <td data-label="">
                                 <form method="post" action="delete-transaction.php" onsubmit="return confirm('Delete this transaction (RM<?php echo number_format((float)$transaction[\'amount\'], 2); ?>)? The billing balance will be updated.');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                     <input type="hidden" name="transaction_id" value="<?php echo e($transaction['id']); ?>">

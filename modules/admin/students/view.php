@@ -135,14 +135,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tbody>
                         <?php foreach ($classes as $class): ?>
                             <tr>
-                                <td>
+                                <td data-label="Class">
                                     <?php echo e($class['class_name']); ?>
                                     <br>
                                     <small><?php echo e($class['class_code']); ?></small>
                                 </td>
-                                <td><?php echo e($class['branch_name']); ?></td>
-                                <td><?php echo e($class['teacher_name'] ?? '-'); ?></td>
-                                <td>
+                                <td data-label="Branch"><?php echo e($class['branch_name']); ?></td>
+                                <td data-label="Teacher"><?php echo e($class['teacher_name'] ?? '-'); ?></td>
+                                <td data-label="Sessions">
                                     <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">No active sessions</span>'; ?>
                                 </td>
                             </tr>

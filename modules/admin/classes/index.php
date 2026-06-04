@@ -128,26 +128,26 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($classes)): ?>
                         <tr>
-                            <td colspan="8">No classes found.</td>
+                            <td data-label="" colspan="8">No classes found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($classes as $class): ?>
                         <tr>
-                            <td><?php echo e($class['class_code']); ?></td>
-                            <td><?php echo e($class['class_name']); ?></td>
-                            <td><?php echo e($class['branch_name']); ?></td>
-                            <td><?php echo e($class['teacher_name'] ?? '-'); ?></td>
-                            <td>
+                            <td data-label="Code"><?php echo e($class['class_code']); ?></td>
+                            <td data-label="Class Name"><?php echo e($class['class_name']); ?></td>
+                            <td data-label="Branch"><?php echo e($class['branch_name']); ?></td>
+                            <td data-label="Teacher"><?php echo e($class['teacher_name'] ?? '-'); ?></td>
+                            <td data-label="Sessions">
                                 <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">No sessions</span>'; ?>
                             </td>
-                            <td>
+                            <td data-label="Fee">
                                 RM<?php echo number_format((float)$class['fee_amount'], 2); ?>
                                 <br>
                                 <small><?php echo e($class['fee_type']); ?></small>
                             </td>
-                            <td><?php echo e($class['status']); ?></td>
-                            <td>
+                            <td data-label="Status"><?php echo e($class['status']); ?></td>
+                            <td data-label="">
                                 <div class="table-actions">
                                     <a href="edit.php?id=<?php echo e($class['id']); ?>">Edit</a>
                                     <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this class status?');">

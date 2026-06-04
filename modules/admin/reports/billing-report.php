@@ -165,31 +165,31 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td colspan="8">No billing records found.</td>
+                            <td data-label="" colspan="8">No billing records found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($records as $record): ?>
                         <?php $balance = (float)$record['amount_due'] - (float)$record['amount_paid']; ?>
                         <tr>
-                            <td>
+                            <td data-label="Student">
                                 <?php echo e($record['student_name']); ?><br>
                                 <small><?php echo e($record['student_code']); ?></small>
                             </td>
-                            <td>
+                            <td data-label="Class">
                                 <?php echo e($record['class_name']); ?><br>
                                 <small><?php echo e($record['class_code']); ?></small>
                             </td>
-                            <td><?php echo e($record['branch_name']); ?></td>
-                            <td>
+                            <td data-label="Branch"><?php echo e($record['branch_name']); ?></td>
+                            <td data-label="Period">
                                 <?php echo e($record['billing_period_start']); ?>
                                 to
                                 <?php echo e($record['billing_period_end']); ?>
                             </td>
-                            <td>RM<?php echo number_format((float)$record['amount_due'], 2); ?></td>
-                            <td>RM<?php echo number_format((float)$record['amount_paid'], 2); ?></td>
-                            <td>RM<?php echo number_format($balance, 2); ?></td>
-                            <td><?php echo e($record['payment_status']); ?></td>
+                            <td data-label="Due">RM<?php echo number_format((float)$record['amount_due'], 2); ?></td>
+                            <td data-label="Paid">RM<?php echo number_format((float)$record['amount_paid'], 2); ?></td>
+                            <td data-label="Balance">RM<?php echo number_format($balance, 2); ?></td>
+                            <td data-label="Status"><?php echo e($record['payment_status']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

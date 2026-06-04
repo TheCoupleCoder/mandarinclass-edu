@@ -240,28 +240,28 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($weeklySessions)): ?>
                         <tr>
-                            <td colspan="5">No active sessions found.</td>
+                            <td data-label="" colspan="5">No active sessions found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($weeklySessions as $session): ?>
                         <tr>
-                            <td><?php echo e($session['day_of_week']); ?></td>
+                            <td data-label="Day"><?php echo e($session['day_of_week']); ?></td>
 
-                            <td>
+                            <td data-label="Time">
                                 <?php echo e(substr($session['start_time'], 0, 5)); ?>
                                 -
                                 <?php echo e(substr($session['end_time'], 0, 5)); ?>
                             </td>
 
-                            <td>
+                            <td data-label="Class">
                                 <?php echo e($session['class_name']); ?><br>
                                 <small><?php echo e($session['class_code']); ?></small>
                             </td>
 
-                            <td><?php echo e($session['branch_name']); ?></td>
+                            <td data-label="Branch"><?php echo e($session['branch_name']); ?></td>
 
-                            <td><?php echo e($session['teacher_name'] ?? '-'); ?></td>
+                            <td data-label="Teacher"><?php echo e($session['teacher_name'] ?? '-'); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -290,7 +290,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($outstandingPayments)): ?>
                         <tr>
-                            <td colspan="7">No outstanding payments.</td>
+                            <td data-label="" colspan="7">No outstanding payments.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -298,26 +298,26 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <?php $balance = (float)$payment['amount_due'] - (float)$payment['amount_paid']; ?>
 
                         <tr>
-                            <td>
+                            <td data-label="Class">
                                 <?php echo e($payment['class_name']); ?><br>
                                 <small><?php echo e($payment['class_code']); ?></small>
                             </td>
 
-                            <td><?php echo e($payment['branch_name']); ?></td>
+                            <td data-label="Branch"><?php echo e($payment['branch_name']); ?></td>
 
-                            <td>
+                            <td data-label="Period">
                                 <?php echo e($payment['billing_period_start']); ?>
                                 to
                                 <?php echo e($payment['billing_period_end']); ?>
                             </td>
 
-                            <td>RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
+                            <td data-label="Due">RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
 
-                            <td>RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
+                            <td data-label="Paid">RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
 
-                            <td>RM<?php echo number_format($balance, 2); ?></td>
+                            <td data-label="Balance">RM<?php echo number_format($balance, 2); ?></td>
 
-                            <td><?php echo e($payment['payment_status']); ?></td>
+                            <td data-label="Status"><?php echo e($payment['payment_status']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -344,29 +344,29 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($recentAttendance)): ?>
                         <tr>
-                            <td colspan="5">No attendance records found.</td>
+                            <td data-label="" colspan="5">No attendance records found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($recentAttendance as $attendance): ?>
                         <tr>
-                            <td><?php echo e($attendance['attendance_date']); ?></td>
+                            <td data-label="Date"><?php echo e($attendance['attendance_date']); ?></td>
 
-                            <td>
+                            <td data-label="Class">
                                 <?php echo e($attendance['class_name']); ?><br>
                                 <small><?php echo e($attendance['class_code']); ?></small>
                             </td>
 
-                            <td>
+                            <td data-label="Session">
                                 <?php echo e($attendance['day_of_week']); ?>
                                 <?php echo e(substr($attendance['start_time'], 0, 5)); ?>
                                 -
                                 <?php echo e(substr($attendance['end_time'], 0, 5)); ?>
                             </td>
 
-                            <td><?php echo e($attendance['status']); ?></td>
+                            <td data-label="Status"><?php echo e($attendance['status']); ?></td>
 
-                            <td><?php echo e($attendance['remarks']); ?></td>
+                            <td data-label="Remarks"><?php echo e($attendance['remarks']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

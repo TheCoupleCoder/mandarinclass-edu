@@ -159,7 +159,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($payments)): ?>
                         <tr>
-                            <td colspan="9">No billing records found.</td>
+                            <td data-label="" colspan="9">No billing records found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -168,27 +168,27 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         $balance = (float)$payment['amount_due'] - (float)$payment['amount_paid'];
                         ?>
                         <tr>
-                            <td>
+                            <td data-label="Student">
                                 <?php echo e($payment['student_name']); ?><br>
                                 <small><?php echo e($payment['student_code']); ?></small>
                             </td>
-                            <td>
+                            <td data-label="Class">
                                 <?php echo e($payment['class_name']); ?><br>
                                 <small><?php echo e($payment['class_code']); ?></small>
                             </td>
-                            <td><?php echo e($payment['branch_name']); ?></td>
-                            <td>
+                            <td data-label="Branch"><?php echo e($payment['branch_name']); ?></td>
+                            <td data-label="Period">
                                 <?php echo e($payment['billing_period_start']); ?>
                                 to
                                 <?php echo e($payment['billing_period_end']); ?>
                                 <br>
                                 <small><?php echo e($payment['fee_type']); ?></small>
                             </td>
-                            <td>RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
-                            <td>RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
-                            <td>RM<?php echo number_format($balance, 2); ?></td>
-                            <td><?php echo e($payment['payment_status']); ?></td>
-                            <td>
+                            <td data-label="Due">RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
+                            <td data-label="Paid">RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
+                            <td data-label="Balance">RM<?php echo number_format($balance, 2); ?></td>
+                            <td data-label="Status"><?php echo e($payment['payment_status']); ?></td>
+                            <td data-label="">
                                 <div class="table-actions">
                                     <a href="view.php?id=<?php echo e($payment['id']); ?>">View</a>
                                     <a href="edit.php?id=<?php echo e($payment['id']); ?>">Edit</a>

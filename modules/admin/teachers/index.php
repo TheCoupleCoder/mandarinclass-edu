@@ -104,20 +104,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($teachers)): ?>
                         <tr>
-                            <td colspan="8">No teachers found.</td>
+                            <td data-label="" colspan="8">No teachers found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($teachers as $teacher): ?>
                         <tr>
-                            <td><?php echo e($teacher['id']); ?></td>
-                            <td><?php echo e($teacher['employee_code']); ?></td>
-                            <td><?php echo e($teacher['full_name']); ?></td>
-                            <td><?php echo e($teacher['email']); ?></td>
-                            <td><?php echo e($teacher['branches']); ?></td>
-                            <td><?php echo e($teacher['specialization']); ?></td>
-                            <td><?php echo e($teacher['status']); ?></td>
-                            <td>
+                            <td data-label="ID"><?php echo e($teacher['id']); ?></td>
+                            <td data-label="Employee Code"><?php echo e($teacher['employee_code']); ?></td>
+                            <td data-label="Name"><?php echo e($teacher['full_name']); ?></td>
+                            <td data-label="Email"><?php echo e($teacher['email']); ?></td>
+                            <td data-label="Branches"><?php echo e($teacher['branches']); ?></td>
+                            <td data-label="Specialization"><?php echo e($teacher['specialization']); ?></td>
+                            <td data-label="Status"><?php echo e($teacher['status']); ?></td>
+                            <td data-label="">
                                 <div class="table-actions">
                                     <a href="view.php?id=<?php echo e($teacher['id']); ?>">View</a>
                                     <a href="edit.php?id=<?php echo e($teacher['id']); ?>">Edit</a>
