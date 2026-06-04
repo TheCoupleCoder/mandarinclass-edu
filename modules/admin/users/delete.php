@@ -54,6 +54,20 @@ if ($hasStudent->fetch()) {
     redirect('modules/admin/users/index.php?error=' . $msg);
 }
 
+// Clean up profile picture (file + row) if present
+$avatarFile = get_user_avatar($pdo, $id);
+if ($avatarFile) {
+    $avatarPath = avatar_fs_dir() . '/' . basename($avatarFile);
+    if (is_file($avatarPath)) {
+        @unlink($avatarPath);
+    }
+    try {
+        $pdo->prepare("DELETE FROM user_avatars WHERE user_id = :id")->execute(['id' => $id]);
+    } catch (Exception $e) {
+        // table may not exist yet — ignore
+    }
+}
+
 $pdo->prepare("DELETE FROM users WHERE id = :id")->execute(['id' => $id]);
 
 audit_log('DELETE_USER', 'USERS', 'Deleted user ID ' . $id . ' (' . $user['full_name'] . ')');

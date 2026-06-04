@@ -130,6 +130,9 @@ if ($user['role'] === ROLE_STUDENT) {
     $studentProfile = $studentStmt->fetch();
 }
 
+$avatarFile   = get_user_avatar($pdo, (int)$userId);
+$flashSuccess = isset($_GET['uploaded']) ? 'Profile picture updated successfully.' : '';
+
 require_once __DIR__ . '/../../includes/sidebar.php';
 ?>
 
@@ -144,13 +147,24 @@ require_once __DIR__ . '/../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
+
+        <?php if ($flashSuccess): ?>
+            <div class="alert-success"><?php echo e($flashSuccess); ?></div>
+        <?php endif; ?>
+
         <div class="content-card">
             <div class="page-title-row">
-                <div>
-                    <h2><?php echo e($user['full_name']); ?></h2>
-                    <p class="muted-text">
-                        <?php echo e($user['role']); ?> account profile
-                    </p>
+                <div class="profile-identity">
+                    <?php echo render_avatar($avatarFile, $user['full_name'], 'avatar-lg'); ?>
+                    <div>
+                        <h2 style="margin-bottom:4px;"><?php echo e($user['full_name']); ?></h2>
+                        <p class="muted-text" style="margin:0 0 10px;">
+                            <?php echo e($user['role']); ?> account profile
+                        </p>
+                        <a href="<?php echo BASE_URL; ?>/modules/account/upload-avatar.php" class="btn-link">
+                            <?php echo $avatarFile ? 'Change Photo' : 'Upload Photo'; ?>
+                        </a>
+                    </div>
                 </div>
 
                 <div style="display:flex;gap:10px;">

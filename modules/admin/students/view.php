@@ -76,6 +76,8 @@ $classStmt = $pdo->prepare("
 $classStmt->execute(['student_id' => $id]);
 $classes = $classStmt->fetchAll();
 
+$avatarFile = get_user_avatar($pdo, (int)$student['user_id']);
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -86,7 +88,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <h2><?php echo e($student['full_name']); ?></h2>
+            <div class="profile-identity" style="margin-bottom:18px;">
+                <?php echo render_avatar($avatarFile, $student['full_name'], 'avatar-lg'); ?>
+                <div>
+                    <h2 style="margin:0 0 4px;"><?php echo e($student['full_name']); ?></h2>
+                    <p class="muted-text" style="margin:0;">Student Code: <strong><?php echo e($student['student_code']); ?></strong></p>
+                </div>
+            </div>
 
             <p><strong>Student Code:</strong> <?php echo e($student['student_code']); ?></p>
             <p><strong>Email:</strong> <?php echo e($student['email']); ?></p>

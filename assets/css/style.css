@@ -825,6 +825,89 @@ tbody tr:hover {
 }
 
 /* =========================
+   Avatar / Profile picture
+========================= */
+
+.avatar {
+    width: 84px;
+    height: 84px;
+    border-radius: 18px;
+    object-fit: cover;
+    border: 2px solid var(--border);
+    background: var(--input-bg);
+    flex-shrink: 0;
+    display: block;
+}
+
+.avatar-lg {
+    width: 128px;
+    height: 128px;
+    border-radius: 24px;
+}
+
+.avatar-sm {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+}
+
+.avatar-placeholder {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Playfair Display', serif;
+    font-weight: 700;
+    color: var(--primary);
+    background: rgba(139, 69, 30, 0.1);
+    border-color: rgba(139, 69, 30, 0.2);
+    letter-spacing: 0.5px;
+}
+
+.avatar.avatar-placeholder    { font-size: 30px; }
+.avatar-lg.avatar-placeholder { font-size: 46px; }
+.avatar-sm.avatar-placeholder { font-size: 16px; }
+
+/* Header block that pairs an avatar with name/role text */
+.profile-identity {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+}
+
+/* Image cropper modal */
+.cropper-stage {
+    max-width: 100%;
+    margin-bottom: 18px;
+    background: var(--input-bg);
+    border: 1px solid var(--border-light);
+    border-radius: var(--radius-md);
+    overflow: hidden;
+    min-height: 120px;
+}
+
+.cropper-stage img {
+    max-width: 100%;
+    display: block;
+}
+
+.upload-dropzone {
+    border: 2px dashed var(--border);
+    border-radius: var(--radius-md);
+    background: var(--input-bg);
+    padding: 36px 24px;
+    text-align: center;
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: all 0.18s ease;
+}
+
+.upload-dropzone:hover {
+    border-color: var(--primary);
+    color: var(--primary);
+    background: #fff;
+}
+
+/* =========================
    Kanban / Trello board
 ========================= */
 

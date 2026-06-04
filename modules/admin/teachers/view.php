@@ -44,6 +44,8 @@ $branchStmt = $pdo->prepare("
 $branchStmt->execute(['teacher_id' => $id]);
 $branches = $branchStmt->fetchAll();
 
+$avatarFile = get_user_avatar($pdo, (int)$teacher['user_id']);
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -54,9 +56,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <h2><?php echo e($teacher['full_name']); ?></h2>
+            <div class="profile-identity" style="margin-bottom:18px;">
+                <?php echo render_avatar($avatarFile, $teacher['full_name'], 'avatar-lg'); ?>
+                <div>
+                    <h2 style="margin:0 0 4px;"><?php echo e($teacher['full_name']); ?></h2>
+                    <p class="muted-text" style="margin:0;">Employee Code: <strong><?php echo e($teacher['employee_code']); ?></strong></p>
+                </div>
+            </div>
 
-            <div class="detail-grid" style="margin-top:16px;">
+            <div class="detail-grid">
                 <div class="detail-item">
                     <span class="detail-label">Employee Code</span>
                     <span class="detail-value"><?php echo e($teacher['employee_code']); ?></span>

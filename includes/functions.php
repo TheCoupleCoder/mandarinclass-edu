@@ -149,3 +149,73 @@ function require_feature(string $key): void
         redirect('index.php');
     }
 }
+
+/* =========================
+   Profile picture (avatar) helpers
+========================= */
+
+function ensure_avatar_table(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS user_avatars (
+            user_id    INT PRIMARY KEY,
+            filename   VARCHAR(255) NOT NULL,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+}
+
+function get_user_avatar(PDO $pdo, int $userId): ?string
+{
+    try {
+        $stmt = $pdo->prepare("SELECT filename FROM user_avatars WHERE user_id = :id LIMIT 1");
+        $stmt->execute(['id' => $userId]);
+        $filename = $stmt->fetchColumn();
+        return $filename !== false ? $filename : null;
+    } catch (Exception $e) {
+        return null;
+    }
+}
+
+function avatar_fs_dir(): string
+{
+    return dirname(__DIR__) . '/uploads/avatars';
+}
+
+function avatar_url(?string $filename): ?string
+{
+    if (empty($filename)) {
+        return null;
+    }
+    return BASE_URL . '/uploads/avatars/' . rawurlencode($filename);
+}
+
+function user_initials(?string $fullName): string
+{
+    $name = trim((string)$fullName);
+    if ($name === '') {
+        return '?';
+    }
+
+    $parts = preg_split('/\s+/', $name);
+    $first = mb_substr($parts[0], 0, 1);
+    $last  = count($parts) > 1 ? mb_substr($parts[count($parts) - 1], 0, 1) : '';
+
+    return mb_strtoupper($first . $last);
+}
+
+/**
+ * Renders an avatar: the uploaded image, or an initials placeholder.
+ * $extraClass e.g. 'avatar-lg'.
+ */
+function render_avatar(?string $filename, ?string $fullName, string $extraClass = ''): string
+{
+    $url = avatar_url($filename);
+    $cls = trim('avatar ' . $extraClass);
+
+    if ($url) {
+        return '<img src="' . e($url) . '" alt="' . e($fullName) . '" class="' . e($cls) . '">';
+    }
+
+    return '<div class="' . e($cls) . ' avatar-placeholder">' . e(user_initials($fullName)) . '</div>';
+}
