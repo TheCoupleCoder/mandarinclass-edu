@@ -1,7 +1,7 @@
 <?php
+$pageTitle = 'Database Backup';
 
-require_once __DIR__ . '/../../../includes/auth.php';
-require_login();
+require_once __DIR__ . '/../../../includes/header.php';
 
 if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
     redirect('index.php');
@@ -24,18 +24,17 @@ function backupSqlValue($value)
     return "'" . str_replace(
         ["\\", "\0", "\n", "\r", "'", '"', "\x1a"],
         ["\\\\", "\\0", "\\n", "\\r", "\\'", '\\"', "\\Z"],
-        (string)$value
+        $value
     ) . "'";
 }
 
 function generateDatabaseBackup(PDO $pdo)
 {
-    $sqlDump  = "-- Mandarin EDU Portal Database Backup\n";
+    $sqlDump = '';
+    $sqlDump .= "-- Mandarin EDU Portal Database Backup\n";
     $sqlDump .= "-- Generated At: " . date('Y-m-d H:i:s') . "\n";
     $sqlDump .= "-- ------------------------------------------------------\n\n";
-    $sqlDump .= "SET NAMES utf8mb4;\n";
-    $sqlDump .= "SET FOREIGN_KEY_CHECKS=0;\n";
-    $sqlDump .= "SET SQL_MODE = \"NO_AUTO_VALUE_ON_ZERO\";\n\n";
+    $sqlDump .= "SET FOREIGN_KEY_CHECKS=0;\n\n";
 
     $tablesStmt = $pdo->query("SHOW TABLES");
     $tables = $tablesStmt->fetchAll(PDO::FETCH_COLUMN);
@@ -78,27 +77,17 @@ function generateDatabaseBackup(PDO $pdo)
     return $sqlDump;
 }
 
-// Handle the download BEFORE any HTML output so the .sql file contains only SQL.
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    enforce_csrf_protection();
-
     try {
         $backupContent = generateDatabaseBackup($pdo);
+
         $filename = 'mandarin_edu_backup_' . date('Ymd_His') . '.sql';
 
-        // Discard any buffered output to guarantee a clean SQL file.
-        while (ob_get_level() > 0) {
-            ob_end_clean();
-        }
-
-        header('Content-Type: application/sql; charset=utf-8');
+        header('Content-Type: application/sql');
         header('Content-Disposition: attachment; filename="' . $filename . '"');
         header('Content-Length: ' . strlen($backupContent));
-        header('Cache-Control: no-store, no-cache, must-revalidate');
-        header('Pragma: no-cache');
-
+        
         audit_log('DOWNLOAD_BACKUP', 'BACKUP', 'Downloaded database backup file.');
-
         echo $backupContent;
         exit;
     } catch (Exception $e) {
@@ -106,8 +95,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$pageTitle = 'Database Backup';
-require_once __DIR__ . '/../../../includes/header.php';
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -143,7 +130,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <form method="post" onsubmit="return confirm('Download database backup now?');">
-                <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                 <button type="submit" class="primary-btn">
                     Download Database Backup
                 </button>
