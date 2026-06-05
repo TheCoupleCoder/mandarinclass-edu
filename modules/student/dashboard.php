@@ -13,6 +13,8 @@ require_once __DIR__ . '/../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_online_class_columns($pdo); // make sure is_online / meeting_link exist
+
 $today = date('Y-m-d');
 
 $studentStmt = $pdo->prepare("
@@ -106,6 +108,8 @@ $weeklySessionsStmt = $pdo->prepare("
         c.id AS class_id,
         c.class_name,
         c.class_code,
+        c.is_online,
+        c.meeting_link,
         b.branch_name,
         u.full_name AS teacher_name
     FROM student_classes sc
@@ -132,6 +136,39 @@ $weekDays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUND
 $sessionsByDay = array_fill_keys($weekDays, []);
 foreach ($weeklySessions as $s) {
     $sessionsByDay[$s['day_of_week']][] = $s;
+}
+
+// Work out the single next class to surface at the top of the dashboard.
+$dayNum = ['MONDAY'=>1,'TUESDAY'=>2,'WEDNESDAY'=>3,'THURSDAY'=>4,'FRIDAY'=>5,'SATURDAY'=>6,'SUNDAY'=>7];
+$nowTs       = time();
+$nextClass   = null;
+$nextBestTs  = null;
+$nextStartTs = null;
+$nextInProgress = false;
+
+foreach ($weeklySessions as $s) {
+    if (!isset($dayNum[$s['day_of_week']])) {
+        continue;
+    }
+    $delta = ($dayNum[$s['day_of_week']] - (int)date('N') + 7) % 7;
+    $dayStr = date('Y-m-d', strtotime("+{$delta} day"));
+    $start  = strtotime($dayStr . ' ' . $s['start_time']);
+    $end    = strtotime($dayStr . ' ' . $s['end_time']);
+    $inProg = ($nowTs >= $start && $nowTs <= $end);
+
+    // If today's slot already finished, the next occurrence is next week.
+    if ($delta === 0 && $nowTs > $end) {
+        $start  = strtotime('+7 day', $start);
+        $inProg = false;
+    }
+
+    $effective = $inProg ? $nowTs : $start;
+    if ($nextBestTs === null || $effective < $nextBestTs) {
+        $nextBestTs     = $effective;
+        $nextClass      = $s;
+        $nextStartTs    = $start;
+        $nextInProgress = $inProg;
+    }
 }
 
 $paymentsStmt = $pdo->prepare("
@@ -202,6 +239,52 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 |
                 Enrollment Date: <strong><?php echo e($student['enrollment_date']); ?></strong>
             </p>
+        </div>
+
+        <div class="highlight-grid">
+            <div class="highlight-card">
+                <h3>Your Next Class</h3>
+                <?php if ($nextClass): ?>
+                    <div class="hl-main"><?php echo e($nextClass['class_name']); ?></div>
+                    <div class="hl-sub">
+                        <?php if ($nextInProgress): ?>
+                            <strong>Happening now</strong>
+                            (<?php echo e(substr($nextClass['start_time'], 0, 5)); ?>–<?php echo e(substr($nextClass['end_time'], 0, 5)); ?>)
+                        <?php else: ?>
+                            <?php echo e(date('l, j M', $nextStartTs)); ?> at <?php echo e(date('g:i A', $nextStartTs)); ?>
+                        <?php endif; ?>
+                        <?php if (!empty($nextClass['teacher_name'])): ?>
+                            · <?php echo e($nextClass['teacher_name']); ?>
+                        <?php endif; ?>
+                    </div>
+                    <?php if (!empty($nextClass['is_online'])): ?>
+                        <?php if (!empty($nextClass['meeting_link'])): ?>
+                            <a href="<?php echo e($nextClass['meeting_link']); ?>" target="_blank" rel="noopener" class="btn-big join">Join Online Class</a>
+                        <?php else: ?>
+                            <span class="muted-text">Online · join link coming soon</span>
+                        <?php endif; ?>
+                    <?php else: ?>
+                        <div class="hl-sub" style="margin:0;">📍 <?php echo e($nextClass['branch_name']); ?></div>
+                    <?php endif; ?>
+                <?php else: ?>
+                    <div class="hl-main">—</div>
+                    <div class="hl-sub">No upcoming classes scheduled.</div>
+                    <a href="<?php echo BASE_URL; ?>/modules/student/classes/index.php" class="btn-big">My Classes</a>
+                <?php endif; ?>
+            </div>
+
+            <div class="highlight-card">
+                <h3>Amount Due</h3>
+                <div class="hl-main">RM<?php echo number_format((float)$outstandingPayment, 2); ?></div>
+                <div class="hl-sub">
+                    <?php if ((float)$outstandingPayment > 0): ?>
+                        Across <?php echo count($outstandingPayments); ?> unpaid invoice<?php echo count($outstandingPayments) !== 1 ? 's' : ''; ?>.
+                    <?php else: ?>
+                        You're all paid up. Thank you!
+                    <?php endif; ?>
+                </div>
+                <a href="<?php echo BASE_URL; ?>/modules/student/payments/index.php" class="btn-big">View Payments</a>
+            </div>
         </div>
 
         <div class="dashboard-grid">

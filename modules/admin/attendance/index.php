@@ -43,74 +43,105 @@ function classColor($classId)
 function getSessionDateForSelectedWeek(string $selectedDate, string $dayOfWeek): string
 {
     $dayMap = [
-        'MONDAY' => 1,
-        'TUESDAY' => 2,
-        'WEDNESDAY' => 3,
-        'THURSDAY' => 4,
-        'FRIDAY' => 5,
-        'SATURDAY' => 6,
-        'SUNDAY' => 7
+        'MONDAY' => 1, 'TUESDAY' => 2, 'WEDNESDAY' => 3, 'THURSDAY' => 4,
+        'FRIDAY' => 5, 'SATURDAY' => 6, 'SUNDAY' => 7
     ];
 
     $selectedTimestamp = strtotime($selectedDate);
     $selectedDayNumber = (int)date('N', $selectedTimestamp);
-
     $mondayTimestamp = strtotime('-' . ($selectedDayNumber - 1) . ' days', $selectedTimestamp);
-
     $targetOffset = $dayMap[$dayOfWeek] - 1;
 
     return date('Y-m-d', strtotime('+' . $targetOffset . ' days', $mondayTimestamp));
 }
 
-if ($isTeacher) {
-    $stmt = $pdo->prepare("
-        SELECT id 
-        FROM teachers 
-        WHERE user_id = :user_id 
-        LIMIT 1
-    ");
-    $stmt->execute([
-        'user_id' => $_SESSION['user_id']
-    ]);
+/** Attendance status badge for a session on its date. */
+function attendanceBadge(array $session, array $attCounts): array
+{
+    $marked = $attCounts[$session['class_session_id'] . '|' . $session['session_date']] ?? 0;
+    $total  = (int)$session['student_count'];
 
+    if ($total === 0)      return ['label' => 'No students',                 'class' => 'att-badge-none'];
+    if ($marked === 0)     return ['label' => 'Not marked yet',              'class' => 'att-badge-no'];
+    if ($marked < $total)  return ['label' => "Partial · {$marked}/{$total}", 'class' => 'att-badge-partial'];
+    return ['label' => "✓ Marked · {$marked}/{$total}", 'class' => 'att-badge-yes'];
+}
+
+/** Renders one class card (shared by the today panel and the week accordion). */
+function renderClassCard(array $session, string $selectedDate, array $attCounts, bool $isSelectedToday, int $nowTs): void
+{
+    $color = classColor((int)$session['class_id']);
+    $badge = attendanceBadge($session, $attCounts);
+
+    $isNow = false;
+    if ($isSelectedToday && $session['session_date'] === date('Y-m-d')) {
+        $st = strtotime($session['session_date'] . ' ' . $session['start_time']);
+        $en = strtotime($session['session_date'] . ' ' . $session['end_time']);
+        $isNow = ($nowTs >= $st && $nowTs <= $en);
+    }
+
+    $takeUrl = BASE_URL . '/modules/admin/attendance/take.php?class_session_id=' . (int)$session['class_session_id'] . '&date=' . rawurlencode($selectedDate);
+    $viewUrl = BASE_URL . '/modules/admin/attendance/view.php?class_session_id=' . (int)$session['class_session_id'] . '&date=' . rawurlencode($selectedDate);
+    ?>
+    <div class="class-card" style="border-color:<?php echo $color['border']; ?>;">
+        <div class="class-card-title">
+            <?php echo e($session['class_name']); ?>
+            <?php if ($isNow): ?><span class="now-tag">● Now</span><?php endif; ?>
+        </div>
+        <div class="class-card-code"><?php echo e($session['class_code']); ?></div>
+
+        <div class="class-detail">
+            <span class="class-detail-label">Time</span>
+            <span><?php echo e(substr($session['start_time'], 0, 5)); ?> – <?php echo e(substr($session['end_time'], 0, 5)); ?></span>
+        </div>
+        <div class="class-detail">
+            <span class="class-detail-label">Date</span>
+            <span><?php echo e(date('D, j M', strtotime($session['session_date']))); ?></span>
+        </div>
+        <div class="class-detail">
+            <span class="class-detail-label">Teacher</span>
+            <span><?php echo e($session['teacher_name'] ?? '-'); ?></span>
+        </div>
+
+        <div class="class-card-footer">
+            <span class="student-pill"><?php echo (int)$session['student_count']; ?> students</span>
+            <span class="att-badge <?php echo $badge['class']; ?>"><?php echo e($badge['label']); ?></span>
+        </div>
+
+        <div class="card-actions">
+            <a href="<?php echo $takeUrl; ?>" class="att-take-btn">Take Attendance</a>
+            <a href="<?php echo $viewUrl; ?>" class="att-view-link">View</a>
+        </div>
+    </div>
+    <?php
+}
+
+if ($isTeacher) {
+    $stmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
+    $stmt->execute(['user_id' => $_SESSION['user_id']]);
     $teacher = $stmt->fetch();
 
     if (!$teacher) {
         die('Teacher profile not found.');
     }
-
     $teacherId = $teacher['id'];
 
     $branchStmt = $pdo->prepare("
-        SELECT DISTINCT 
-            b.id,
-            b.branch_name,
-            b.branch_code
+        SELECT DISTINCT b.id, b.branch_name, b.branch_code
         FROM branches b
         INNER JOIN classes c ON b.id = c.branch_id
         INNER JOIN class_sessions cs ON c.id = cs.class_id
-        WHERE c.teacher_id = :teacher_id
-          AND c.status = 'ACTIVE'
-          AND cs.status = 'ACTIVE'
-          AND b.status = 'ACTIVE'
+        WHERE c.teacher_id = :teacher_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE' AND b.status = 'ACTIVE'
         ORDER BY b.branch_name
     ");
-
-    $branchStmt->execute([
-        'teacher_id' => $teacherId
-    ]);
+    $branchStmt->execute(['teacher_id' => $teacherId]);
 } else {
     $branchStmt = $pdo->query("
-        SELECT DISTINCT 
-            b.id,
-            b.branch_name,
-            b.branch_code
+        SELECT DISTINCT b.id, b.branch_name, b.branch_code
         FROM branches b
         INNER JOIN classes c ON b.id = c.branch_id
         INNER JOIN class_sessions cs ON c.id = cs.class_id
-        WHERE c.status = 'ACTIVE'
-          AND cs.status = 'ACTIVE'
-          AND b.status = 'ACTIVE'
+        WHERE c.status = 'ACTIVE' AND cs.status = 'ACTIVE' AND b.status = 'ACTIVE'
         ORDER BY b.branch_name
     ");
 }
@@ -118,13 +149,11 @@ if ($isTeacher) {
 $branches = $branchStmt->fetchAll();
 
 $selectedBranchId = (int)($_GET['branch_id'] ?? 0);
-
 if ($selectedBranchId === 0 && !empty($branches)) {
     $selectedBranchId = (int)$branches[0]['id'];
 }
 
 $selectedBranch = null;
-
 foreach ($branches as $branch) {
     if ((int)$branch['id'] === $selectedBranchId) {
         $selectedBranch = $branch;
@@ -137,375 +166,147 @@ $sessions = [];
 if ($selectedBranch) {
     if ($isTeacher) {
         $stmt = $pdo->prepare("
-            SELECT 
-                cs.id AS class_session_id,
-                cs.day_of_week,
-                cs.start_time,
-                cs.end_time,
-                c.id AS class_id,
-                c.class_code,
-                c.class_name,
-                b.branch_name,
-                b.branch_code,
-                u.full_name AS teacher_name,
-                COUNT(sc.student_id) AS student_count
+            SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
+                   c.id AS class_id, c.class_code, c.class_name, b.branch_name, b.branch_code,
+                   u.full_name AS teacher_name, COUNT(sc.student_id) AS student_count
             FROM class_sessions cs
             INNER JOIN classes c ON cs.class_id = c.id
             INNER JOIN branches b ON c.branch_id = b.id
             LEFT JOIN teachers t ON c.teacher_id = t.id
             LEFT JOIN users u ON t.user_id = u.id
             LEFT JOIN student_classes sc ON c.id = sc.class_id
-            WHERE c.teacher_id = :teacher_id
-              AND c.branch_id = :branch_id
-              AND c.status = 'ACTIVE'
-              AND cs.status = 'ACTIVE'
-            GROUP BY 
-                cs.id,
-                cs.day_of_week,
-                cs.start_time,
-                cs.end_time,
-                c.id,
-                c.class_code,
-                c.class_name,
-                b.branch_name,
-                b.branch_code,
-                u.full_name
-            ORDER BY 
-                FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
-                cs.start_time
+            WHERE c.teacher_id = :teacher_id AND c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
+            GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, b.branch_name, b.branch_code, u.full_name
+            ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
         ");
-
-        $stmt->execute([
-            'teacher_id' => $teacherId,
-            'branch_id' => $selectedBranchId
-        ]);
+        $stmt->execute(['teacher_id' => $teacherId, 'branch_id' => $selectedBranchId]);
     } else {
         $stmt = $pdo->prepare("
-            SELECT 
-                cs.id AS class_session_id,
-                cs.day_of_week,
-                cs.start_time,
-                cs.end_time,
-                c.id AS class_id,
-                c.class_code,
-                c.class_name,
-                b.branch_name,
-                b.branch_code,
-                u.full_name AS teacher_name,
-                COUNT(sc.student_id) AS student_count
+            SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
+                   c.id AS class_id, c.class_code, c.class_name, b.branch_name, b.branch_code,
+                   u.full_name AS teacher_name, COUNT(sc.student_id) AS student_count
             FROM class_sessions cs
             INNER JOIN classes c ON cs.class_id = c.id
             INNER JOIN branches b ON c.branch_id = b.id
             LEFT JOIN teachers t ON c.teacher_id = t.id
             LEFT JOIN users u ON t.user_id = u.id
             LEFT JOIN student_classes sc ON c.id = sc.class_id
-            WHERE c.branch_id = :branch_id
-              AND c.status = 'ACTIVE'
-              AND cs.status = 'ACTIVE'
-            GROUP BY 
-                cs.id,
-                cs.day_of_week,
-                cs.start_time,
-                cs.end_time,
-                c.id,
-                c.class_code,
-                c.class_name,
-                b.branch_name,
-                b.branch_code,
-                u.full_name
-            ORDER BY 
-                FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
-                cs.start_time
+            WHERE c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
+            GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, b.branch_name, b.branch_code, u.full_name
+            ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
         ");
-
-        $stmt->execute([
-            'branch_id' => $selectedBranchId
-        ]);
+        $stmt->execute(['branch_id' => $selectedBranchId]);
     }
 
     $sessions = $stmt->fetchAll();
 }
 
 $days = [
-    'MONDAY' => 'Monday',
-    'TUESDAY' => 'Tuesday',
-    'WEDNESDAY' => 'Wednesday',
-    'THURSDAY' => 'Thursday',
-    'FRIDAY' => 'Friday',
-    'SATURDAY' => 'Saturday',
-    'SUNDAY' => 'Sunday'
+    'MONDAY' => 'Monday', 'TUESDAY' => 'Tuesday', 'WEDNESDAY' => 'Wednesday',
+    'THURSDAY' => 'Thursday', 'FRIDAY' => 'Friday', 'SATURDAY' => 'Saturday', 'SUNDAY' => 'Sunday'
 ];
 
 $sessionsByDay = [];
-
 foreach ($days as $dayKey => $dayLabel) {
     $sessionsByDay[$dayKey] = [];
 }
 
+// Attach each session's real date for the selected week and collect lookup keys.
+$allSessionIds = [];
+$allDates = [];
 foreach ($sessions as $session) {
+    $session['session_date'] = getSessionDateForSelectedWeek($selectedDate, $session['day_of_week']);
     $sessionsByDay[$session['day_of_week']][] = $session;
+    $allSessionIds[] = (int)$session['class_session_id'];
+    $allDates[$session['session_date']] = true;
 }
 
-$visibleDays = [];
-
-foreach ($sessionsByDay as $dayKey => $daySessions) {
-    if (!empty($daySessions)) {
-        $visibleDays[$dayKey] = $days[$dayKey];
+// Batched count of already-recorded attendance per (session, date).
+$attCounts = [];
+if (!empty($allSessionIds)) {
+    $idPh   = implode(',', array_fill(0, count($allSessionIds), '?'));
+    $datePh = implode(',', array_fill(0, count($allDates), '?'));
+    $countStmt = $pdo->prepare("
+        SELECT class_session_id, attendance_date, COUNT(*) AS cnt
+        FROM attendance
+        WHERE class_session_id IN ($idPh) AND attendance_date IN ($datePh)
+        GROUP BY class_session_id, attendance_date
+    ");
+    $countStmt->execute(array_merge($allSessionIds, array_keys($allDates)));
+    foreach ($countStmt->fetchAll() as $r) {
+        $attCounts[$r['class_session_id'] . '|' . $r['attendance_date']] = (int)$r['cnt'];
     }
 }
 
-$currentDayKey = strtoupper(date('l', strtotime($selectedDate)));
-$defaultOpenDay = null;
+$selectedDayKey   = strtoupper(date('l', strtotime($selectedDate)));
+$panelSessions    = $sessionsByDay[$selectedDayKey] ?? [];
+$selectedDateLabel = date('l, j M Y', strtotime($selectedDate));
+$isSelectedToday  = ($selectedDate === date('Y-m-d'));
+$nowTs            = time();
 
-if (isset($visibleDays[$currentDayKey])) {
-    $defaultOpenDay = $currentDayKey;
-} elseif (!empty($visibleDays)) {
-    $defaultOpenDay = array_key_first($visibleDays);
+// Other days (everything except the selected day) for the catch-up accordion.
+$otherDays = [];
+foreach ($days as $dayKey => $dayLabel) {
+    if ($dayKey !== $selectedDayKey && !empty($sessionsByDay[$dayKey])) {
+        $otherDays[$dayKey] = $dayLabel;
+    }
 }
+
+$todayStr     = date('Y-m-d');
+$yesterdayStr = date('Y-m-d', strtotime('-1 day'));
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
 <style>
-    .attendance-toolbar {
-        margin-bottom: 24px;
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 16px;
-        flex-wrap: wrap;
+    .branch-filter { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:18px; }
+    .branch-filter select, .branch-filter input[type="date"] {
+        padding:10px 14px; border:1px solid var(--border); border-radius:8px; min-width:200px;
+        background:var(--input-bg); font-family:'Inter',Arial,sans-serif; color:var(--text-main);
     }
+    .branch-filter button { padding:10px 20px; border:none; background:#2c160d; color:#f5eee4; border-radius:8px; cursor:pointer; font-weight:600; }
+    .date-quick { display:flex; gap:8px; }
+    .date-quick a { padding:8px 14px; border:1px solid var(--border); border-radius:8px; background:var(--card-bg); color:var(--text-body); font-weight:600; font-size:13px; }
+    .date-quick a.active { background:var(--primary); color:#fff; border-color:var(--primary); }
 
-    .branch-filter {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        flex-wrap: wrap;
-        margin-bottom: 20px;
-    }
+    .att-section-title { font-size:18px; font-weight:700; color:var(--text-main); margin:6px 0 4px; }
+    .att-section-sub { color:var(--text-muted); margin:0 0 16px; }
 
-    .branch-filter select,
-    .branch-filter input[type="date"] {
-        padding: 10px 14px;
-        border: 1px solid #d8cabb;
-        border-radius: 8px;
-        min-width: 220px;
-        background: #f9f3ec;
-        font-family: 'Inter', Arial, sans-serif;
-        color: #2c160d;
-    }
+    .class-list { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:14px; }
+    .class-card { background:var(--card-bg); border-left:6px solid #8b451e; border-radius:14px; padding:16px; box-shadow:0 4px 14px rgba(44,22,13,0.08); }
+    .class-card-title { font-size:16px; font-weight:700; color:var(--text-main); margin-bottom:4px; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+    .class-card-code { font-size:11px; color:var(--text-muted); font-weight:700; margin-bottom:12px; letter-spacing:.5px; text-transform:uppercase; }
+    .class-detail { display:flex; gap:8px; font-size:14px; color:var(--text-body); margin-bottom:6px; }
+    .class-detail-label { font-weight:700; color:var(--text-main); min-width:56px; font-size:12px; text-transform:uppercase; letter-spacing:.3px; }
 
-    .branch-filter button {
-        padding: 10px 20px;
-        border: none;
-        background: #2c160d;
-        color: #f5eee4;
-        border-radius: 8px;
-        cursor: pointer;
-        font-weight: 600;
-        font-family: 'Inter', Arial, sans-serif;
-        transition: background 0.18s ease;
-    }
+    .class-card-footer { margin-top:12px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding-top:12px; border-top:1px solid var(--border-light); }
+    .student-pill { background:rgba(139,69,30,0.08); border:1px solid rgba(139,69,30,0.15); color:#6e3415; font-size:12px; font-weight:700; padding:5px 10px; border-radius:999px; }
 
-    .branch-filter button:hover {
-        background: #1a0d07;
-    }
+    .att-badge { font-size:12px; font-weight:700; padding:5px 10px; border-radius:999px; }
+    .att-badge-yes     { background:#e3f3ea; color:#1b5e3f; }
+    .att-badge-partial { background:#fdf0d8; color:#9a6700; }
+    .att-badge-no      { background:#fbe3e1; color:#a3271b; }
+    .att-badge-none    { background:#eee; color:#666; }
 
-    .attendance-accordion {
-        display: flex;
-        flex-direction: column;
-        gap: 14px;
-    }
+    .card-actions { margin-top:14px; display:flex; align-items:center; gap:14px; }
+    .att-take-btn { flex:1; text-align:center; background:var(--primary); color:#fff; padding:11px 16px; border-radius:8px; font-weight:700; font-size:15px; }
+    .att-take-btn:hover { background:var(--primary-dark); color:#fff; text-decoration:none; }
+    .att-view-link { color:var(--primary); font-weight:700; font-size:14px; }
 
-    .day-section {
-        background: #fffaf5;
-        border: 1px solid #e8ddd3;
-        border-radius: 16px;
-        overflow: hidden;
-    }
+    .now-tag { font-size:12px; font-weight:700; color:#fff; background:#2d6a4f; padding:3px 9px; border-radius:999px; }
 
-    .day-toggle {
-        width: 100%;
-        border: none;
-        background: #f5eee4;
-        padding: 16px 20px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        cursor: pointer;
-        text-align: left;
-        font-family: 'Inter', Arial, sans-serif;
-        transition: background 0.15s ease;
-    }
+    .today-panel { border:2px solid var(--primary); border-radius:16px; padding:20px; margin-bottom:24px; background:var(--card-bg); }
 
-    .day-toggle:hover {
-        background: #ede3d8;
-    }
-
-    .day-title-wrap {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-    }
-
-    .chevron {
-        font-size: 14px;
-        transition: transform 0.2s ease;
-        color: #6d584a;
-    }
-
-    .day-section.open .chevron {
-        transform: rotate(90deg);
-    }
-
-    .day-title {
-        font-size: 16px;
-        font-weight: 700;
-        color: #2c160d;
-        font-family: 'Playfair Display', serif;
-    }
-
-    .class-count {
-        font-size: 11px;
-        background: rgba(139, 69, 30, 0.12);
-        color: #6e3415;
-        border-radius: 999px;
-        padding: 5px 12px;
-        font-weight: 700;
-        letter-spacing: 0.3px;
-    }
-
-    .day-content {
-        display: none;
-        padding: 16px;
-    }
-
-    .day-section.open .day-content {
-        display: block;
-    }
-
-    .class-list {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
-        gap: 14px;
-    }
-
-    .class-card {
-        display: block;
-        background: #fffaf5;
-        border-left: 5px solid #8b451e;
-        border-radius: 14px;
-        padding: 16px;
-        text-decoration: none;
-        color: inherit;
-        box-shadow: 0 4px 14px rgba(44, 22, 13, 0.08);
-        transition: all 0.18s ease;
-    }
-
-    .class-card:hover {
-        transform: translateY(-3px);
-        box-shadow: 0 8px 24px rgba(44, 22, 13, 0.14);
-        text-decoration: none;
-        color: inherit;
-    }
-
-    .class-card-title {
-        font-size: 15px;
-        font-weight: 700;
-        color: #2c160d;
-        margin-bottom: 6px;
-        line-height: 1.3;
-        font-family: 'Playfair Display', serif;
-    }
-
-    .class-card-code {
-        font-size: 11px;
-        color: #6d584a;
-        font-weight: 700;
-        margin-bottom: 12px;
-        letter-spacing: 0.5px;
-        text-transform: uppercase;
-    }
-
-    .class-detail {
-        display: flex;
-        align-items: flex-start;
-        gap: 8px;
-        font-size: 13px;
-        color: #3f2416;
-        margin-bottom: 7px;
-        line-height: 1.4;
-    }
-
-    .class-detail-label {
-        font-weight: 700;
-        color: #2c160d;
-        min-width: 60px;
-        font-size: 12px;
-        text-transform: uppercase;
-        letter-spacing: 0.3px;
-    }
-
-    .class-card-footer {
-        margin-top: 14px;
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        gap: 8px;
-        padding-top: 12px;
-        border-top: 1px solid #e8ddd3;
-    }
-
-    .student-pill {
-        background: rgba(139, 69, 30, 0.08);
-        border: 1px solid rgba(139, 69, 30, 0.15);
-        color: #6e3415;
-        font-size: 12px;
-        font-weight: 700;
-        padding: 5px 10px;
-        border-radius: 999px;
-    }
-
-    .view-pill {
-        color: #8b451e;
-        font-size: 12px;
-        font-weight: 700;
-        letter-spacing: 0.2px;
-    }
-
-    .empty-calendar-message {
-        padding: 24px;
-        color: #6d584a;
-        background: #f5eee4;
-        border-radius: 12px;
-        font-style: italic;
-    }
-
-    .quick-actions {
-        display: flex;
-        gap: 10px;
-        margin-bottom: 18px;
-        flex-wrap: wrap;
-    }
-
-    .quick-action-btn {
-        border: 1px solid #d8cabb;
-        background: #fffaf5;
-        color: #3f2416;
-        padding: 8px 14px;
-        border-radius: 8px;
-        cursor: pointer;
-        font-size: 13px;
-        font-weight: 600;
-        font-family: 'Inter', Arial, sans-serif;
-        transition: all 0.15s ease;
-    }
-
-    .quick-action-btn:hover {
-        background: #f5eee4;
-        border-color: #8b451e;
-        color: #6e3415;
-    }
+    .attendance-accordion { display:flex; flex-direction:column; gap:14px; }
+    .day-section { background:var(--card-bg); border:1px solid var(--border-light); border-radius:16px; overflow:hidden; }
+    .day-toggle { width:100%; border:none; background:var(--page-bg); padding:16px 20px; display:flex; justify-content:space-between; align-items:center; cursor:pointer; text-align:left; }
+    .day-title { font-size:16px; font-weight:700; color:var(--text-main); }
+    .chevron { transition:transform .2s ease; color:var(--text-muted); margin-right:10px; }
+    .day-section.open .chevron { transform:rotate(90deg); }
+    .class-count { font-size:11px; background:rgba(139,69,30,0.12); color:#6e3415; border-radius:999px; padding:5px 12px; font-weight:700; }
+    .day-content { display:none; padding:16px; }
+    .day-section.open .day-content { display:block; }
+    .empty-calendar-message { padding:20px; color:var(--text-muted); background:var(--page-bg); border-radius:12px; font-style:italic; }
 </style>
 
 <main class="main-content">
@@ -519,138 +320,84 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="content-card">
-            <div class="attendance-toolbar">
-                <div>
-                    <h2 style="margin-bottom:6px;">Weekly Class Board</h2>
-                    <p style="margin:0;color:#627d98;">
-                        Select a branch and week date. Each session will use the correct date based on its scheduled day.
-                    </p>
-                </div>
-            </div>
-
             <?php if (empty($branches)): ?>
                 <p class="empty-calendar-message">No branch with active classes available.</p>
             <?php else: ?>
                 <form method="get" class="branch-filter">
-                    <label><strong>Branch:</strong></label>
+                    <?php if (count($branches) > 1): ?>
+                        <label><strong>Branch:</strong></label>
+                        <select name="branch_id">
+                            <?php foreach ($branches as $branch): ?>
+                                <option value="<?php echo e($branch['id']); ?>" <?php echo (int)$branch['id'] === $selectedBranchId ? 'selected' : ''; ?>>
+                                    <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    <?php else: ?>
+                        <input type="hidden" name="branch_id" value="<?php echo e($selectedBranchId); ?>">
+                    <?php endif; ?>
 
-                    <select name="branch_id">
-                        <?php foreach ($branches as $branch): ?>
-                            <option value="<?php echo e($branch['id']); ?>" <?php echo (int)$branch['id'] === $selectedBranchId ? 'selected' : ''; ?>>
-                                <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-
-                    <label><strong>Week Date:</strong></label>
+                    <label><strong>Date:</strong></label>
                     <input type="date" name="date" value="<?php echo e($selectedDate); ?>">
-
                     <button type="submit">View</button>
+
+                    <span class="date-quick">
+                        <a class="<?php echo $selectedDate === $todayStr ? 'active' : ''; ?>"
+                           href="?branch_id=<?php echo e($selectedBranchId); ?>&date=<?php echo e($todayStr); ?>">Today</a>
+                        <a class="<?php echo $selectedDate === $yesterdayStr ? 'active' : ''; ?>"
+                           href="?branch_id=<?php echo e($selectedBranchId); ?>&date=<?php echo e($yesterdayStr); ?>">Yesterday</a>
+                    </span>
                 </form>
-
-                <h3 style="margin:24px 0 8px;">
-                    <?php echo e($selectedBranch['branch_name']); ?>
-                    <small style="font-size:14px;color:#777;">
-                        (<?php echo e($selectedBranch['branch_code']); ?>)
-                    </small>
-                </h3>
-
-                <p style="color:#627d98;margin-top:0;">
-                    Attendance Date:
-                    <strong><?php echo e($selectedDate); ?></strong>
-                </p>
 
                 <?php if (empty($sessions)): ?>
                     <p class="empty-calendar-message">No active class sessions found for this branch.</p>
-                <?php elseif (empty($visibleDays)): ?>
-                    <p class="empty-calendar-message">No class schedule available.</p>
                 <?php else: ?>
-                    <div class="quick-actions">
-                        <button type="button" class="quick-action-btn" onclick="openAllDays()">Expand All</button>
-                        <button type="button" class="quick-action-btn" onclick="closeAllDays()">Collapse All</button>
+
+                    <!-- Selected-day panel: the day you're marking -->
+                    <div class="today-panel">
+                        <div class="att-section-title">
+                            <?php echo $isSelectedToday ? 'Today' : 'Classes'; ?> — <?php echo e($selectedDateLabel); ?>
+                        </div>
+                        <p class="att-section-sub">
+                            <?php echo e($selectedBranch['branch_name']); ?> · tap <strong>Take Attendance</strong> to mark a class.
+                        </p>
+
+                        <?php if (empty($panelSessions)): ?>
+                            <p class="empty-calendar-message">No classes scheduled on <?php echo e($selectedDateLabel); ?>.</p>
+                        <?php else: ?>
+                            <div class="class-list">
+                                <?php foreach ($panelSessions as $session): ?>
+                                    <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs); ?>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
                     </div>
 
-                    <div class="attendance-accordion">
-                        <?php foreach ($visibleDays as $dayKey => $dayLabel): ?>
-                            <?php
-                            $daySessions = $sessionsByDay[$dayKey];
-                            $isOpen = $dayKey === $defaultOpenDay;
-                            ?>
+                    <!-- Other days of the week -->
+                    <?php if (!empty($otherDays)): ?>
+                        <div class="att-section-title">Other days this week</div>
+                        <p class="att-section-sub">Catch up on a class from another day.</p>
 
-                            <div class="day-section <?php echo $isOpen ? 'open' : ''; ?>" data-day-section>
-                                <button type="button" class="day-toggle" onclick="toggleDay(this)">
-                                    <div class="day-title-wrap">
-                                        <span class="chevron">▶</span>
-                                        <span class="day-title"><?php echo e($dayLabel); ?></span>
-                                    </div>
-
-                                    <span class="class-count">
-                                        <?php echo count($daySessions); ?> sessions
-                                    </span>
-                                </button>
-
-                                <div class="day-content">
-                                    <div class="class-list">
-                                        <?php foreach ($daySessions as $session): ?>
-                                            <?php $color = classColor((int)$session['class_id']); ?>
-
-                                            <?php
-                                            $sessionDate = getSessionDateForSelectedWeek($selectedDate, $session['day_of_week']);
-                                            ?>
-
-                                            <a
-                                                href="view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($selectedDate); ?>"
-                                                class="class-card"
-                                                style="background:<?php echo $color['bg']; ?>;border-color:<?php echo $color['border']; ?>;"
-                                            >
-                                                <div class="class-card-title">
-                                                    <?php echo e($session['class_name']); ?>
-                                                </div>
-
-                                                <div class="class-card-code">
-                                                    <?php echo e($session['class_code']); ?>
-                                                </div>
-
-                                                <div class="class-detail">
-                                                    <span class="class-detail-label">Date</span>
-                                                    <span><?php echo e($sessionDate); ?></span>
-                                                </div>
-
-                                                <div class="class-detail">
-                                                    <span class="class-detail-label">Time</span>
-                                                    <span>
-                                                        <?php echo e(substr($session['start_time'], 0, 5)); ?>
-                                                        -
-                                                        <?php echo e(substr($session['end_time'], 0, 5)); ?>
-                                                    </span>
-                                                </div>
-
-                                                <div class="class-detail">
-                                                    <span class="class-detail-label">Teacher</span>
-                                                    <span><?php echo e($session['teacher_name'] ?? '-'); ?></span>
-                                                </div>
-
-                                                <div class="class-detail">
-                                                    <span class="class-detail-label">Branch</span>
-                                                    <span><?php echo e($session['branch_name']); ?></span>
-                                                </div>
-
-                                                <div class="class-card-footer">
-                                                    <span class="student-pill">
-                                                        <?php echo e($session['student_count']); ?> students
-                                                    </span>
-
-                                                    <span class="view-pill">
-                                                        View Attendance →
-                                                    </span>
-                                                </div>
-                                            </a>
-                                        <?php endforeach; ?>
+                        <div class="attendance-accordion">
+                            <?php foreach ($otherDays as $dayKey => $dayLabel): ?>
+                                <?php $daySessions = $sessionsByDay[$dayKey]; ?>
+                                <div class="day-section" data-day-section>
+                                    <button type="button" class="day-toggle" onclick="toggleDay(this)">
+                                        <span><span class="chevron">▶</span><span class="day-title"><?php echo e($dayLabel); ?></span></span>
+                                        <span class="class-count"><?php echo count($daySessions); ?> sessions</span>
+                                    </button>
+                                    <div class="day-content">
+                                        <div class="class-list">
+                                            <?php foreach ($daySessions as $session): ?>
+                                                <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs); ?>
+                                            <?php endforeach; ?>
+                                        </div>
                                     </div>
                                 </div>
-                            </div>
-                        <?php endforeach; ?>
-                    </div>
+                            <?php endforeach; ?>
+                        </div>
+                    <?php endif; ?>
+
                 <?php endif; ?>
             <?php endif; ?>
         </div>
@@ -658,20 +405,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <script>
     function toggleDay(button) {
-        const section = button.closest('[data-day-section]');
-        section.classList.toggle('open');
-    }
-
-    function openAllDays() {
-        document.querySelectorAll('[data-day-section]').forEach(function (section) {
-            section.classList.add('open');
-        });
-    }
-
-    function closeAllDays() {
-        document.querySelectorAll('[data-day-section]').forEach(function (section) {
-            section.classList.remove('open');
-        });
+        button.closest('[data-day-section]').classList.toggle('open');
     }
 </script>
 

@@ -100,6 +100,16 @@ if (!function_exists('nav_active')) {
         <li><a href="<?php echo BASE_URL; ?>/modules/account/profile.php" class="<?php echo nav_active('/modules/account/profile.php'); ?>">My Profile</a></li>
         <li><a href="<?php echo BASE_URL; ?>/modules/account/change-password.php" class="<?php echo nav_active('/modules/account/change-password.php'); ?>">Change Password</a></li>
         <li><a href="<?php echo BASE_URL; ?>/logout.php">Logout</a></li>
+
+        <li class="sidebar-a11y">
+            <div class="a11y-title">Text size</div>
+            <div class="a11y-row">
+                <button type="button" class="a11y-s1" onclick="uiSetTextSize('normal')" aria-label="Normal text size">A</button>
+                <button type="button" class="a11y-s2" onclick="uiSetTextSize('large')" aria-label="Large text size">A+</button>
+                <button type="button" class="a11y-s3" onclick="uiSetTextSize('xlarge')" aria-label="Extra large text size">A++</button>
+            </div>
+            <button type="button" onclick="uiToggleContrast()">High contrast</button>
+        </li>
     </ul>
 </aside>
 
@@ -126,4 +136,19 @@ if (!function_exists('nav_active')) {
         if (window.innerWidth > 900) closeMenu();
     });
 })();
+
+// Accessibility: text size & high contrast (persisted in a cookie for 1 year)
+function uiSetCookie(name, value) {
+    document.cookie = name + '=' + value + ';path=/;max-age=31536000;samesite=Lax';
+}
+function uiSetTextSize(size) {
+    document.body.classList.remove('ui-large', 'ui-xlarge');
+    if (size === 'large')  document.body.classList.add('ui-large');
+    if (size === 'xlarge') document.body.classList.add('ui-xlarge');
+    uiSetCookie('ui_textsize', size);
+}
+function uiToggleContrast() {
+    var on = document.body.classList.toggle('ui-contrast');
+    uiSetCookie('ui_contrast', on ? '1' : '0');
+}
 </script>

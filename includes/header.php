@@ -9,6 +9,20 @@ enforce_csrf_protection();
 $pageTitle = $pageTitle ?? 'Dashboard';
 
 $cssVersion = @filemtime(__DIR__ . '/../assets/css/style.css') ?: time();
+
+// Accessibility preferences (text size / high contrast) from cookies, applied
+// server-side so there is no flash of unstyled size on load.
+$uiClasses = [];
+$uiTextSize = $_COOKIE['ui_textsize'] ?? '';
+if ($uiTextSize === 'large') {
+    $uiClasses[] = 'ui-large';
+} elseif ($uiTextSize === 'xlarge') {
+    $uiClasses[] = 'ui-xlarge';
+}
+if (($_COOKIE['ui_contrast'] ?? '') === '1') {
+    $uiClasses[] = 'ui-contrast';
+}
+$bodyClass = implode(' ', $uiClasses);
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -39,7 +53,7 @@ $cssVersion = @filemtime(__DIR__ . '/../assets/css/style.css') ?: time();
         });
     </script>
 </head>
-<body>
+<body class="<?php echo e($bodyClass); ?>">
 
 <?php if (!empty($_SESSION['impersonator_id'])): ?>
 <div style="position:fixed;left:0;right:0;bottom:0;z-index:9999;background:#7a3a12;color:#fff;

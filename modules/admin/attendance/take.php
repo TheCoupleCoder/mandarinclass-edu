@@ -53,7 +53,7 @@ if ($isTeacher) {
     }
 
     $sessionStmt = $pdo->prepare("
-        SELECT 
+        SELECT
             cs.id AS class_session_id,
             cs.day_of_week,
             cs.start_time,
@@ -76,7 +76,7 @@ if ($isTeacher) {
     ]);
 } else {
     $sessionStmt = $pdo->prepare("
-        SELECT 
+        SELECT
             cs.id AS class_session_id,
             cs.day_of_week,
             cs.start_time,
@@ -169,19 +169,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
+ensure_avatar_table($pdo); // so the avatar join below is safe on a fresh DB
+
 $studentStmt = $pdo->prepare("
-    SELECT 
+    SELECT
         s.id AS student_id,
         s.student_code,
         s.status AS student_status,
         u.full_name,
         u.email,
+        ua.filename AS avatar_file,
         a.status AS attendance_status,
         a.remarks AS attendance_remarks
     FROM student_classes sc
     INNER JOIN students s ON sc.student_id = s.id
     INNER JOIN users u ON s.user_id = u.id
-    LEFT JOIN attendance a 
+    LEFT JOIN user_avatars ua ON ua.user_id = u.id
+    LEFT JOIN attendance a
         ON a.student_id = s.id
        AND a.class_id = sc.class_id
        AND a.class_session_id = :class_session_id
@@ -198,15 +202,60 @@ $studentStmt->execute([
 
 $students = $studentStmt->fetchAll();
 
+$statusList = [
+    'PRESENT' => 'Present',
+    'ABSENT'  => 'Absent',
+    'LATE'    => 'Late',
+    'MC'      => 'MC',
+    'HOLIDAY' => 'Holiday',
+];
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
+
+<style>
+    .att-toolbar { display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:space-between; margin:18px 0; }
+    .att-mark-all { background:#2d6a4f; color:#fff; border:none; border-radius:8px; padding:11px 18px; font-weight:700; cursor:pointer; font-size:15px; }
+    .att-mark-all:hover { filter:brightness(1.08); }
+
+    .att-list { display:flex; flex-direction:column; gap:10px; }
+    .att-row { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:12px 14px;
+               border:1px solid var(--border-light); border-radius:12px; background:var(--card-bg); }
+    .att-student { display:flex; align-items:center; gap:12px; min-width:200px; flex:1; }
+    .att-name { font-weight:700; font-size:16px; color:var(--text-main); }
+    .att-code { font-size:12px; color:var(--text-muted); }
+
+    .att-options { display:flex; gap:6px; flex-wrap:wrap; }
+    .att-opt { position:relative; cursor:pointer; margin:0; }
+    .att-opt input { position:absolute; opacity:0; width:0; height:0; }
+    .att-opt span { display:inline-block; padding:9px 15px; border-radius:8px; border:2px solid var(--border);
+                    font-weight:700; font-size:14px; color:var(--text-muted); background:#fff; user-select:none; }
+    .att-opt input:focus-visible + span { outline:3px solid #000; outline-offset:1px; }
+    .att-present input:checked + span { background:#2d6a4f; border-color:#2d6a4f; color:#fff; }
+    .att-absent  input:checked + span { background:#c0392b; border-color:#c0392b; color:#fff; }
+    .att-late    input:checked + span { background:#d98200; border-color:#d98200; color:#fff; }
+    .att-mc      input:checked + span { background:#2b6cb0; border-color:#2b6cb0; color:#fff; }
+    .att-holiday input:checked + span { background:#6d584a; border-color:#6d584a; color:#fff; }
+
+    .att-note-btn { background:none; border:none; color:var(--primary); font-weight:700; cursor:pointer; font-size:13px; white-space:nowrap; }
+    .att-note { display:none; flex-basis:100%; margin-top:8px; }
+    .att-note.show { display:block; }
+    .att-note input { width:100%; }
+
+    .att-savebar { position:sticky; bottom:0; margin-top:18px; display:flex; flex-wrap:wrap; gap:14px;
+                   align-items:center; justify-content:space-between; background:var(--card-bg);
+                   border-top:2px solid var(--border); padding:14px; border-radius:0 0 12px 12px; }
+    .att-counts { font-size:15px; color:var(--text-body); }
+    .att-counts b { font-size:18px; }
+    .att-counts .warn { color:#c0392b; }
+</style>
 
 <main class="main-content">
     <div class="topbar">
         <h1>Take Attendance</h1>
         <div class="user-info">
             <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($classSessionId); ?>&date=<?php echo e($attendanceDate); ?>">
-                Back to Attendance Records
+                Back to Records
             </a>
         </div>
     </div>
@@ -218,89 +267,120 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <strong>Class Code:</strong> <?php echo e($session['class_code']); ?><br>
                 <strong>Branch:</strong> <?php echo e($session['branch_name']); ?><br>
                 <strong>Session:</strong>
-                <?php echo e($session['day_of_week']); ?>
+                <?php echo e(ucfirst(strtolower($session['day_of_week']))); ?>
                 <?php echo e(substr($session['start_time'], 0, 5)); ?>
                 -
                 <?php echo e(substr($session['end_time'], 0, 5)); ?>
             </p>
 
             <?php if ($success): ?>
-                <div class="alert-success">
-                    <?php echo e($success); ?>
-                </div>
+                <div class="alert-success"><?php echo e($success); ?></div>
             <?php endif; ?>
 
             <form method="get" class="mb-20">
                 <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
                 <label>Attendance Date</label>
-                <input type="date" name="date" value="<?php echo e($attendanceDate); ?>"
-                       class="filter-input">
-                <button type="submit" class="btn-dark">
-                    Load
-                </button>
+                <input type="date" name="date" value="<?php echo e($attendanceDate); ?>" class="filter-input">
+                <button type="submit" class="btn-dark">Load</button>
             </form>
 
-            <form method="post">
-                <input type="hidden" name="attendance_date" value="<?php echo e($attendanceDate); ?>">
+            <?php if (empty($students)): ?>
+                <p class="muted-text">No students enrolled in this class.</p>
+            <?php else: ?>
+                <form method="post">
+                    <input type="hidden" name="attendance_date" value="<?php echo e($attendanceDate); ?>">
 
-                <div class="table-scroll">
-                    <table>
-                        <thead>
-                        <tr>
-                            <th>Student Code</th>
-                            <th>Student Name</th>
-                            <th>Student Status</th>
-                            <th>Attendance Status</th>
-                            <th>Remarks</th>
-                        </tr>
-                        </thead>
+                    <div class="att-toolbar">
+                        <button type="button" class="att-mark-all" onclick="attMarkAllPresent()">✓ Mark all Present</button>
+                        <span class="muted-text">Tap a status for each student. Most are present by default — just change the exceptions.</span>
+                    </div>
 
-                        <tbody>
-                        <?php if (empty($students)): ?>
-                            <tr>
-                                <td data-label="" colspan="5">
-                                    No students enrolled in this class.
-                                </td>
-                            </tr>
-                        <?php endif; ?>
-
+                    <div class="att-list">
                         <?php foreach ($students as $student): ?>
-                            <?php $currentStatus = $student['attendance_status'] ?? 'PRESENT'; ?>
+                            <?php
+                            $currentStatus = $student['attendance_status'] ?? 'PRESENT';
+                            $hasRemark = trim((string)$student['attendance_remarks']) !== '';
+                            $sid = (int)$student['student_id'];
+                            ?>
+                            <div class="att-row">
+                                <div class="att-student">
+                                    <?php echo render_avatar($student['avatar_file'], $student['full_name'], 'avatar-sm'); ?>
+                                    <div>
+                                        <div class="att-name"><?php echo e($student['full_name']); ?></div>
+                                        <div class="att-code"><?php echo e($student['student_code']); ?></div>
+                                    </div>
+                                </div>
 
-                            <tr>
-                                <td data-label="Student Code"><?php echo e($student['student_code']); ?></td>
-                                <td data-label="Student Name"><?php echo e($student['full_name']); ?></td>
-                                <td data-label="Student Status"><?php echo e($student['student_status']); ?></td>
-                                <td data-label="Attendance Status">
-                                    <select name="status[<?php echo e($student['student_id']); ?>]"
-                                            class="filter-input">
-                                        <?php foreach (['PRESENT', 'ABSENT', 'LATE', 'MC', 'HOLIDAY'] as $status): ?>
-                                            <option value="<?php echo $status; ?>" <?php echo $currentStatus === $status ? 'selected' : ''; ?>>
-                                                <?php echo $status; ?>
-                                            </option>
-                                        <?php endforeach; ?>
-                                    </select>
-                                </td>
-                                <td data-label="Remarks">
-                                    <input
-                                        name="remarks[<?php echo e($student['student_id']); ?>]"
-                                        value="<?php echo e($student['attendance_remarks']); ?>"
-                                        class="form-control"
-                                    >
-                                </td>
-                            </tr>
+                                <div class="att-options">
+                                    <?php foreach ($statusList as $value => $label): ?>
+                                        <label class="att-opt att-<?php echo strtolower($value); ?>">
+                                            <input type="radio" name="status[<?php echo $sid; ?>]" value="<?php echo $value; ?>"
+                                                <?php echo $currentStatus === $value ? 'checked' : ''; ?>>
+                                            <span><?php echo e($label); ?></span>
+                                        </label>
+                                    <?php endforeach; ?>
+                                </div>
+
+                                <button type="button" class="att-note-btn" onclick="attToggleNote(this)">＋ note</button>
+
+                                <div class="att-note <?php echo $hasRemark ? 'show' : ''; ?>">
+                                    <input name="remarks[<?php echo $sid; ?>]" placeholder="Remark (optional)"
+                                           value="<?php echo e($student['attendance_remarks']); ?>" class="form-control">
+                                </div>
+                            </div>
                         <?php endforeach; ?>
-                        </tbody>
-                    </table>
-                </div>
+                    </div>
 
-                <?php if (!empty($students)): ?>
-                    <button type="submit" class="primary-btn mt-20">
-                        Save Attendance
-                    </button>
-                <?php endif; ?>
-            </form>
+                    <div class="att-savebar">
+                        <span class="att-counts">
+                            Present <b id="cnt-PRESENT">0</b> ·
+                            Absent <b id="cnt-ABSENT">0</b> ·
+                            Late <b id="cnt-LATE">0</b> ·
+                            MC <b id="cnt-MC">0</b> ·
+                            Holiday <b id="cnt-HOLIDAY">0</b> ·
+                            Unmarked <b id="cnt-UNMARKED" class="warn">0</b>
+                        </span>
+                        <button type="submit" class="primary-btn">Save Attendance</button>
+                    </div>
+                </form>
+            <?php endif; ?>
         </div>
     </div>
+
+<script>
+    function attRecalc() {
+        var counts = { PRESENT:0, ABSENT:0, LATE:0, MC:0, HOLIDAY:0 };
+        var unmarked = 0;
+        document.querySelectorAll('.att-row').forEach(function (row) {
+            var sel = row.querySelector('input[type=radio]:checked');
+            if (sel && counts.hasOwnProperty(sel.value)) { counts[sel.value]++; }
+            else { unmarked++; }
+        });
+        for (var k in counts) {
+            var el = document.getElementById('cnt-' + k);
+            if (el) el.textContent = counts[k];
+        }
+        var um = document.getElementById('cnt-UNMARKED');
+        if (um) { um.textContent = unmarked; um.classList.toggle('warn', unmarked > 0); }
+    }
+
+    function attMarkAllPresent() {
+        document.querySelectorAll('.att-row').forEach(function (row) {
+            var p = row.querySelector('input[value=PRESENT]');
+            if (p) p.checked = true;
+        });
+        attRecalc();
+    }
+
+    function attToggleNote(btn) {
+        var note = btn.closest('.att-row').querySelector('.att-note');
+        if (note) note.classList.toggle('show');
+    }
+
+    document.addEventListener('change', function (e) {
+        if (e.target.matches('.att-row input[type=radio]')) attRecalc();
+    });
+    document.addEventListener('DOMContentLoaded', attRecalc);
+</script>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
