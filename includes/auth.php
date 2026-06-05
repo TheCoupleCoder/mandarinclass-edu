@@ -6,6 +6,23 @@ require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/functions.php';
 
 if (session_status() === PHP_SESSION_NONE) {
+    // Detect HTTPS (directly or behind a TLS-terminating proxy) so the Secure
+    // flag is set in production but local HTTP development still works.
+    $isHttps = (!empty($_SERVER['HTTPS']) && strtolower($_SERVER['HTTPS']) !== 'off')
+        || (strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https')
+        || ((int)($_SERVER['SERVER_PORT'] ?? 0) === 443);
+
+    // Reject session ids the server never issued (anti session-fixation).
+    ini_set('session.use_strict_mode', '1');
+
+    session_set_cookie_params([
+        'lifetime' => 0,
+        'path'     => '/',
+        'httponly' => true,        // not readable by JavaScript (mitigates XSS cookie theft)
+        'samesite' => 'Lax',       // not sent on cross-site POSTs (defence-in-depth vs CSRF)
+        'secure'   => $isHttps,    // only sent over HTTPS in production
+    ]);
+
     session_start();
 }
 

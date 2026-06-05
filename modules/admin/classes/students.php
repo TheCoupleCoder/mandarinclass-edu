@@ -247,7 +247,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <td data-label="Enrolled Since"><?php echo e($student['joined_date'] ?: '—'); ?></td>
                                 <td data-label="">
                                     <div class="table-actions">
-                                        <a href="<?php echo BASE_URL; ?>/modules/admin/students/view.php?id=<?php echo e($student['id']); ?>">View</a>
+                                        <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?student_id=<?php echo e($student['id']); ?>">View</a>
                                         <form method="post" style="display:contents;" onsubmit="return confirm('Remove this student from the class? Their enrollment period will be closed.');">
                                             <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                             <input type="hidden" name="action" value="remove">

@@ -132,7 +132,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Last Login"><?php echo e($user['last_login']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
-                                    <a href="view.php?id=<?php echo e($user['id']); ?>">View</a>
+                                    <?php if (in_array($user['role'], [ROLE_TEACHER, ROLE_STUDENT], true)): ?>
+                                        <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?user_id=<?php echo e($user['id']); ?>">View</a>
+                                    <?php else: ?>
+                                        <a href="view.php?id=<?php echo e($user['id']); ?>">View</a>
+                                    <?php endif; ?>
                                     <a href="edit.php?id=<?php echo e($user['id']); ?>">Edit</a>
                                     <a href="reset-password.php?id=<?php echo e($user['id']); ?>">Reset Password</a>
                                     <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this user status?');">

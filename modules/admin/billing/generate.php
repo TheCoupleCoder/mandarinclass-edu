@@ -12,6 +12,8 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_fee_type_options($pdo); // DDL — outside any transaction
+
 $error = '';
 $success = '';
 

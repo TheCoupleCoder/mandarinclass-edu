@@ -99,10 +99,11 @@ foreach ($attendanceSummaryRaw as $row) {
 }
 
 $weeklySessionsStmt = $pdo->prepare("
-    SELECT 
+    SELECT
         cs.day_of_week,
         cs.start_time,
         cs.end_time,
+        c.id AS class_id,
         c.class_name,
         c.class_code,
         b.branch_name,
@@ -116,7 +117,7 @@ $weeklySessionsStmt = $pdo->prepare("
     WHERE sc.student_id = :student_id
       AND c.status = 'ACTIVE'
       AND cs.status = 'ACTIVE'
-    ORDER BY 
+    ORDER BY
         FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
         cs.start_time
 ");
@@ -126,6 +127,12 @@ $weeklySessionsStmt->execute([
 ]);
 
 $weeklySessions = $weeklySessionsStmt->fetchAll();
+
+$weekDays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
+$sessionsByDay = array_fill_keys($weekDays, []);
+foreach ($weeklySessions as $s) {
+    $sessionsByDay[$s['day_of_week']][] = $s;
+}
 
 $paymentsStmt = $pdo->prepare("
     SELECT 
@@ -225,48 +232,44 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <h2>My Weekly Sessions</h2>
             <p class="muted-text">Your active class schedule.</p>
 
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                    <tr>
-                        <th>Day</th>
-                        <th>Time</th>
-                        <th>Class</th>
-                        <th>Branch</th>
-                        <th>Teacher</th>
-                    </tr>
-                    </thead>
+            <?php if (empty($weeklySessions)): ?>
+                <div class="kanban-empty">No active sessions found.</div>
+            <?php else: ?>
+                <?php
+                $cardColors = ['#8b451e','#b36633','#c47253','#7a3a12','#a05228','#d4814a','#6e3415'];
+                $activeDays = array_filter($sessionsByDay, fn($s) => !empty($s));
+                ?>
+                <div class="kanban-board">
+                    <?php foreach ($activeDays as $day => $sessions): ?>
+                    <div class="kanban-col">
+                        <div class="kanban-col-header">
+                            <span class="kanban-col-title"><?php echo ucfirst(strtolower($day)); ?></span>
+                            <span class="kanban-col-count"><?php echo count($sessions); ?></span>
+                        </div>
 
-                    <tbody>
-                    <?php if (empty($weeklySessions)): ?>
-                        <tr>
-                            <td data-label="" colspan="5">No active sessions found.</td>
-                        </tr>
-                    <?php endif; ?>
-
-                    <?php foreach ($weeklySessions as $session): ?>
-                        <tr>
-                            <td data-label="Day"><?php echo e($session['day_of_week']); ?></td>
-
-                            <td data-label="Time">
-                                <?php echo e(substr($session['start_time'], 0, 5)); ?>
-                                -
-                                <?php echo e(substr($session['end_time'], 0, 5)); ?>
-                            </td>
-
-                            <td data-label="Class">
-                                <?php echo e($session['class_name']); ?><br>
-                                <small><?php echo e($session['class_code']); ?></small>
-                            </td>
-
-                            <td data-label="Branch"><?php echo e($session['branch_name']); ?></td>
-
-                            <td data-label="Teacher"><?php echo e($session['teacher_name'] ?? '-'); ?></td>
-                        </tr>
+                        <?php foreach ($sessions as $s): ?>
+                        <?php $accentColor = $cardColors[$s['class_id'] % count($cardColors)]; ?>
+                        <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">
+                            <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
+                            <div class="kanban-card-code"><?php echo e($s['class_code']); ?></div>
+                            <div class="kanban-card-meta">
+                                <span style="color:<?php echo $accentColor; ?>;">&#9679;</span>
+                                <?php echo e($s['branch_name']); ?>
+                            </div>
+                            <div class="kanban-card-footer">
+                                <span class="kanban-card-time">
+                                    <?php echo e(substr($s['start_time'], 0, 5)); ?> – <?php echo e(substr($s['end_time'], 0, 5)); ?>
+                                </span>
+                                <span class="kanban-card-students">
+                                    <?php echo e($s['teacher_name'] ?? '—'); ?>
+                                </span>
+                            </div>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
                     <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
+                </div>
+            <?php endif; ?>
         </div>
 
         <div class="content-card">

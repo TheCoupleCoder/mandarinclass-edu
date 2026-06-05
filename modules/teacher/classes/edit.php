@@ -13,6 +13,9 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_online_class_columns($pdo); // DDL — outside any transaction
+ensure_fee_type_options($pdo);     // DDL — outside any transaction
+
 $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
 $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
 $teacher = $teacherStmt->fetch();
@@ -78,6 +81,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $feeType   = $_POST['fee_type'] ?? 'MONTHLY';
     $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
 
+    $isOnline = (int)($class['is_online'] ?? 0) === 1;
+    $subject  = $isOnline ? trim($_POST['subject'] ?? '') : '';
+    $capacity = $isOnline ? (int)($_POST['capacity'] ?? 0) : null;
+    $startDate = trim($_POST['start_date'] ?? '');
+    $endDate   = trim($_POST['end_date'] ?? '');
+
+    // Online capacity can't drop below the number already enrolled.
+    $enrolledCount = 0;
+    if ($isOnline) {
+        $cnt = $pdo->prepare("SELECT COUNT(*) FROM student_classes WHERE class_id = :id");
+        $cnt->execute(['id' => $classId]);
+        $enrolledCount = (int)$cnt->fetchColumn();
+    }
+
     $sessions = normalizeSessionsEdit(
         $_POST['session_day_of_week'] ?? [],
         $_POST['session_start_time']  ?? [],
@@ -86,10 +103,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($className === '' || $branchId <= 0) {
         $error = 'Please fill in class name and branch.';
-    } elseif (!in_array($feeType, ['DAILY', 'WEEKLY', 'MONTHLY'], true)) {
+    } elseif (!is_valid_fee_type($feeType)) {
         $error = 'Invalid fee type.';
     } elseif ($feeAmount < 0) {
         $error = 'Fee amount cannot be negative.';
+    } elseif ($isOnline && $capacity < 1) {
+        $error = 'Online classes need a capacity of at least 1 student.';
+    } elseif ($isOnline && $capacity < $enrolledCount) {
+        $error = 'Capacity cannot be lower than the ' . $enrolledCount . ' student(s) already booked.';
+    } elseif (($dateError = class_dates_error($startDate, $endDate)) !== '') {
+        $error = $dateError;
     } elseif (empty($sessions)) {
         $error = 'Please add at least one class session.';
     } else {
@@ -112,13 +135,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare("
                 UPDATE classes
                 SET class_name = :class_name, branch_id = :branch_id,
-                    fee_type = :fee_type, fee_amount = :fee_amount
+                    fee_type = :fee_type, fee_amount = :fee_amount,
+                    subject = :subject, capacity = :capacity,
+                    start_date = :start_date, end_date = :end_date
                 WHERE id = :id AND teacher_id = :teacher_id
             ")->execute([
                 'class_name' => $className,
                 'branch_id'  => $branchId,
                 'fee_type'   => $feeType,
                 'fee_amount' => $feeAmount,
+                'subject'    => ($isOnline && $subject !== '') ? $subject : null,
+                'capacity'   => $isOnline ? $capacity : null,
+                'start_date' => $startDate !== '' ? $startDate : null,
+                'end_date'   => $endDate !== '' ? $endDate : null,
                 'id'         => $classId,
                 'teacher_id' => $teacherId,
             ]);
@@ -175,9 +204,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="alert-success"><?php echo e($success); ?></div>
             <?php endif; ?>
 
+            <?php $isOnlineClass = (int)($class['is_online'] ?? 0) === 1; ?>
+
             <p class="muted-text" style="margin-bottom:20px;">
                 Class Code: <strong><?php echo e($class['class_code']); ?></strong>
                 &nbsp;|&nbsp; Status: <strong><?php echo e($class['status']); ?></strong>
+                &nbsp;|&nbsp; Type: <strong><?php echo $isOnlineClass ? 'Online' : 'In-person'; ?></strong>
             </p>
 
             <form method="post">
@@ -188,6 +220,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <input name="class_name" required
                        value="<?php echo e($_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['class_name'] ?? '') : $class['class_name']); ?>"
                        class="form-control">
+
+                <?php if ($isOnlineClass): ?>
+                    <label>Subject</label>
+                    <input name="subject" class="form-control"
+                           value="<?php echo e($_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['subject'] ?? '') : ($class['subject'] ?? '')); ?>">
+
+                    <label>Capacity (max students) *</label>
+                    <input type="number" name="capacity" min="1" step="1" required class="form-control"
+                           value="<?php echo e($_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['capacity'] ?? '') : ($class['capacity'] ?? '1')); ?>">
+                <?php endif; ?>
 
                 <label>Branch *</label>
                 <select name="branch_id" required class="form-control-lg">
@@ -201,6 +243,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </option>
                     <?php endforeach; ?>
                 </select>
+
+                <h3>Class Period</h3>
+
+                <label>Start Date *</label>
+                <input type="date" name="start_date" required class="form-control"
+                       value="<?php echo e($_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['start_date'] ?? '') : ($class['start_date'] ?? '')); ?>">
+
+                <label>End Date</label>
+                <input type="date" name="end_date" class="form-control-lg"
+                       value="<?php echo e($_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['end_date'] ?? '') : ($class['end_date'] ?? '')); ?>">
+                <p class="muted-text">Leave the end date blank for an ongoing class.</p>
 
                 <h3>Weekly Sessions</h3>
 
@@ -259,10 +312,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <select name="fee_type" required class="form-control">
                     <?php
                     $selectedFeeType = $_SERVER['REQUEST_METHOD'] === 'POST' ? ($_POST['fee_type'] ?? '') : $class['fee_type'];
-                    foreach (['DAILY','WEEKLY','MONTHLY'] as $ft):
+                    foreach (fee_type_options() as $ftValue => $ftLabel):
                     ?>
-                        <option value="<?php echo $ft; ?>" <?php echo $selectedFeeType === $ft ? 'selected' : ''; ?>>
-                            <?php echo ucfirst(strtolower($ft)); ?>
+                        <option value="<?php echo $ftValue; ?>" <?php echo $selectedFeeType === $ftValue ? 'selected' : ''; ?>>
+                            <?php echo e($ftLabel); ?>
                         </option>
                     <?php endforeach; ?>
                 </select>

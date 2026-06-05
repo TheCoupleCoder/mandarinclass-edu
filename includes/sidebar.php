@@ -1,6 +1,18 @@
 <?php
 $currentRole = current_user_role();
 $currentPage = basename($_SERVER['PHP_SELF']);
+
+/**
+ * Returns 'active' when the current request path contains $needle.
+ * Path-substring match so it ignores any base-path prefix (e.g. /portal)
+ * and highlights the menu item for every page within a module folder.
+ */
+if (!function_exists('nav_active')) {
+    function nav_active(string $needle): string
+    {
+        return strpos($_SERVER['PHP_SELF'] ?? '', $needle) !== false ? 'active' : '';
+    }
+}
 ?>
 
 <button class="sidebar-toggle" id="sidebarToggle" aria-label="Open menu">
@@ -19,64 +31,74 @@ $currentPage = basename($_SERVER['PHP_SELF']);
 
     <ul class="sidebar-menu">
         <?php if ($currentRole === ROLE_SUPER_ADMIN || $currentRole === ROLE_ADMIN): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php" class="<?php echo nav_active('/modules/admin/dashboard.php'); ?>">Dashboard</a></li>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_users')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php">Users</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php" class="<?php echo nav_active('/modules/admin/users/'); ?>">Users</a></li>
             <?php endif; ?>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_teachers')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/teachers/index.php">Teachers</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/teachers/index.php" class="<?php echo nav_active('/modules/admin/teachers/'); ?>">Teachers</a></li>
             <?php endif; ?>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_students')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php">Students</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php" class="<?php echo nav_active('/modules/admin/students/'); ?>">Students</a></li>
             <?php endif; ?>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_branches')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/branches/index.php">Branches</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/branches/index.php" class="<?php echo nav_active('/modules/admin/branches/'); ?>">Branches</a></li>
             <?php endif; ?>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_classes')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php">Classes</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php" class="<?php echo nav_active('/modules/admin/classes/'); ?>">Classes</a></li>
+            <?php endif; ?>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_online_classes')): ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/online-classes/index.php" class="<?php echo nav_active('/modules/admin/online-classes/'); ?>">Online Classes</a></li>
             <?php endif; ?>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_attendance')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">Attendance</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="<?php echo nav_active('/modules/admin/attendance/'); ?>">Attendance</a></li>
             <?php endif; ?>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_billing')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/billing/index.php">Billing</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/billing/index.php" class="<?php echo nav_active('/modules/admin/billing/'); ?>">Billing</a></li>
             <?php endif; ?>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_reports')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/reports/index.php">Reports</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/reports/index.php" class="<?php echo nav_active('/modules/admin/reports/'); ?>">Reports</a></li>
             <?php endif; ?>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_audit')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/audit/index.php">Audit Logs</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/audit/index.php" class="<?php echo nav_active('/modules/admin/audit/'); ?>">Audit Logs</a></li>
             <?php endif; ?>
 
             <?php if ($currentRole === ROLE_SUPER_ADMIN): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/backup/index.php">Backup</a></li>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/features/index.php" class="<?php echo $currentPage === 'index.php' && strpos($_SERVER['PHP_SELF'], 'features') !== false ? 'active' : ''; ?>">Feature Flags</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/backup/index.php" class="<?php echo nav_active('/modules/admin/backup/'); ?>">Backup</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/features/index.php" class="<?php echo nav_active('/modules/admin/features/'); ?>">Feature Flags</a></li>
             <?php endif; ?>
 
         <?php elseif ($currentRole === ROLE_TEACHER): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
-            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php">My Classes</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/dashboard.php" class="<?php echo nav_active('/modules/teacher/dashboard.php'); ?>">Dashboard</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php" class="<?php echo nav_active('/modules/teacher/classes/'); ?>">My Classes</a></li>
+            <?php if (is_feature_enabled('module_online_classes')): ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/availability/index.php" class="<?php echo nav_active('/modules/teacher/availability/'); ?>">My Availability</a></li>
+            <?php endif; ?>
             <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_attendance')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">Attendance</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="<?php echo nav_active('/modules/admin/attendance/'); ?>">Attendance</a></li>
             <?php endif; ?>
 
         <?php elseif ($currentRole === ROLE_STUDENT): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/student/dashboard.php" class="<?php echo $currentPage === 'dashboard.php' ? 'active' : ''; ?>">Dashboard</a></li>
-            <li><a href="#">My Classes</a></li>
-            <li><a href="#">Payment History</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/student/dashboard.php" class="<?php echo nav_active('/modules/student/dashboard.php'); ?>">Dashboard</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/student/classes/index.php" class="<?php echo nav_active('/modules/student/classes/'); ?>">My Classes</a></li>
+            <?php if (is_feature_enabled('module_online_classes')): ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/student/online-classes/index.php" class="<?php echo nav_active('/modules/student/online-classes/'); ?>">Online Classes</a></li>
+            <?php endif; ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/student/payments/index.php" class="<?php echo nav_active('/modules/student/payments/'); ?>">Payment History</a></li>
         <?php endif; ?>
 
-        <li><a href="<?php echo BASE_URL; ?>/modules/account/profile.php">My Profile</a></li>
-        <li><a href="<?php echo BASE_URL; ?>/modules/account/change-password.php">Change Password</a></li>
+        <li><a href="<?php echo BASE_URL; ?>/modules/account/profile.php" class="<?php echo nav_active('/modules/account/profile.php'); ?>">My Profile</a></li>
+        <li><a href="<?php echo BASE_URL; ?>/modules/account/change-password.php" class="<?php echo nav_active('/modules/account/change-password.php'); ?>">Change Password</a></li>
         <li><a href="<?php echo BASE_URL; ?>/logout.php">Logout</a></li>
     </ul>
 </aside>

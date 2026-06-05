@@ -41,4 +41,38 @@ $cssVersion = @filemtime(__DIR__ . '/../assets/css/style.css') ?: time();
 </head>
 <body>
 
+<?php if (!empty($_SESSION['impersonator_id'])): ?>
+<div style="position:fixed;left:0;right:0;bottom:0;z-index:9999;background:#7a3a12;color:#fff;
+            padding:8px 14px;display:flex;flex-wrap:wrap;align-items:center;gap:10px;
+            font-size:14px;box-shadow:0 -2px 10px rgba(0,0,0,.25);">
+    <span>
+        Signed in as <strong><?php echo e($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'User'); ?></strong>
+        (<?php echo e($_SESSION['role'] ?? ''); ?>) —
+        impersonated by <?php echo e($_SESSION['impersonator_name'] ?? 'Super Admin'); ?>.
+    </span>
+    <?php if (!empty($_GET['imp_error'])): ?>
+        <span style="background:#fff;color:#b00020;padding:2px 8px;border-radius:4px;">
+            <?php echo e($_GET['imp_error']); ?>
+        </span>
+    <?php endif; ?>
+    <form method="post" action="<?php echo BASE_URL; ?>/modules/admin/impersonate.php"
+          style="display:flex;gap:6px;align-items:center;margin:0;">
+        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+        <input type="hidden" name="action" value="start">
+        <input type="text" name="username" placeholder="Switch to username…" required
+               style="padding:4px 8px;border-radius:4px;border:none;font-size:13px;">
+        <input type="password" name="confirm_password" placeholder="Super admin password" required autocomplete="off"
+               style="padding:4px 8px;border-radius:4px;border:none;font-size:13px;">
+        <button type="submit" style="padding:4px 10px;border:none;border-radius:4px;cursor:pointer;background:#102a43;color:#fff;">Switch</button>
+    </form>
+    <form method="post" action="<?php echo BASE_URL; ?>/modules/admin/impersonate.php" style="margin:0;">
+        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+        <input type="hidden" name="action" value="stop">
+        <button type="submit" style="padding:4px 10px;border:none;border-radius:4px;cursor:pointer;background:#fff;color:#7a3a12;font-weight:600;">
+            Return to Super Admin
+        </button>
+    </form>
+</div>
+<?php endif; ?>
+
 <div class="app-wrapper">

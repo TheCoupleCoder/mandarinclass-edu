@@ -12,10 +12,12 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_fee_type_options($pdo); // DDL — outside any transaction
+
 $id = (int)($_GET['id'] ?? 0);
 
 $stmt = $pdo->prepare("
-    SELECT 
+    SELECT
         scp.*,
         s.student_code,
         u.full_name AS student_name,
@@ -49,7 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Billing period is required.';
     } elseif ($periodStart > $periodEnd) {
         $error = 'Billing period end must be after start date.';
-    } elseif (!in_array($feeType, ['DAILY', 'WEEKLY', 'MONTHLY'])) {
+    } elseif (!is_valid_fee_type($feeType)) {
         $error = 'Invalid fee type.';
     } elseif ($amountDue < 0) {
         $error = 'Amount due cannot be negative.';
@@ -133,9 +135,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Fee Type *</label>
                 <select name="fee_type" required class="form-control">
-                    <?php foreach (['DAILY', 'WEEKLY', 'MONTHLY'] as $type): ?>
-                        <option value="<?php echo $type; ?>" <?php echo $payment['fee_type'] === $type ? 'selected' : ''; ?>>
-                            <?php echo $type; ?>
+                    <?php foreach (fee_type_options() as $ftValue => $ftLabel): ?>
+                        <option value="<?php echo $ftValue; ?>" <?php echo $payment['fee_type'] === $ftValue ? 'selected' : ''; ?>>
+                            <?php echo e($ftLabel); ?>
                         </option>
                     <?php endforeach; ?>
                 </select>

@@ -151,6 +151,58 @@ function require_feature(string $key): void
 }
 
 /* =========================
+   Tuition fee types
+========================= */
+
+/** Available class fee types as value => display label. */
+function fee_type_options(): array
+{
+    return [
+        'DAILY'    => 'Daily',
+        'WEEKLY'   => 'Weekly',
+        'MONTHLY'  => 'Monthly',
+        'ONE_TIME' => 'One-time',
+    ];
+}
+
+/** Human-friendly label for a stored fee_type value. */
+function fee_type_label(?string $value): string
+{
+    return fee_type_options()[$value] ?? (string)$value;
+}
+
+/** True if the submitted fee type is one we accept. */
+function is_valid_fee_type(?string $value): bool
+{
+    return $value !== null && array_key_exists($value, fee_type_options());
+}
+
+/**
+ * Widens the fee_type ENUM on `classes` and `student_class_payments` to
+ * include 'ONE_TIME' if it isn't there yet. Idempotent and portable.
+ */
+function ensure_fee_type_options(PDO $pdo): void
+{
+    $needsWiden = function (string $table) use ($pdo): bool {
+        $type = $pdo->query("
+            SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = '$table' AND COLUMN_NAME = 'fee_type'
+        ")->fetchColumn();
+        return $type !== false && stripos($type, "'ONE_TIME'") === false;
+    };
+
+    // Preserve each column's existing nullability/default.
+    if ($needsWiden('classes')) {
+        $pdo->exec("ALTER TABLE classes
+            MODIFY fee_type ENUM('DAILY','WEEKLY','MONTHLY','ONE_TIME') NULL DEFAULT 'MONTHLY'");
+    }
+    if ($needsWiden('student_class_payments')) {
+        $pdo->exec("ALTER TABLE student_class_payments
+            MODIFY fee_type ENUM('DAILY','WEEKLY','MONTHLY','ONE_TIME') NOT NULL");
+    }
+}
+
+/* =========================
    Profile picture (avatar) helpers
 ========================= */
 
@@ -315,4 +367,163 @@ function get_enrollment_history(PDO $pdo, int $studentId): array
     } catch (Exception $e) {
         return [];
     }
+}
+
+/* =========================
+   Online Classes
+   An online class is a normal `classes` row flagged is_online = 1, with a
+   per-class seat `capacity` and (later) a Zoom meeting link. Its weekly
+   sessions live in `class_sessions` and students self-enrol via
+   `student_classes` — so attendance, enrollment history, and billing all
+   reuse the in-person class pipeline. Seats used = COUNT(student_classes).
+========================= */
+
+/**
+ * Adds the app-managed extra columns to `classes` if they don't exist yet:
+ * the online-class fields (is_online, capacity, subject, meeting_*) and the
+ * class run dates (start_date, optional end_date). Idempotent and portable
+ * across MySQL/MariaDB (information_schema check rather than ADD COLUMN IF
+ * NOT EXISTS, which MySQL 8 lacks).
+ */
+function ensure_online_class_columns(PDO $pdo): void
+{
+    $existing = $pdo->query("
+        SELECT LOWER(COLUMN_NAME)
+        FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes'
+    ")->fetchAll(PDO::FETCH_COLUMN);
+
+    $wanted = [
+        'is_online'        => "ADD COLUMN is_online TINYINT(1) NOT NULL DEFAULT 0",
+        'capacity'         => "ADD COLUMN capacity INT UNSIGNED NULL",
+        'subject'          => "ADD COLUMN subject VARCHAR(255) NULL",
+        'meeting_provider' => "ADD COLUMN meeting_provider VARCHAR(20) NULL",
+        'meeting_id'       => "ADD COLUMN meeting_id VARCHAR(255) NULL",
+        'meeting_link'     => "ADD COLUMN meeting_link VARCHAR(500) NULL",
+        'meeting_password' => "ADD COLUMN meeting_password VARCHAR(100) NULL",
+        'start_date'       => "ADD COLUMN start_date DATE NULL",
+        'end_date'         => "ADD COLUMN end_date DATE NULL",
+    ];
+
+    $clauses = [];
+    foreach ($wanted as $col => $clause) {
+        if (!in_array($col, $existing, true)) {
+            $clauses[] = $clause;
+        }
+    }
+
+    if (!empty($clauses)) {
+        $pdo->exec("ALTER TABLE classes " . implode(', ', $clauses));
+    }
+}
+
+/**
+ * Renders a class run period for display. A missing end date means the class
+ * is ongoing (open-ended) until the teacher sets one or closes the class.
+ */
+function class_period_label(?string $start, ?string $end): string
+{
+    $hasStart = !empty($start) && $start !== '0000-00-00';
+    $hasEnd   = !empty($end)   && $end   !== '0000-00-00';
+
+    if (!$hasStart && !$hasEnd) {
+        return '—';
+    }
+
+    return ($hasStart ? $start : '—') . ' → ' . ($hasEnd ? $end : 'Ongoing');
+}
+
+/**
+ * Validates the submitted class start/end dates. Start is required; end is
+ * optional (blank = ongoing) but, when given, must not precede the start.
+ * Returns an error message, or '' when valid.
+ */
+function class_dates_error(string $start, string $end): string
+{
+    if ($start === '') {
+        return 'Please set a class start date.';
+    }
+    if ($end !== '' && $end < $start) {
+        return 'Class end date cannot be before the start date.';
+    }
+    return '';
+}
+
+/* =========================
+   Auto-generated member codes (e.g. S001, T001)
+========================= */
+
+/**
+ * Returns the next sequential code such as S001 / T001. Finds the highest
+ * existing numeric suffix for codes matching PREFIX + digits, increments it,
+ * and double-checks the result is free before returning. $table, $column and
+ * $prefix are caller-supplied literals (never user input).
+ */
+function generate_sequential_code(PDO $pdo, string $table, string $column, string $prefix, int $pad = 3): string
+{
+    $start = strlen($prefix) + 1;
+
+    $maxStmt = $pdo->prepare("
+        SELECT COALESCE(MAX(CAST(SUBSTRING($column, $start) AS UNSIGNED)), 0)
+        FROM $table
+        WHERE $column REGEXP :pattern
+    ");
+    $maxStmt->execute(['pattern' => '^' . $prefix . '[0-9]+$']);
+    $next = (int)$maxStmt->fetchColumn() + 1;
+
+    $checkStmt = $pdo->prepare("SELECT 1 FROM $table WHERE $column = :code LIMIT 1");
+    do {
+        $code = $prefix . str_pad((string)$next, $pad, '0', STR_PAD_LEFT);
+        $checkStmt->execute(['code' => $code]);
+        $taken = (bool)$checkStmt->fetchColumn();
+        $next++;
+    } while ($taken);
+
+    return $code;
+}
+
+/**
+ * Returns a clash description if enrolling the student into $classId would
+ * overlap one of their other active class sessions (in-person OR online —
+ * both live in class_sessions), else ''. Mirrors the admin enrollment check.
+ */
+function class_schedule_conflict(PDO $pdo, int $studentId, int $classId): string
+{
+    $targetStmt = $pdo->prepare("
+        SELECT day_of_week, start_time, end_time
+        FROM class_sessions
+        WHERE class_id = :class_id AND status = 'ACTIVE'
+    ");
+    $targetStmt->execute(['class_id' => $classId]);
+    $targetSessions = $targetStmt->fetchAll();
+
+    if (empty($targetSessions)) {
+        return '';
+    }
+
+    $otherStmt = $pdo->prepare("
+        SELECT c.class_name, cs.day_of_week, cs.start_time, cs.end_time
+        FROM student_classes sc
+        INNER JOIN classes c         ON sc.class_id = c.id
+        INNER JOIN class_sessions cs ON c.id = cs.class_id
+        WHERE sc.student_id = :student_id
+          AND sc.class_id  <> :class_id
+          AND c.status  = 'ACTIVE'
+          AND cs.status = 'ACTIVE'
+    ");
+    $otherStmt->execute(['student_id' => $studentId, 'class_id' => $classId]);
+    $otherSessions = $otherStmt->fetchAll();
+
+    foreach ($targetSessions as $t) {
+        foreach ($otherSessions as $o) {
+            if ($t['day_of_week'] === $o['day_of_week']
+                && $t['start_time'] < $o['end_time']
+                && $t['end_time']  > $o['start_time']) {
+                return 'Clashes with ' . $o['class_name'] . ' on ' . ucfirst(strtolower($o['day_of_week'])) .
+                       ' (' . substr($o['start_time'], 0, 5) . '-' . substr($o['end_time'], 0, 5) . ')';
+            }
+        }
+    }
+
+    return '';
 }

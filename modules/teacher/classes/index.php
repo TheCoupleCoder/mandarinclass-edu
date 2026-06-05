@@ -13,6 +13,8 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_online_class_columns($pdo); // DDL — outside any transaction
+
 $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
 $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
 $teacher = $teacherStmt->fetch();
@@ -31,6 +33,9 @@ $classesStmt = $pdo->prepare("
         c.fee_type,
         c.fee_amount,
         c.status,
+        c.is_online,
+        c.start_date,
+        c.end_date,
         b.branch_name,
         GROUP_CONCAT(
             CONCAT(cs.day_of_week, ' ', TIME_FORMAT(cs.start_time, '%H:%i'), '-', TIME_FORMAT(cs.end_time, '%H:%i'))
@@ -79,6 +84,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Class Name</th>
                         <th>Branch</th>
                         <th>Sessions</th>
+                        <th>Period</th>
                         <th>Fee</th>
                         <th style="text-align:center;">Students</th>
                         <th>Status</th>
@@ -88,21 +94,29 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($classes)): ?>
                         <tr>
-                            <td data-label="" colspan="8">No classes found. <a href="create.php">Create your first class.</a></td>
+                            <td data-label="" colspan="9">No classes found. <a href="create.php">Create your first class.</a></td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($classes as $class): ?>
                         <tr>
                             <td data-label="Code"><?php echo e($class['class_code']); ?></td>
-                            <td data-label="Class Name"><?php echo e($class['class_name']); ?></td>
+                            <td data-label="Class Name">
+                                <?php echo e($class['class_name']); ?>
+                                <?php if (!empty($class['is_online'])): ?>
+                                    <span class="pill pill-success">Online</span>
+                                <?php endif; ?>
+                            </td>
                             <td data-label="Branch"><?php echo e($class['branch_name']); ?></td>
                             <td data-label="Sessions" style="font-size:13px;">
                                 <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">—</span>'; ?>
                             </td>
+                            <td data-label="Period" style="font-size:13px;">
+                                <?php echo e(class_period_label($class['start_date'] ?? null, $class['end_date'] ?? null)); ?>
+                            </td>
                             <td data-label="Fee">
                                 RM<?php echo number_format((float)$class['fee_amount'], 2); ?><br>
-                                <small><?php echo e($class['fee_type']); ?></small>
+                                <small><?php echo e(fee_type_label($class['fee_type'])); ?></small>
                             </td>
                             <td data-label="Students" style="text-align:center;"><?php echo e($class['student_count']); ?></td>
                             <td data-label="Status">

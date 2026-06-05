@@ -12,6 +12,9 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_fee_type_options($pdo);     // DDL — outside any transaction
+ensure_online_class_columns($pdo); // DDL — outside any transaction
+
 $id = (int)($_GET['id'] ?? 0);
 
 $stmt = $pdo->prepare("SELECT * FROM classes WHERE id = :id LIMIT 1");
@@ -93,6 +96,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $feeType = $_POST['fee_type'] ?? 'MONTHLY';
     $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
     $status = $_POST['status'] ?? 'ACTIVE';
+    $startDate = trim($_POST['start_date'] ?? '');
+    $endDate = trim($_POST['end_date'] ?? '');
 
     $sessionDays = $_POST['session_day_of_week'] ?? [];
     $sessionStarts = $_POST['session_start_time'] ?? [];
@@ -102,10 +107,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($classCode === '' || $className === '' || $branchId <= 0) {
         $error = 'Please fill in class code, class name, and branch.';
-    } elseif (!in_array($feeType, ['DAILY', 'WEEKLY', 'MONTHLY'])) {
+    } elseif (!is_valid_fee_type($feeType)) {
         $error = 'Invalid fee type.';
     } elseif ($feeAmount < 0) {
         $error = 'Fee amount cannot be negative.';
+    } elseif (($dateError = class_dates_error($startDate, $endDate)) !== '') {
+        $error = $dateError;
     } elseif (empty($sessions)) {
         $error = 'Please add at least one class session.';
     } else {
@@ -144,6 +151,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     teacher_id = :teacher_id,
                     fee_type = :fee_type,
                     fee_amount = :fee_amount,
+                    start_date = :start_date,
+                    end_date = :end_date,
                     status = :status
                 WHERE id = :id
             ");
@@ -155,6 +164,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'teacher_id' => $teacherId,
                 'fee_type' => $feeType,
                 'fee_amount' => $feeAmount,
+                'start_date' => $startDate !== '' ? $startDate : null,
+                'end_date' => $endDate !== '' ? $endDate : null,
                 'status' => $status,
                 'id' => $id
             ]);
@@ -244,6 +255,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endforeach; ?>
                 </select>
 
+                <h3>Class Period</h3>
+
+                <label>Start Date *</label>
+                <input type="date" name="start_date" required class="form-control"
+                       value="<?php echo e($class['start_date'] ?? ''); ?>">
+
+                <label>End Date</label>
+                <input type="date" name="end_date" class="form-control-lg"
+                       value="<?php echo e($class['end_date'] ?? ''); ?>">
+                <p class="muted-text">Leave the end date blank for an ongoing class.</p>
+
                 <h3>Weekly Sessions</h3>
 
                 <div id="session-wrapper">
@@ -286,9 +308,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Fee Type *</label>
                 <select name="fee_type" required class="form-control">
-                    <option value="DAILY" <?php echo $class['fee_type'] === 'DAILY' ? 'selected' : ''; ?>>Daily</option>
-                    <option value="WEEKLY" <?php echo $class['fee_type'] === 'WEEKLY' ? 'selected' : ''; ?>>Weekly</option>
-                    <option value="MONTHLY" <?php echo $class['fee_type'] === 'MONTHLY' ? 'selected' : ''; ?>>Monthly</option>
+                    <?php foreach (fee_type_options() as $ftValue => $ftLabel): ?>
+                        <option value="<?php echo $ftValue; ?>" <?php echo $class['fee_type'] === $ftValue ? 'selected' : ''; ?>>
+                            <?php echo e($ftLabel); ?>
+                        </option>
+                    <?php endforeach; ?>
                 </select>
 
                 <label>Fee Amount (RM) *</label>

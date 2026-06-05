@@ -74,7 +74,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <div class="filter-form">
                 <h2>Teachers</h2>
-                <a href="create.php" class="primary-btn">
+                <a href="<?php echo BASE_URL; ?>/modules/admin/users/create.php?role=TEACHER" class="primary-btn">
                     + Add Teacher
                 </a>
             </div>
@@ -119,7 +119,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Status"><?php echo e($teacher['status']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
-                                    <a href="view.php?id=<?php echo e($teacher['id']); ?>">View</a>
+                                    <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?teacher_id=<?php echo e($teacher['id']); ?>">View</a>
                                     <a href="edit.php?id=<?php echo e($teacher['id']); ?>">Edit</a>
                                     <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this teacher status?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">

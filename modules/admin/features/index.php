@@ -38,6 +38,7 @@ $defaults = [
     ['module_backup',     'Database Backup',   'Download a full database backup.',                         'Admin Modules'],
     ['portal_teacher',    'Teacher Portal',    'Allow teachers to log in and access their dashboard.',      'Portals'],
     ['portal_student',    'Student Portal',    'Allow students to log in and access their dashboard.',      'Portals'],
+    ['module_online_classes', 'Online Classes', 'Teachers publish weekly availability; students book a recurring online slot.', 'Online Classes'],
 ];
 
 $insertStmt = $pdo->prepare("
@@ -124,7 +125,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card" style="margin-bottom:24px;">
             <h2 style="margin-bottom:4px;"><?php echo e($category); ?></h2>
             <p class="muted-text" style="margin-bottom:20px;">
-                <?php echo $category === 'Admin Modules' ? 'Control which admin modules are accessible to ADMIN-role users.' : 'Control which user portals are open for login and access.'; ?>
+                <?php
+                $categoryBlurbs = [
+                    'Admin Modules'  => 'Control which admin modules are accessible to ADMIN-role users.',
+                    'Portals'        => 'Control which user portals are open for login and access.',
+                    'Online Classes' => 'Control the online class booking feature for teachers and students.',
+                ];
+                echo $categoryBlurbs[$category] ?? '';
+                ?>
             </p>
 
             <div class="table-scroll">

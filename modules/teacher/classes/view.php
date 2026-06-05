@@ -13,6 +13,8 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_online_class_columns($pdo); // DDL — outside any transaction
+
 $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
 $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
 $teacher = $teacherStmt->fetch();
@@ -92,8 +94,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
             <div class="info-grid">
                 <div>
-                    <p><strong>Fee Type:</strong> <?php echo e($class['fee_type']); ?></p>
+                    <p><strong>Fee Type:</strong> <?php echo e(fee_type_label($class['fee_type'])); ?></p>
                     <p><strong>Fee Amount:</strong> RM<?php echo number_format((float)$class['fee_amount'], 2); ?></p>
+                    <p><strong>Period:</strong> <?php echo e(class_period_label($class['start_date'] ?? null, $class['end_date'] ?? null)); ?></p>
                 </div>
                 <div>
                     <p><strong>Total Students:</strong> <?php echo count($students); ?></p>

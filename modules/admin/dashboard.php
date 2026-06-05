@@ -133,6 +133,27 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             </div>
         </div>
 
+        <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+        <div class="content-card">
+            <h2>Login as User</h2>
+            <p class="muted-text">
+                Enter a username (or email) to sign in as that account for support. You can switch
+                between accounts and return to your own from the bar at the bottom of the screen.
+            </p>
+            <?php if (isset($_GET['imp_error'])): ?>
+                <div class="alert-error"><?php echo e($_GET['imp_error']); ?></div>
+            <?php endif; ?>
+            <form method="post" action="<?php echo BASE_URL; ?>/modules/admin/impersonate.php"
+                  style="display:flex;gap:8px;flex-wrap:wrap;max-width:560px;">
+                <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                <input type="hidden" name="action" value="start">
+                <input type="text" name="username" required placeholder="Username or email" class="form-control" style="flex:1;min-width:180px;">
+                <input type="password" name="confirm_password" required placeholder="Your password" autocomplete="off" class="form-control" style="flex:1;min-width:160px;">
+                <button type="submit" class="primary-btn">Login as</button>
+            </form>
+        </div>
+        <?php endif; ?>
+
         <div class="content-card">
             <div class="page-title-row">
                 <div>
