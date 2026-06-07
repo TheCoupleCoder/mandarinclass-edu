@@ -1574,6 +1574,19 @@ body.ui-contrast .muted-text { color: #333 !important; }
 .teacher-card .t-name { font-size: 19px; font-weight: 700; color: var(--text-main); font-family: 'Playfair Display', serif; }
 .teacher-card .t-spec { color: var(--primary); font-weight: 600; margin: 4px 0; }
 .teacher-card .t-meta { color: var(--text-muted); font-size: 14px; }
+.teacher-card { display: flex; flex-direction: column; }
+.teacher-card .t-bio { color: var(--text-body); font-size: 13px; margin: 10px 0 0; line-height: 1.55; }
+.teacher-card .t-online-label { font-size: 11px; color: var(--text-muted); text-transform: uppercase; letter-spacing: .5px; margin: 14px 0 6px; }
+.teacher-card .t-times { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.teacher-card .t-time { background: rgba(139,69,30,.08); border: 1px solid rgba(139,69,30,.15); color: #6e3415; border-radius: 999px; padding: 4px 10px; font-size: 12px; font-weight: 600; }
+.teacher-card .t-profile-btn { display: block; margin-top: auto; padding-top: 16px; }
+.teacher-card .t-profile-btn a { display: block; padding: 9px 14px; background: var(--primary); color: #fff !important; border-radius: 8px; font-weight: 600; font-size: 13px; text-decoration: none !important; }
+.teacher-card .t-profile-btn a:hover { background: #6e3415; }
+
+.branch-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 28px; justify-content: center; }
+.branch-tab { padding: 7px 18px; border-radius: 999px; font-size: 13px; font-weight: 600; text-decoration: none; border: 1.5px solid var(--border); color: var(--text-muted); transition: all .15s; }
+.branch-tab:hover { border-color: var(--primary-light); color: var(--primary); text-decoration: none; }
+.branch-tab.active { background: var(--primary); border-color: var(--primary); color: #fff !important; }
 
 .branch-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px; }
 .branch-item { background: var(--card-bg); border: 1px solid var(--border-light); border-radius: 12px; padding: 18px; }
