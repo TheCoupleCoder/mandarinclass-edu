@@ -10,57 +10,79 @@ require_feature('module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
 
-$db = new Database();
+$db  = new Database();
 $pdo = $db->connect();
 
-$search = trim($_GET['search'] ?? '');
-$status = $_GET['status'] ?? '';
+ensure_payment_proofs_table($pdo);
+$pendingProofs = (int)$pdo->query("SELECT COUNT(*) FROM payment_proofs WHERE status = 'PENDING'")->fetchColumn();
 
-$summaryStmt = $pdo->query("
-    SELECT
-        COUNT(*) AS total_records,
-        COALESCE(SUM(amount_due), 0) AS total_due,
-        COALESCE(SUM(amount_paid), 0) AS total_paid,
-        COALESCE(SUM(amount_due - amount_paid), 0) AS total_balance
-    FROM student_class_payments
-");
+// ── Filters ──────────────────────────────────────────────────────────────────
+$search  = trim($_GET['search']   ?? '');
+$status  = strtoupper(trim($_GET['status'] ?? ''));   // UNPAID|PARTIAL|PAID|WAIVED|OVERDUE
+$period  = trim($_GET['period']   ?? '');              // YYYY-MM
+$classId = (int)($_GET['class_id'] ?? 0);
 
-$summary = $summaryStmt->fetch();
+$today = date('Y-m-d');
 
+// ── Class list for filter dropdown ───────────────────────────────────────────
+$classList = $pdo->query("
+    SELECT c.id, c.class_name, c.class_code, b.branch_name
+    FROM classes c
+    INNER JOIN branches b ON c.branch_id = b.id
+    ORDER BY b.branch_name, c.class_name
+")->fetchAll();
+
+// ── Main query ───────────────────────────────────────────────────────────────
 $sql = "
-    SELECT 
-        scp.*,
+    SELECT
+        scp.id,
+        scp.student_id,
+        scp.class_id,
+        scp.billing_period_start,
+        scp.billing_period_end,
+        scp.fee_type,
+        scp.amount_due,
+        scp.amount_paid,
+        scp.payment_status,
+        scp.due_date,
         s.student_code,
         u.full_name AS student_name,
         c.class_code,
         c.class_name,
         b.branch_name
     FROM student_class_payments scp
-    INNER JOIN students s ON scp.student_id = s.id
-    INNER JOIN users u ON s.user_id = u.id
-    INNER JOIN classes c ON scp.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
+    INNER JOIN students s  ON scp.student_id = s.id
+    INNER JOIN users u     ON s.user_id      = u.id
+    INNER JOIN classes c   ON scp.class_id   = c.id
+    INNER JOIN branches b  ON c.branch_id    = b.id
     WHERE 1 = 1
 ";
 
 $params = [];
 
 if ($search !== '') {
-    $sql .= "
-        AND (
-            u.full_name LIKE :search
-            OR s.student_code LIKE :search
-            OR c.class_name LIKE :search
-            OR c.class_code LIKE :search
-            OR b.branch_name LIKE :search
-        )
-    ";
+    $sql .= " AND (u.full_name LIKE :search OR s.student_code LIKE :search
+                   OR c.class_name LIKE :search OR c.class_code LIKE :search
+                   OR b.branch_name LIKE :search) ";
     $params['search'] = '%' . $search . '%';
 }
 
-if ($status !== '') {
+if ($status === 'OVERDUE') {
+    $sql .= " AND scp.due_date < :today AND scp.payment_status IN ('UNPAID','PARTIAL') ";
+    $params['today'] = $today;
+} elseif ($status !== '') {
     $sql .= " AND scp.payment_status = :status ";
     $params['status'] = $status;
+}
+
+if ($period !== '') {
+    $sql .= " AND scp.billing_period_start LIKE :period ";
+    $params['period'] = $period . '%';
+}
+
+if ($classId > 0) {
+    $sql .= " AND scp.class_id = :class_id ";
+    $params['class_id'] = $classId;
 }
 
 $sql .= " ORDER BY scp.billing_period_start DESC, u.full_name ASC ";
@@ -68,6 +90,58 @@ $sql .= " ORDER BY scp.billing_period_start DESC, u.full_name ASC ";
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $payments = $stmt->fetchAll();
+
+// ── Compute filtered summary ──────────────────────────────────────────────────
+$totalRecords  = count($payments);
+$totalDue      = 0.0;
+$totalPaid     = 0.0;
+$totalOutstanding = 0.0;
+$overdueCount  = 0;
+
+foreach ($payments as $p) {
+    $totalDue  += (float)$p['amount_due'];
+    $totalPaid += (float)$p['amount_paid'];
+    if (in_array($p['payment_status'], ['UNPAID', 'PARTIAL'])) {
+        $totalOutstanding += (float)$p['amount_due'] - (float)$p['amount_paid'];
+        if (!empty($p['due_date']) && $p['due_date'] < $today) {
+            $overdueCount++;
+        }
+    }
+}
+
+$hasFilter = ($search !== '' || $status !== '' || $period !== '' || $classId > 0);
+
+// ── Helpers ───────────────────────────────────────────────────────────────────
+
+/**
+ * Returns "Jun 2026" for a full calendar month, otherwise "1 Jun – 30 Jun 2026".
+ */
+function friendly_period(string $start, string $end): string
+{
+    if (empty($start) || empty($end)) return e($start) . '–' . e($end);
+    $s    = new DateTime($start);
+    $e    = new DateTime($end);
+    $last = (new DateTime($start))->modify('last day of this month')->format('Y-m-d');
+    if ($s->format('d') === '01' && $end === $last) {
+        return $s->format('M Y');
+    }
+    if ($s->format('Y-m') === $e->format('Y-m')) {
+        return $s->format('j') . '–' . $e->format('j M Y');
+    }
+    return $s->format('j M Y') . ' – ' . $e->format('j M Y');
+}
+
+function status_pill(string $status): string
+{
+    $map = [
+        'UNPAID'  => ['pill-danger',  'Unpaid'],
+        'PARTIAL' => ['pill-warning', 'Partial'],
+        'PAID'    => ['pill-success', 'Paid'],
+        'WAIVED'  => ['pill-neutral', 'Waived'],
+    ];
+    [$cls, $label] = $map[$status] ?? ['pill-neutral', e($status)];
+    return '<span class="pill ' . $cls . '">' . $label . '</span>';
+}
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -82,125 +156,275 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
+
+        <!-- Summary cards (filtered) -->
         <div class="dashboard-grid">
             <div class="dashboard-card">
-                <h3>Total Records</h3>
-                <div class="number"><?php echo e($summary['total_records']); ?></div>
+                <h3><?php echo $hasFilter ? 'Records shown' : 'Total records'; ?></h3>
+                <div class="number"><?php echo $totalRecords; ?></div>
+                <?php if ($hasFilter): ?>
+                    <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">filtered</div>
+                <?php endif; ?>
             </div>
-
             <div class="dashboard-card">
-                <h3>Total Due</h3>
-                <div class="number">RM<?php echo number_format((float)$summary['total_due'], 2); ?></div>
+                <h3>Outstanding</h3>
+                <div class="number" style="color:<?php echo $totalOutstanding > 0 ? 'var(--danger)' : 'inherit'; ?>">
+                    RM<?php echo number_format($totalOutstanding, 2); ?>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">unpaid + partial</div>
             </div>
-
             <div class="dashboard-card">
-                <h3>Total Paid</h3>
-                <div class="number">RM<?php echo number_format((float)$summary['total_paid'], 2); ?></div>
+                <h3>Collected</h3>
+                <div class="number" style="color:var(--success);">
+                    RM<?php echo number_format($totalPaid, 2); ?>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">total paid</div>
             </div>
-
-            <div class="dashboard-card">
-                <h3>Total Balance</h3>
-                <div class="number">RM<?php echo number_format((float)$summary['total_balance'], 2); ?></div>
+            <div class="dashboard-card" style="<?php echo $overdueCount > 0 ? 'border-left:3px solid var(--danger);' : ''; ?>">
+                <h3>Overdue</h3>
+                <div class="number" style="<?php echo $overdueCount > 0 ? 'color:var(--danger);' : ''; ?>">
+                    <?php echo $overdueCount; ?>
+                </div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
+                    <?php if ($overdueCount > 0): ?>
+                        <a href="?status=OVERDUE" style="color:var(--danger);">View overdue →</a>
+                    <?php else: ?>
+                        all on time
+                    <?php endif; ?>
+                </div>
             </div>
         </div>
 
         <div class="content-card">
-            <div class="page-title-row">
+            <!-- Header row -->
+            <div class="page-title-row" style="margin-bottom:20px;">
                 <div>
-                    <h2>Class Payments</h2>
-                    <p class="muted-text">Generate, edit, waive, and track student class payment records.</p>
+                    <h2 style="margin:0 0 2px;">Class Payments</h2>
+                    <p class="muted-text" style="margin:0;">
+                        <?php echo $totalRecords; ?> record<?php echo $totalRecords === 1 ? '' : 's'; ?>
+                        <?php echo $hasFilter ? 'matching current filters' : 'total'; ?>
+                    </p>
                 </div>
-
-                <div>
+                <div style="display:flex;gap:8px;align-items:center;">
                     <a href="generate.php" class="primary-btn">+ Generate Billing</a>
-                    <a href="transactions.php" class="btn-dark ml-8">Transactions</a>
+                    <a href="proofs.php" class="btn-dark" style="position:relative;">
+                        Proof Submissions
+                        <?php if ($pendingProofs > 0): ?>
+                            <span style="position:absolute;top:-6px;right:-6px;background:var(--danger);color:#fff;border-radius:10px;padding:1px 6px;font-size:11px;font-weight:700;line-height:1.4;">
+                                <?php echo $pendingProofs; ?>
+                            </span>
+                        <?php endif; ?>
+                    </a>
+                    <a href="transactions.php" class="btn-dark">Transactions</a>
                 </div>
             </div>
 
-            <form method="get" class="filter-form">
-                <input
-                    type="text"
-                    name="search"
-                    placeholder="Search student, class, branch..."
-                    value="<?php echo e($search); ?>"
-                    class="filter-input"
-                >
+            <!-- Filters -->
+            <form method="get" id="filter-form">
+                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px;">
 
-                <select name="status" class="filter-input">
-                    <option value="">All Status</option>
-                    <?php foreach (['UNPAID', 'PARTIAL', 'PAID', 'WAIVED'] as $option): ?>
-                        <option value="<?php echo $option; ?>" <?php echo $status === $option ? 'selected' : ''; ?>>
-                            <?php echo $option; ?>
-                        </option>
-                    <?php endforeach; ?>
-                </select>
+                    <div style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:200px;">
+                        <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Search</label>
+                        <input type="text" name="search" placeholder="Student, class, branch…"
+                               value="<?php echo e($search); ?>"
+                               class="filter-input" style="height:40px;">
+                    </div>
 
-                <button type="submit" class="btn-dark">
-                    Filter
-                </button>
+                    <div style="display:flex;flex-direction:column;gap:4px;">
+                        <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Status</label>
+                        <select name="status" class="filter-input" style="height:40px;" id="status-filter">
+                            <option value="">All status</option>
+                            <?php foreach (['UNPAID' => 'Unpaid', 'PARTIAL' => 'Partial', 'PAID' => 'Paid', 'WAIVED' => 'Waived', 'OVERDUE' => '⚠ Overdue'] as $val => $label): ?>
+                                <option value="<?php echo $val; ?>" <?php echo $status === $val ? 'selected' : ''; ?>>
+                                    <?php echo $label; ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
+                    <div style="display:flex;flex-direction:column;gap:4px;">
+                        <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Period</label>
+                        <input type="month" name="period"
+                               value="<?php echo e($period); ?>"
+                               class="filter-input" style="height:40px;"
+                               id="period-filter">
+                    </div>
+
+                    <div style="display:flex;flex-direction:column;gap:4px;min-width:180px;">
+                        <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Class</label>
+                        <select name="class_id" class="filter-input" style="height:40px;" id="class-filter">
+                            <option value="">All classes</option>
+                            <?php
+                            $lastBranch = '';
+                            foreach ($classList as $cl):
+                                if ($cl['branch_name'] !== $lastBranch):
+                                    if ($lastBranch !== '') echo '</optgroup>';
+                                    echo '<optgroup label="' . e($cl['branch_name']) . '">';
+                                    $lastBranch = $cl['branch_name'];
+                                endif;
+                            ?>
+                                <option value="<?php echo e($cl['id']); ?>" <?php echo $classId === (int)$cl['id'] ? 'selected' : ''; ?>>
+                                    <?php echo e($cl['class_code']); ?> — <?php echo e($cl['class_name']); ?>
+                                </option>
+                            <?php endforeach; ?>
+                            <?php if ($lastBranch !== '') echo '</optgroup>'; ?>
+                        </select>
+                    </div>
+
+                    <div style="display:flex;gap:8px;align-items:flex-end;">
+                        <button type="submit" class="btn-dark" style="height:40px;padding:0 18px;">Filter</button>
+                        <?php if ($hasFilter): ?>
+                            <a href="index.php" class="btn-link" style="height:40px;display:flex;align-items:center;padding:0 12px;border:1.5px solid var(--border);border-radius:10px;font-size:13px;color:var(--text-muted);font-weight:500;">
+                                Clear ✕
+                            </a>
+                        <?php endif; ?>
+                    </div>
+
+                </div>
             </form>
 
+            <!-- Active filter chips -->
+            <?php if ($hasFilter): ?>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
+                    <?php if ($status !== ''): ?>
+                        <span style="background:var(--input-bg);border:1.5px solid var(--border);border-radius:20px;padding:3px 12px;font-size:12px;color:var(--text-body);">
+                            Status: <strong><?php echo $status === 'OVERDUE' ? 'Overdue' : ucfirst(strtolower($status)); ?></strong>
+                        </span>
+                    <?php endif; ?>
+                    <?php if ($period !== ''): ?>
+                        <?php $pd = DateTime::createFromFormat('Y-m', $period); ?>
+                        <span style="background:var(--input-bg);border:1.5px solid var(--border);border-radius:20px;padding:3px 12px;font-size:12px;color:var(--text-body);">
+                            Period: <strong><?php echo $pd ? $pd->format('M Y') : e($period); ?></strong>
+                        </span>
+                    <?php endif; ?>
+                    <?php if ($classId > 0): ?>
+                        <?php
+                        $activeClass = array_filter($classList, fn($c) => (int)$c['id'] === $classId);
+                        $activeClass = reset($activeClass);
+                        ?>
+                        <span style="background:var(--input-bg);border:1.5px solid var(--border);border-radius:20px;padding:3px 12px;font-size:12px;color:var(--text-body);">
+                            Class: <strong><?php echo $activeClass ? e($activeClass['class_name']) : 'ID ' . $classId; ?></strong>
+                        </span>
+                    <?php endif; ?>
+                    <?php if ($search !== ''): ?>
+                        <span style="background:var(--input-bg);border:1.5px solid var(--border);border-radius:20px;padding:3px 12px;font-size:12px;color:var(--text-body);">
+                            Search: <strong>"<?php echo e($search); ?>"</strong>
+                        </span>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+
+            <!-- Table -->
             <div class="table-scroll">
                 <table>
                     <thead>
                     <tr>
                         <th>Student</th>
                         <th>Class</th>
-                        <th>Branch</th>
                         <th>Period</th>
-                        <th>Due</th>
+                        <th>Amount Due</th>
                         <th>Paid</th>
                         <th>Balance</th>
                         <th>Status</th>
-                        <th>Action</th>
+                        <th>Actions</th>
                     </tr>
                     </thead>
-
                     <tbody>
                     <?php if (empty($payments)): ?>
                         <tr>
-                            <td data-label="" colspan="9">No billing records found.</td>
+                            <td colspan="8" style="text-align:center;padding:40px 20px;color:var(--text-muted);">
+                                <?php if ($hasFilter): ?>
+                                    No records match your filters. <a href="index.php">Clear filters</a>
+                                <?php else: ?>
+                                    No billing records yet. <a href="generate.php">Generate billing</a>
+                                <?php endif; ?>
+                            </td>
                         </tr>
                     <?php endif; ?>
 
-                    <?php foreach ($payments as $payment): ?>
-                        <?php
-                        $balance = (float)$payment['amount_due'] - (float)$payment['amount_paid'];
-                        ?>
-                        <tr>
+                    <?php foreach ($payments as $p):
+                        $balance   = (float)$p['amount_due'] - (float)$p['amount_paid'];
+                        $isSettled = in_array($p['payment_status'], ['PAID', 'WAIVED']);
+                        $isOverdue = !$isSettled && !empty($p['due_date']) && $p['due_date'] < $today;
+                        $rowStyle  = $isOverdue ? 'background:#fff8f8;' : '';
+                    ?>
+                        <tr style="<?php echo $rowStyle; ?>">
+
                             <td data-label="Student">
-                                <?php echo e($payment['student_name']); ?><br>
-                                <small><?php echo e($payment['student_code']); ?></small>
+                                <span style="font-weight:600;"><?php echo e($p['student_name']); ?></span><br>
+                                <small style="color:var(--text-muted);"><?php echo e($p['student_code']); ?></small>
                             </td>
+
                             <td data-label="Class">
-                                <?php echo e($payment['class_name']); ?><br>
-                                <small><?php echo e($payment['class_code']); ?></small>
+                                <?php echo e($p['class_name']); ?><br>
+                                <small style="color:var(--text-muted);"><?php echo e($p['branch_name']); ?></small>
                             </td>
-                            <td data-label="Branch"><?php echo e($payment['branch_name']); ?></td>
-                            <td data-label="Period">
-                                <?php echo e($payment['billing_period_start']); ?>
-                                to
-                                <?php echo e($payment['billing_period_end']); ?>
-                                <br>
-                                <small><?php echo e($payment['fee_type']); ?></small>
+
+                            <td data-label="Period" style="white-space:nowrap;">
+                                <?php echo friendly_period($p['billing_period_start'], $p['billing_period_end']); ?><br>
+                                <small style="color:var(--text-muted);"><?php echo e(fee_type_label($p['fee_type'])); ?></small>
                             </td>
-                            <td data-label="Due">RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
-                            <td data-label="Paid">RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></td>
-                            <td data-label="Balance">RM<?php echo number_format($balance, 2); ?></td>
-                            <td data-label="Status"><?php echo e($payment['payment_status']); ?></td>
-                            <td data-label="">
+
+                            <td data-label="Amount Due">
+                                RM<?php echo number_format((float)$p['amount_due'], 2); ?>
+                            </td>
+
+                            <td data-label="Paid">
+                                <?php if ((float)$p['amount_paid'] > 0): ?>
+                                    RM<?php echo number_format((float)$p['amount_paid'], 2); ?>
+                                <?php else: ?>
+                                    <span style="color:var(--text-muted);">—</span>
+                                <?php endif; ?>
+                            </td>
+
+                            <td data-label="Balance">
+                                <?php if ($isSettled): ?>
+                                    <span style="color:var(--text-muted);">—</span>
+                                <?php elseif ($balance > 0): ?>
+                                    <span style="font-weight:600;color:<?php echo $isOverdue ? 'var(--danger)' : 'inherit'; ?>">
+                                        RM<?php echo number_format($balance, 2); ?>
+                                    </span>
+                                <?php else: ?>
+                                    <span style="color:var(--text-muted);">—</span>
+                                <?php endif; ?>
+                            </td>
+
+                            <td data-label="Status">
+                                <?php echo status_pill($p['payment_status']); ?>
+                                <?php if ($isOverdue): ?>
+                                    <br><span style="font-size:11px;color:var(--danger);font-weight:600;margin-top:3px;display:inline-block;">
+                                        Overdue <?php echo !empty($p['due_date']) ? '· ' . date('j M', strtotime($p['due_date'])) : ''; ?>
+                                    </span>
+                                <?php elseif (!$isSettled && !empty($p['due_date'])): ?>
+                                    <br><small style="color:var(--text-muted);">Due <?php echo date('j M', strtotime($p['due_date'])); ?></small>
+                                <?php endif; ?>
+                            </td>
+
+                            <td data-label="" class="no-wrap">
                                 <div class="table-actions">
-                                    <a href="view.php?id=<?php echo e($payment['id']); ?>">View</a>
-                                    <a href="edit.php?id=<?php echo e($payment['id']); ?>">Edit</a>
-                                    <a href="record-payment.php?id=<?php echo e($payment['id']); ?>">Record</a>
+                                    <a href="view.php?id=<?php echo e($p['id']); ?>">View</a>
+                                    <a href="edit.php?id=<?php echo e($p['id']); ?>">Edit</a>
+                                    <?php if (!$isSettled): ?>
+                                        <a href="record-payment.php?id=<?php echo e($p['id']); ?>" style="color:var(--success);font-weight:700;">Record</a>
+                                    <?php endif; ?>
                                 </div>
                             </td>
+
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
+
         </div>
-    </div>
+    </div><!-- /.page-content -->
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
+
+<script>
+// Auto-submit on dropdown/month change
+['status-filter', 'period-filter', 'class-filter'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', () => document.getElementById('filter-form').submit());
+});
+</script>

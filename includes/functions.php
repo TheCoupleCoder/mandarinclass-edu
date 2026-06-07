@@ -527,3 +527,115 @@ function class_schedule_conflict(PDO $pdo, int $studentId, int $classId): string
 
     return '';
 }
+
+/* =========================
+   Payment Proofs
+   Students upload bank receipts / transfer screenshots. Admin reviews and
+   approves (which auto-records the transaction) or rejects with a reason.
+========================= */
+
+function ensure_payment_proofs_table(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS payment_proofs (
+            id                       INT AUTO_INCREMENT PRIMARY KEY,
+            student_class_payment_id INT          NOT NULL,
+            student_id               INT          NOT NULL,
+            filename                 VARCHAR(255) NOT NULL,
+            original_name            VARCHAR(255) NOT NULL,
+            amount                   DECIMAL(10,2) NOT NULL,
+            notes                    TEXT         NULL,
+            status  ENUM('PENDING','APPROVED','REJECTED') NOT NULL DEFAULT 'PENDING',
+            admin_notes              TEXT         NULL,
+            reviewed_by              INT          NULL,
+            reviewed_at              DATETIME     NULL,
+            uploaded_at              TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_pp_payment (student_class_payment_id),
+            INDEX idx_pp_student (student_id),
+            INDEX idx_pp_status  (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+}
+
+/** Absolute filesystem path to the payment proofs upload directory. */
+function payment_proof_upload_dir(): string
+{
+    return dirname(__DIR__) . '/uploads/payment_proofs';
+}
+
+/** Public URL for a saved proof file. */
+function payment_proof_url(string $filename): string
+{
+    return BASE_URL . '/uploads/payment_proofs/' . rawurlencode($filename);
+}
+
+/** Allowed MIME types and their canonical extensions. */
+function payment_proof_allowed_types(): array
+{
+    return [
+        'image/jpeg'      => 'jpg',
+        'image/png'       => 'png',
+        'image/webp'      => 'webp',
+        'application/pdf' => 'pdf',
+    ];
+}
+
+/**
+ * Validates and moves an uploaded proof file.
+ * Returns ['filename' => string, 'original_name' => string] on success,
+ * or throws RuntimeException on failure.
+ */
+function save_payment_proof_upload(array $file, int $studentId, int $paymentId): array
+{
+    if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK) {
+        $msgs = [
+            UPLOAD_ERR_INI_SIZE  => 'File exceeds server upload limit.',
+            UPLOAD_ERR_FORM_SIZE => 'File exceeds form size limit.',
+            UPLOAD_ERR_NO_FILE   => 'No file was uploaded.',
+            UPLOAD_ERR_PARTIAL   => 'File was only partially uploaded.',
+        ];
+        throw new RuntimeException($msgs[$file['error']] ?? 'Upload failed.');
+    }
+
+    $maxBytes = 5 * 1024 * 1024; // 5 MB
+    if ($file['size'] > $maxBytes) {
+        throw new RuntimeException('File is too large. Maximum size is 5 MB.');
+    }
+
+    $finfo    = new finfo(FILEINFO_MIME_TYPE);
+    $mimeType = $finfo->file($file['tmp_name']);
+    $allowed  = payment_proof_allowed_types();
+
+    if (!isset($allowed[$mimeType])) {
+        throw new RuntimeException('Only JPG, PNG, WebP, and PDF files are accepted.');
+    }
+
+    $ext      = $allowed[$mimeType];
+    $filename = 'proof_' . $studentId . '_' . $paymentId . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+    $destDir  = payment_proof_upload_dir();
+
+    if (!is_dir($destDir) && !mkdir($destDir, 0755, true)) {
+        throw new RuntimeException('Could not create upload directory.');
+    }
+
+    if (!move_uploaded_file($file['tmp_name'], $destDir . '/' . $filename)) {
+        throw new RuntimeException('Could not save uploaded file.');
+    }
+
+    return [
+        'filename'      => $filename,
+        'original_name' => basename($file['name']),
+    ];
+}
+
+/** Status pill HTML for a payment proof. */
+function proof_status_pill(string $status): string
+{
+    $map = [
+        'PENDING'  => ['pill-warning', 'Pending review'],
+        'APPROVED' => ['pill-success', 'Approved'],
+        'REJECTED' => ['pill-danger',  'Rejected'],
+    ];
+    [$cls, $label] = $map[$status] ?? ['pill-neutral', e($status)];
+    return '<span class="pill ' . $cls . '">' . $label . '</span>';
+}

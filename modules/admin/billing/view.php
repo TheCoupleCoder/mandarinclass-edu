@@ -183,7 +183,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Remarks"><?php echo e($transaction['remarks']); ?></td>
                             <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
                             <td data-label="">
-                                <form method="post" action="delete-transaction.php" onsubmit="return confirm('Delete this transaction (RM<?php echo number_format((float)$transaction[\'amount\'], 2); ?>)? The billing balance will be updated.');">
+                                <form method="post" action="delete-transaction.php" onsubmit="return confirm('Delete this transaction (RM<?php echo number_format((float)$transaction["amount"], 2); ?>)? The billing balance will be updated.');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                     <input type="hidden" name="transaction_id" value="<?php echo e($transaction['id']); ?>">
                                     <input type="hidden" name="billing_id" value="<?php echo e($payment['id']); ?>">
