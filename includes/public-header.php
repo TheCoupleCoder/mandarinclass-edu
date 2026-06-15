@@ -13,6 +13,12 @@ $publicLoggedIn = is_logged_in();
 $teachersUrl    = BASE_URL . '/modules/public/teachers.php';
 $waUrl          = 'https://wa.me/60166228057';
 ?>
+<?php
+// Force no-cache headers for development
+header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
+header("Pragma: no-cache");
+header("Expires: 0");
+?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -20,16 +26,27 @@ $waUrl          = 'https://wa.me/60166228057';
     <title><?php echo e($pageTitle); ?> | <?php echo APP_NAME; ?></title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="EDU Mandarin — Malaysia's trusted Mandarin language school since 2005. Qualified native teachers, HSK preparation, online and in-person classes.">
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+    <meta http-equiv="Pragma" content="no-cache">
+    <meta http-equiv="Expires" content="0">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/style.css?v=<?php echo $cssVersion; ?>">
+    <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/style.css?v=<?php echo $cssVersion; ?>&t=<?php echo time(); ?>">
 </head>
 <body class="public-body">
 
 <header class="pub-nav">
     <a class="pub-brand pub-secret-login-trigger" href="<?php echo $teachersUrl; ?>" onclick="return false;">EDU Mandarin (KL) 吉隆坡卓越汉语</a>
-    <nav class="pub-links pub-nav-wide">
+
+    <!-- Hamburger Menu Button (Mobile Only) -->
+    <button class="pub-hamburger" id="pubHamburger" aria-label="Toggle menu" aria-expanded="false">
+        <span></span>
+        <span></span>
+        <span></span>
+    </button>
+
+    <nav class="pub-links pub-nav-wide" id="pubNavMenu">
 
         <!-- Hidden Login Button (appears after 3 logo clicks) -->
         <a href="<?php echo BASE_URL; ?>/login.php" class="pub-login-btn pub-secret-login-btn" id="secretLoginBtn" style="display: none;">🔐 Login</a>
@@ -40,8 +57,9 @@ $waUrl          = 'https://wa.me/60166228057';
 
         <!-- 1. COURSES & CLASSES (Main Product - First) -->
         <div class="pub-nav-item pub-has-dropdown">
-            <a href="https://mandarinclass.my/v2/" target="_blank" class="pub-nav-main">Courses & Classes</a>
+            <button type="button" class="pub-nav-main">Courses & Classes</button>
             <div class="pub-nav-submenu">
+                <a href="https://mandarinclass.my/v2/" target="_blank">🎓 Main Courses Page</a>
                 <div class="pub-submenu-section">
                     <div class="pub-submenu-label">Center Based Classes</div>
                     <a href="https://mandarinclass.my/v2/courses-details/" target="_blank">🌟 Beginner (Adults & Children)</a>
@@ -64,8 +82,9 @@ $waUrl          = 'https://wa.me/60166228057';
 
         <!-- 2. HSK EXAM (Popular/Specialized Course) -->
         <div class="pub-nav-item pub-has-dropdown">
-            <a href="https://mandarinclass.my/v2/hsk/" target="_blank" class="pub-nav-main">HSK Exam</a>
+            <button type="button" class="pub-nav-main">HSK Exam</button>
             <div class="pub-nav-submenu">
+                <a href="https://mandarinclass.my/v2/hsk/" target="_blank">📖 HSK Main Page</a>
                 <a href="https://mandarinclass.my/v2/hsk/" target="_blank">🇬🇧 HSK (English Intro.)</a>
                 <a href="https://mandarinclass.my/v2/hskbm/" target="_blank">🇲🇾 HSK (Malay Version)</a>
                 <a href="https://mandarinclass.my/v2/hskmandarin/" target="_blank">🇨🇳 HSK (中文简介)</a>
@@ -74,8 +93,9 @@ $waUrl          = 'https://wa.me/60166228057';
 
         <!-- 3. E-LEARNING TOOLS (Study Support) -->
         <div class="pub-nav-item pub-has-dropdown">
-            <a href="https://mandarinclass.my/v2/e-flashcard/" target="_blank" class="pub-nav-main">E-Learning Tools</a>
+            <button type="button" class="pub-nav-main">E-Learning Tools</button>
             <div class="pub-nav-submenu">
+                <a href="https://mandarinclass.my/v2/e-flashcard/" target="_blank">📚 E-Learning Hub</a>
                 <div class="pub-submenu-section">
                     <div class="pub-submenu-label">Flashcard Tools</div>
                     <a href="https://mandarinclass.my/v2/e-flashcard/" target="_blank">🎯 E-Flashcard Portal</a>
@@ -96,8 +116,9 @@ $waUrl          = 'https://wa.me/60166228057';
 
         <!-- 6. MORE SERVICES (Additional Offerings) -->
         <div class="pub-nav-item pub-has-dropdown">
-            <a href="https://mandarinclass.my/v2/" target="_blank" class="pub-nav-main">More Services</a>
+            <button type="button" class="pub-nav-main">More Services</button>
             <div class="pub-nav-submenu">
+                <a href="https://mandarinclass.my/v2/" target="_blank">🌟 Services Hub</a>
                 <a href="https://mandarinclass.my/v2/translation/" target="_blank">🗣️ Translation & Interpretation</a>
                 <a href="https://mandarinclass.my/v2/english/" target="_blank">🇬🇧 English Courses</a>
             </div>
@@ -105,7 +126,7 @@ $waUrl          = 'https://wa.me/60166228057';
 
         <!-- 7. ABOUT / CONTACT (Learn About Us) -->
         <div class="pub-nav-item pub-has-dropdown">
-            <a href="https://mandarinclass.my/v2/" target="_blank" class="pub-nav-main">About / Contact</a>
+            <button type="button" class="pub-nav-main">About / Contact</button>
             <div class="pub-nav-submenu">
                 <a href="https://mandarinclass.my/v2/" target="_blank">🏢 Main Site</a>
                 <a href="https://mandarinclass.my/v2/about/" target="_blank">👥 Teachers' Profile</a>
@@ -119,7 +140,7 @@ $waUrl          = 'https://wa.me/60166228057';
 
         <!-- 8. WE'RE HIRING (Jobs - Last) -->
         <div class="pub-nav-item pub-has-dropdown">
-            <a href="https://mandarinclass.my/v2/job/" target="_blank" class="pub-nav-main">We're Hiring</a>
+            <button type="button" class="pub-nav-main">We're Hiring</button>
             <div class="pub-nav-submenu">
                 <a href="https://mandarinclass.my/v2/job/" target="_blank">💼 Job With Us</a>
                 <a href="https://mandarinclass.my/v2/partnership/" target="_blank">🤝 Partner / Private Tutor Application</a>
