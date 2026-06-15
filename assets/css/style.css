@@ -1525,17 +1525,78 @@ body.ui-contrast .muted-text { color: #333 !important; }
 .public-body { background: var(--page-bg); }
 
 .pub-nav {
-    display: flex; align-items: center; justify-content: space-between;
-    padding: 14px 28px; background: var(--sidebar-bg);
-    position: sticky; top: 0; z-index: 100; flex-wrap: wrap; gap: 12px;
+    display: flex; align-items: flex-start; justify-content: flex-start;
+    padding: 10px 28px; background: var(--sidebar-bg);
+    position: sticky; top: 0; z-index: 100; flex-wrap: wrap; gap: 0;
 }
-.pub-brand { color: #fff; font-family: 'Playfair Display', serif; font-size: 22px; font-weight: 700; }
-.pub-brand:hover { color: #fff; text-decoration: none; }
-.pub-links { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
-.pub-links a { color: #f3e3d6; font-weight: 600; }
-.pub-links a:hover { color: #fff; }
-.pub-login-btn { background: var(--primary-light); color: #fff !important; padding: 8px 16px; border-radius: 8px; }
+.pub-brand { color: #fff; font-family: 'Playfair Display', serif; font-size: 22px; font-weight: 700; flex-shrink: 0; margin-right: 20px; cursor: pointer; transition: opacity 0.2s ease; }
+.pub-brand:hover { color: #fff; text-decoration: none; opacity: 0.9; }
+.pub-brand.pub-secret-login-trigger { user-select: none; }
+.pub-brand.pub-secret-login-trigger.clicked { animation: logoPulse 0.3s ease; }
+
+@keyframes logoPulse {
+    0% { transform: scale(1); }
+    50% { transform: scale(1.05); }
+    100% { transform: scale(1); }
+}
+
+/* Secret Login Button */
+.pub-secret-login-btn {
+    animation: slideInLogin 0.4s ease forwards;
+    margin-left: auto !important;
+    margin-right: 0 !important;
+}
+
+@keyframes slideInLogin {
+    from {
+        opacity: 0;
+        transform: translateX(20px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+.pub-links { display: flex; gap: 0; align-items: center; flex-wrap: wrap; flex: 1; }
+.pub-links.pub-nav-wide { gap: 2px; }
+.pub-links a { color: #f3e3d6; font-weight: 600; font-size: 14px; display: block; white-space: nowrap; }
+.pub-links a:hover { color: #fff; text-decoration: none; }
+.pub-nav-main {
+    padding: 10px 14px; display: block; white-space: nowrap; transition: background 0.15s ease;
+    border-radius: 4px; color: #f3e3d6 !important; font-weight: 600 !important; text-decoration: none !important;
+}
+.pub-nav-main:hover { background: rgba(255, 255, 255, 0.1); color: #fff !important; }
+.pub-nav-cta { padding: 10px 14px; margin-left: 4px; }
+.pub-login-btn { background: var(--primary-light); color: #fff !important; padding: 8px 16px; border-radius: 8px; margin-left: 8px; flex-shrink: 0; margin-top: 0; }
 .pub-login-btn:hover { background: var(--primary); text-decoration: none; }
+
+/* Navigation Dropdown Items */
+.pub-nav-item {
+    position: relative; display: inline-block;
+}
+.pub-nav-item.pub-has-dropdown > .pub-nav-main::after {
+    content: ' ▼'; font-size: 11px; margin-left: 4px;
+}
+.pub-nav-submenu {
+    display: none; position: absolute; top: 100%; left: 0; background: #fff;
+    border: 1px solid var(--border-light); border-radius: 6px; box-shadow: 0 12px 32px rgba(44, 22, 13, 0.15);
+    min-width: 280px; max-height: 500px; overflow-y: auto; z-index: 1000; padding: 8px 0;
+}
+.pub-nav-item:hover .pub-nav-submenu,
+.pub-nav-item.active .pub-nav-submenu {
+    display: block !important;
+}
+.pub-nav-submenu a {
+    display: block; padding: 10px 16px; color: var(--text-body) !important; font-weight: 500;
+    text-decoration: none !important; transition: background 0.1s ease, color 0.1s ease; font-size: 14px;
+}
+.pub-nav-submenu a:hover { background: var(--input-bg); color: var(--primary) !important; }
+.pub-submenu-section { border-top: 1px solid var(--border-light); padding-top: 8px; margin-top: 8px; }
+.pub-submenu-section:first-child { border-top: none; padding-top: 0; margin-top: 0; }
+.pub-submenu-label {
+    padding: 8px 16px; font-weight: 700; color: var(--primary); font-size: 11px;
+    text-transform: uppercase; letter-spacing: 0.5px; display: block;
+}
 
 .pub-hero { background: linear-gradient(135deg, #4a1e0a, #8b451e); color: #fff; padding: 76px 24px; text-align: center; }
 .pub-hero h1 { font-family: 'Playfair Display', serif; font-size: 42px; margin: 0 0 14px; line-height: 1.15; }

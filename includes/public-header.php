@@ -28,16 +28,105 @@ $waUrl          = 'https://wa.me/60166228057';
 <body class="public-body">
 
 <header class="pub-nav">
-    <a class="pub-brand" href="<?php echo $teachersUrl; ?>">EDU Mandarin</a>
-    <nav class="pub-links">
-        <a href="<?php echo $teachersUrl; ?>#about">About</a>
-        <a href="<?php echo $teachersUrl; ?>#teachers">Our Teachers</a>
-        <a href="<?php echo $teachersUrl; ?>#branches">Branches</a>
-        <a href="<?php echo $waUrl; ?>" target="_blank" rel="noopener">WhatsApp</a>
-        <?php if ($publicLoggedIn): ?>
-            <a class="pub-login-btn" href="<?php echo BASE_URL; ?>/<?php echo dashboard_path_by_role(current_user_role()); ?>">My Dashboard</a>
-        <?php else: ?>
-            <a class="pub-login-btn" href="<?php echo BASE_URL; ?>/login.php">Login</a>
-        <?php endif; ?>
+    <a class="pub-brand pub-secret-login-trigger" href="<?php echo $teachersUrl; ?>" onclick="return false;">EDU Mandarin (KL) 吉隆坡卓越汉语</a>
+    <nav class="pub-links pub-nav-wide">
+
+        <!-- Hidden Login Button (appears after 3 logo clicks) -->
+        <a href="<?php echo BASE_URL; ?>/login.php" class="pub-login-btn pub-secret-login-btn" id="secretLoginBtn" style="display: none;">🔐 Login</a>
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+        <!-- V2 SITE NAVIGATION - Rearranged by Customer Journey -->
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+
+        <!-- 1. COURSES & CLASSES (Main Product - First) -->
+        <div class="pub-nav-item pub-has-dropdown">
+            <a href="https://mandarinclass.my/v2/" target="_blank" class="pub-nav-main">Courses & Classes</a>
+            <div class="pub-nav-submenu">
+                <div class="pub-submenu-section">
+                    <div class="pub-submenu-label">Center Based Classes</div>
+                    <a href="https://mandarinclass.my/v2/courses-details/" target="_blank">🌟 Beginner (Adults & Children)</a>
+                    <a href="https://mandarinclass.my/v2/coursedetailsbm/" target="_blank">🌟 Kelas Mandarin Untuk Semua</a>
+                    <a href="https://mandarinclass.my/v2/mandarininfo/" target="_blank">🌟 课程简介 (汉语版)</a>
+                    <a href="https://mandarinclass.my/v2/why-study-with-us/" target="_blank">✨ Why Study With Us?</a>
+                    <a href="https://mandarinclass.my/v2/i-want-to-join/" target="_blank">✍️ I want to join!</a>
+                </div>
+                <div class="pub-submenu-section">
+                    <div class="pub-submenu-label">Advanced Series</div>
+                    <a href="https://mandarinclass.my/v2/npcr-series-.../NPCR-Series/" target="_blank">📘 NPCR-Series</a>
+                    <a href="https://mandarinclass.my/v2/great-wall-chinese-series-.../Great-Wall-Chinese-Series/" target="_blank">🏯 Great-Wall Chinese Series</a>
+                </div>
+                <div class="pub-submenu-section">
+                    <div class="pub-submenu-label">Online Learning</div>
+                    <a href="https://mandarinclass.my/v2/distance-learning-solutions-2/" target="_blank">🎥 Online Classes</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- 2. HSK EXAM (Popular/Specialized Course) -->
+        <div class="pub-nav-item pub-has-dropdown">
+            <a href="https://mandarinclass.my/v2/hsk/" target="_blank" class="pub-nav-main">HSK Exam</a>
+            <div class="pub-nav-submenu">
+                <a href="https://mandarinclass.my/v2/hsk/" target="_blank">🇬🇧 HSK (English Intro.)</a>
+                <a href="https://mandarinclass.my/v2/hskbm/" target="_blank">🇲🇾 HSK (Malay Version)</a>
+                <a href="https://mandarinclass.my/v2/hskmandarin/" target="_blank">🇨🇳 HSK (中文简介)</a>
+            </div>
+        </div>
+
+        <!-- 3. E-LEARNING TOOLS (Study Support) -->
+        <div class="pub-nav-item pub-has-dropdown">
+            <a href="https://mandarinclass.my/v2/e-flashcard/" target="_blank" class="pub-nav-main">E-Learning Tools</a>
+            <div class="pub-nav-submenu">
+                <div class="pub-submenu-section">
+                    <div class="pub-submenu-label">Flashcard Tools</div>
+                    <a href="https://mandarinclass.my/v2/e-flashcard/" target="_blank">🎯 E-Flashcard Portal</a>
+                    <a href="https://mandarinclass.my/v2/pinyin-world/" target="_blank">🔤 Pinyin-World</a>
+                    <a href="https://mandarinclass.my/v2/e-flashcard/hsk-vocabulary-flashcards/" target="_blank">📚 HSK Vocabulary Flashcards</a>
+                    <a href="https://mandarinclass.my/v2/e-flashcard/generic-terms-一般词汇/" target="_blank">📖 Generic-Terms 一般词汇</a>
+                    <a href="https://mandarinclass.my/v2/great-wall-chinese-长城汉语-e-flash-card/" target="_blank">🏯 Great Wall Chinese E-Flashcard</a>
+                    <a href="https://mandarinclass.my/v2/e-flashcard/odonata-series-红蜻蜓系列-children-class/" target="_blank">🐝 Odonata-Series (Children)</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- 4. E-SHOP (Materials & Books) -->
+        <a href="https://mandarinclass.my/bookstorepagev2/" target="_blank" class="pub-nav-main">📚 E-Shop</a>
+
+        <!-- 5. INTERNATIONAL STUDENT (Special Programs) -->
+        <a href="https://mandarinclass.my/v2/internationalstudent/" target="_blank" class="pub-nav-main">🌍 International</a>
+
+        <!-- 6. MORE SERVICES (Additional Offerings) -->
+        <div class="pub-nav-item pub-has-dropdown">
+            <a href="https://mandarinclass.my/v2/" target="_blank" class="pub-nav-main">More Services</a>
+            <div class="pub-nav-submenu">
+                <a href="https://mandarinclass.my/v2/translation/" target="_blank">🗣️ Translation & Interpretation</a>
+                <a href="https://mandarinclass.my/v2/english/" target="_blank">🇬🇧 English Courses</a>
+            </div>
+        </div>
+
+        <!-- 7. ABOUT / CONTACT (Learn About Us) -->
+        <div class="pub-nav-item pub-has-dropdown">
+            <a href="https://mandarinclass.my/v2/" target="_blank" class="pub-nav-main">About / Contact</a>
+            <div class="pub-nav-submenu">
+                <a href="https://mandarinclass.my/v2/" target="_blank">🏢 Main Site</a>
+                <a href="https://mandarinclass.my/v2/about/" target="_blank">👥 Teachers' Profile</a>
+                <a href="https://mandarinclass.my/v2/about/our-operational-hours/" target="_blank">⏰ Our Operational Hours</a>
+                <a href="https://mandarinclass.my/v2/about/our-location-map/" target="_blank">📍 Our Contact / Location Maps</a>
+                <a href="https://mandarinclass.my/v2/gallery/" target="_blank">🖼️ Our Gallery</a>
+                <a href="https://mandarinclass.my/v2/about/our-activity-gallery/" target="_blank">📸 Our Activity Gallery</a>
+                <a href="https://mandarinclass.my/v2/category/newsletter/" target="_blank">📰 Our Old Posts</a>
+            </div>
+        </div>
+
+        <!-- 8. WE'RE HIRING (Jobs - Last) -->
+        <div class="pub-nav-item pub-has-dropdown">
+            <a href="https://mandarinclass.my/v2/job/" target="_blank" class="pub-nav-main">We're Hiring</a>
+            <div class="pub-nav-submenu">
+                <a href="https://mandarinclass.my/v2/job/" target="_blank">💼 Job With Us</a>
+                <a href="https://mandarinclass.my/v2/partnership/" target="_blank">🤝 Partner / Private Tutor Application</a>
+            </div>
+        </div>
+
+        <!-- ═══════════════════════════════════════════════════════════════ -->
+
     </nav>
 </header>
