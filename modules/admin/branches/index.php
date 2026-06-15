@@ -115,7 +115,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $branch['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
-                                    <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                                    <?php if (can('delete', 'module_branches')): ?>
                                     <form method="post" action="delete.php" style="display:contents;" onsubmit="return confirm('Permanently delete this branch? This cannot be undone.');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                         <input type="hidden" name="id" value="<?php echo e($branch['id']); ?>">

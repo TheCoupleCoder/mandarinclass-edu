@@ -54,10 +54,50 @@ foreach ($defaults as [$key, $label, $desc, $cat]) {
     ]);
 }
 
+// Permission matrix: create + seed the role_permissions table on first run.
+ensure_role_permissions_table($pdo);
+
 $error   = '';
 $success = '';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_permissions') {
+    // ── Save a single role's full CRUD matrix ─────────────────────────────────
+    $role = $_POST['role'] ?? '';
+
+    if (!in_array($role, permission_roles(), true)) {
+        $error = 'Invalid role.';
+    } else {
+        $submitted = $_POST['perm'] ?? [];
+
+        $upsert = $pdo->prepare("
+            INSERT INTO role_permissions
+                (role, module_key, can_view, can_create, can_edit, can_delete)
+            VALUES (:role, :module_key, :can_view, :can_create, :can_edit, :can_delete)
+            ON DUPLICATE KEY UPDATE
+                can_view = VALUES(can_view), can_create = VALUES(can_create),
+                can_edit = VALUES(can_edit), can_delete = VALUES(can_delete)
+        ");
+
+        foreach (array_keys(permission_modules()) as $moduleKey) {
+            $bits = $submitted[$moduleKey] ?? [];
+            // Only store bits for actions the module actually supports.
+            $set = fn(string $a) => (isset($bits[$a]) && action_applies($moduleKey, $a)) ? 1 : 0;
+            $upsert->execute([
+                'role'       => $role,
+                'module_key' => $moduleKey,
+                'can_view'   => $set('view'),
+                'can_create' => $set('create'),
+                'can_edit'   => $set('edit'),
+                'can_delete' => $set('delete'),
+            ]);
+        }
+
+        audit_log('PERMISSIONS_UPDATE', 'FEATURES', 'Updated CRUD permissions for role: ' . $role);
+
+        $success = 'Permissions for ' . htmlspecialchars($role, ENT_QUOTES, 'UTF-8') . ' have been saved.';
+    }
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    // ── Toggle a single feature flag on/off ───────────────────────────────────
     $flagKey   = $_POST['flag_key'] ?? '';
     $newStatus = (int)($_POST['is_enabled'] ?? 0);
 
@@ -93,6 +133,17 @@ $grouped = [];
 foreach ($flags as $flag) {
     $grouped[$flag['category']][] = $flag;
 }
+
+// Saved permission matrix for rendering the editor (falls back to defaults).
+$permMap     = get_role_permissions();
+$permModules = permission_modules();
+$permActions = permission_actions();
+$roleLabels  = [
+    ROLE_ADMIN   => 'Admin',
+    ROLE_TEACHER => 'Teacher',
+    ROLE_STUDENT => 'Student',
+    ROLE_PARENT  => 'Parent',
+];
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -180,6 +231,115 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         </div>
         <?php endforeach; ?>
 
+        <!-- ── Role permissions matrix ────────────────────────────────────── -->
+        <div class="content-card" style="margin-bottom:24px;">
+            <h2 style="margin-bottom:4px;">Role Permissions</h2>
+            <p class="muted-text" style="margin-bottom:16px;">
+                Fine-tune what each role can do inside every module: <strong>View</strong>,
+                <strong>Create</strong>, <strong>Edit</strong> and <strong>Delete</strong>.
+                A role only gets an action when its module above is also enabled.
+                SUPER_ADMIN always has full access.
+            </p>
+
+            <div class="perm-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;">
+                <?php foreach (permission_roles() as $i => $role): ?>
+                    <button type="button"
+                            class="btn-sm perm-tab <?php echo $i === 0 ? 'perm-tab-active' : ''; ?>"
+                            data-role-tab="<?php echo e($role); ?>"
+                            style="<?php echo $i === 0 ? 'background:var(--text-body,#102a43);color:#fff;' : ''; ?>">
+                        <?php echo e($roleLabels[$role] ?? $role); ?>
+                    </button>
+                <?php endforeach; ?>
+            </div>
+
+            <?php foreach (permission_roles() as $i => $role): ?>
+                <div class="perm-panel" data-role-panel="<?php echo e($role); ?>"
+                     style="<?php echo $i === 0 ? '' : 'display:none;'; ?>">
+                    <form method="post">
+                        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                        <input type="hidden" name="action" value="save_permissions">
+                        <input type="hidden" name="role" value="<?php echo e($role); ?>">
+
+                        <div class="table-scroll">
+                            <table>
+                                <thead>
+                                <tr>
+                                    <th>Module</th>
+                                    <?php foreach ($permActions as $aKey => $aLabel): ?>
+                                        <th style="text-align:center;width:90px;"><?php echo e($aLabel); ?></th>
+                                    <?php endforeach; ?>
+                                </tr>
+                                </thead>
+                                <tbody>
+                                <?php foreach ($permModules as $moduleKey => $moduleLabel): ?>
+                                    <?php
+                                    $bits      = $permMap[$role][$moduleKey] ?? default_role_permission($role, $moduleKey);
+                                    $isEnabled = is_feature_enabled($moduleKey);
+                                    ?>
+                                    <tr>
+                                        <td style="font-weight:600;">
+                                            <?php echo e($moduleLabel); ?>
+                                            <?php if ($isEnabled): ?>
+                                                <span class="pill pill-success" style="margin-left:6px;font-weight:600;">Released</span>
+                                            <?php else: ?>
+                                                <span class="pill pill-danger" style="margin-left:6px;font-weight:600;">Hidden</span>
+                                            <?php endif; ?>
+                                        </td>
+                                        <?php foreach ($permActions as $aKey => $aLabel): ?>
+                                            <?php $applies = action_applies($moduleKey, $aKey); ?>
+                                            <td style="text-align:center;">
+                                                <?php if ($applies): ?>
+                                                    <input type="checkbox"
+                                                           name="perm[<?php echo e($moduleKey); ?>][<?php echo e($aKey); ?>]"
+                                                           value="1"
+                                                           <?php echo !empty($bits[$aKey]) ? 'checked' : ''; ?>
+                                                           aria-label="<?php echo e($moduleLabel . ' — ' . $aLabel); ?>">
+                                                <?php else: ?>
+                                                    <input type="checkbox" disabled
+                                                           title="Not applicable to this module"
+                                                           aria-label="<?php echo e($moduleLabel . ' — ' . $aLabel . ' (not applicable)'); ?>">
+                                                <?php endif; ?>
+                                            </td>
+                                        <?php endforeach; ?>
+                                    </tr>
+                                <?php endforeach; ?>
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div style="margin-top:16px;display:flex;gap:8px;align-items:center;">
+                            <button type="submit" class="primary-btn">Save <?php echo e($roleLabels[$role] ?? $role); ?> Permissions</button>
+                            <span class="muted-text" style="font-size:12px;">Saving applies only to this role's tab.</span>
+                        </div>
+                    </form>
+                </div>
+            <?php endforeach; ?>
+        </div>
+
     </div>
+
+<script>
+(function () {
+    var tabs = document.querySelectorAll('.perm-tab');
+    var panels = document.querySelectorAll('.perm-panel');
+
+    tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+            var role = tab.getAttribute('data-role-tab');
+
+            tabs.forEach(function (t) {
+                var on = t === tab;
+                t.classList.toggle('perm-tab-active', on);
+                t.style.background = on ? 'var(--text-body, #102a43)' : '';
+                t.style.color = on ? '#fff' : '';
+            });
+
+            panels.forEach(function (p) {
+                p.style.display = p.getAttribute('data-role-panel') === role ? '' : 'none';
+            });
+        });
+    });
+})();
+</script>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

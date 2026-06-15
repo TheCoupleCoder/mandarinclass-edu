@@ -267,13 +267,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
 
                 <label>Username *</label>
-                <input name="username" required class="form-control" value="<?php echo e($_POST['username'] ?? ''); ?>">
+                <input name="username" required class="form-control" autocomplete="off" value="<?php echo e($_POST['username'] ?? ''); ?>">
 
                 <label>Email *</label>
-                <input type="email" name="email" required class="form-control" value="<?php echo e($_POST['email'] ?? ''); ?>">
+                <input type="email" name="email" required class="form-control" autocomplete="off" value="<?php echo e($_POST['email'] ?? ''); ?>">
 
                 <label>Password *</label>
-                <input type="password" name="password" required class="form-control">
+                <input type="password" name="password" required class="form-control" autocomplete="new-password">
 
                 <h3>Personal Information</h3>
 

@@ -58,45 +58,34 @@ $totalClassesStmt->execute([
 
 $totalClasses = $totalClassesStmt->fetch()['total'] ?? 0;
 
-$outstandingStmt = $pdo->prepare("
-    SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS total
-    FROM student_class_payments
-    WHERE student_id = :student_id
-      AND payment_status IN ('UNPAID', 'PARTIAL')
-");
+$showBilling    = is_feature_enabled('module_billing');
+$showAttendance = is_feature_enabled('module_attendance');
 
-$outstandingStmt->execute([
-    'student_id' => $studentId
-]);
+$outstandingPayment = 0;
+if ($showBilling) {
+    $outstandingStmt = $pdo->prepare("
+        SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS total
+        FROM student_class_payments
+        WHERE student_id = :student_id
+          AND payment_status IN ('UNPAID', 'PARTIAL')
+    ");
+    $outstandingStmt->execute(['student_id' => $studentId]);
+    $outstandingPayment = $outstandingStmt->fetch()['total'] ?? 0;
+}
 
-$outstandingPayment = $outstandingStmt->fetch()['total'] ?? 0;
-
-$attendanceSummaryStmt = $pdo->prepare("
-    SELECT 
-        status,
-        COUNT(*) AS total
-    FROM attendance
-    WHERE student_id = :student_id
-    GROUP BY status
-");
-
-$attendanceSummaryStmt->execute([
-    'student_id' => $studentId
-]);
-
-$attendanceSummaryRaw = $attendanceSummaryStmt->fetchAll();
-
-$attendanceSummary = [
-    'PRESENT' => 0,
-    'ABSENT' => 0,
-    'LATE' => 0,
-    'MC' => 0,
-    'HOLIDAY' => 0
-];
-
-foreach ($attendanceSummaryRaw as $row) {
-    if (isset($attendanceSummary[$row['status']])) {
-        $attendanceSummary[$row['status']] = $row['total'];
+$attendanceSummary = ['PRESENT' => 0, 'ABSENT' => 0, 'LATE' => 0, 'MC' => 0, 'HOLIDAY' => 0];
+if ($showAttendance) {
+    $attendanceSummaryStmt = $pdo->prepare("
+        SELECT status, COUNT(*) AS total
+        FROM attendance
+        WHERE student_id = :student_id
+        GROUP BY status
+    ");
+    $attendanceSummaryStmt->execute(['student_id' => $studentId]);
+    foreach ($attendanceSummaryStmt->fetchAll() as $row) {
+        if (isset($attendanceSummary[$row['status']])) {
+            $attendanceSummary[$row['status']] = $row['total'];
+        }
     }
 }
 
@@ -171,50 +160,48 @@ foreach ($weeklySessions as $s) {
     }
 }
 
-$paymentsStmt = $pdo->prepare("
-    SELECT 
-        scp.*,
-        c.class_name,
-        c.class_code,
-        b.branch_name
-    FROM student_class_payments scp
-    INNER JOIN classes c ON scp.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
-    WHERE scp.student_id = :student_id
-      AND scp.payment_status IN ('UNPAID', 'PARTIAL')
-    ORDER BY scp.due_date ASC, scp.billing_period_start DESC
-    LIMIT 8
-");
+$outstandingPayments = [];
+if ($showBilling) {
+    $paymentsStmt = $pdo->prepare("
+        SELECT
+            scp.*,
+            c.class_name,
+            c.class_code,
+            b.branch_name
+        FROM student_class_payments scp
+        INNER JOIN classes c ON scp.class_id = c.id
+        INNER JOIN branches b ON c.branch_id = b.id
+        WHERE scp.student_id = :student_id
+          AND scp.payment_status IN ('UNPAID', 'PARTIAL')
+        ORDER BY scp.due_date ASC, scp.billing_period_start DESC
+        LIMIT 8
+    ");
+    $paymentsStmt->execute(['student_id' => $studentId]);
+    $outstandingPayments = $paymentsStmt->fetchAll();
+}
 
-$paymentsStmt->execute([
-    'student_id' => $studentId
-]);
-
-$outstandingPayments = $paymentsStmt->fetchAll();
-
-$recentAttendanceStmt = $pdo->prepare("
-    SELECT 
-        a.attendance_date,
-        a.status,
-        a.remarks,
-        c.class_name,
-        c.class_code,
-        cs.day_of_week,
-        cs.start_time,
-        cs.end_time
-    FROM attendance a
-    INNER JOIN classes c ON a.class_id = c.id
-    LEFT JOIN class_sessions cs ON a.class_session_id = cs.id
-    WHERE a.student_id = :student_id
-    ORDER BY a.attendance_date DESC, a.id DESC
-    LIMIT 10
-");
-
-$recentAttendanceStmt->execute([
-    'student_id' => $studentId
-]);
-
-$recentAttendance = $recentAttendanceStmt->fetchAll();
+$recentAttendance = [];
+if ($showAttendance) {
+    $recentAttendanceStmt = $pdo->prepare("
+        SELECT
+            a.attendance_date,
+            a.status,
+            a.remarks,
+            c.class_name,
+            c.class_code,
+            cs.day_of_week,
+            cs.start_time,
+            cs.end_time
+        FROM attendance a
+        INNER JOIN classes c ON a.class_id = c.id
+        LEFT JOIN class_sessions cs ON a.class_session_id = cs.id
+        WHERE a.student_id = :student_id
+        ORDER BY a.attendance_date DESC, a.id DESC
+        LIMIT 10
+    ");
+    $recentAttendanceStmt->execute(['student_id' => $studentId]);
+    $recentAttendance = $recentAttendanceStmt->fetchAll();
+}
 
 require_once __DIR__ . '/../../includes/sidebar.php';
 ?>
@@ -273,6 +260,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <?php endif; ?>
             </div>
 
+            <?php if ($showBilling): ?>
             <div class="highlight-card">
                 <h3>Amount Due</h3>
                 <div class="hl-main">RM<?php echo number_format((float)$outstandingPayment, 2); ?></div>
@@ -285,6 +273,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 </div>
                 <a href="<?php echo BASE_URL; ?>/modules/student/payments/index.php" class="btn-big">View Payments</a>
             </div>
+            <?php endif; ?>
         </div>
 
         <div class="dashboard-grid">
@@ -293,11 +282,14 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <div class="number"><?php echo e($totalClasses); ?></div>
             </div>
 
+            <?php if ($showBilling): ?>
             <div class="dashboard-card">
                 <h3>Outstanding Payment</h3>
                 <div class="number">RM<?php echo number_format((float)$outstandingPayment, 2); ?></div>
             </div>
+            <?php endif; ?>
 
+            <?php if ($showAttendance): ?>
             <div class="dashboard-card">
                 <h3>Present</h3>
                 <div class="number"><?php echo e($attendanceSummary['PRESENT']); ?></div>
@@ -309,6 +301,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <?php echo e((int)$attendanceSummary['ABSENT'] + (int)$attendanceSummary['LATE']); ?>
                 </div>
             </div>
+            <?php endif; ?>
         </div>
 
         <div class="content-card">
@@ -355,6 +348,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <?php endif; ?>
         </div>
 
+        <?php if ($showBilling): ?>
         <div class="content-card">
             <h2>Outstanding Payments</h2>
             <p class="muted-text">Unpaid or partially paid class fees.</p>
@@ -410,7 +404,9 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 </table>
             </div>
         </div>
+        <?php endif; ?>
 
+        <?php if ($showAttendance): ?>
         <div class="content-card">
             <h2>Recent Attendance</h2>
             <p class="muted-text">Your latest attendance records.</p>
@@ -459,6 +455,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 </table>
             </div>
         </div>
+        <?php endif; ?>
     </div>
 
 <?php require_once __DIR__ . '/../../includes/footer.php'; ?>

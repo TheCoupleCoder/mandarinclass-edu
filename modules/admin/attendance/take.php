@@ -10,6 +10,8 @@ if (
 ) {
     redirect('index.php');
 }
+require_feature('module_attendance');
+require_permission('create', 'module_attendance');
 
 require_once __DIR__ . '/../../../config/database.php';
 

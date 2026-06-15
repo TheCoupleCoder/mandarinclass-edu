@@ -33,43 +33,43 @@ if (!function_exists('nav_active')) {
         <?php if ($currentRole === ROLE_SUPER_ADMIN || $currentRole === ROLE_ADMIN): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php" class="<?php echo nav_active('/modules/admin/dashboard.php'); ?>">Dashboard</a></li>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_users')): ?>
+            <?php if (can('view', 'module_users')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php" class="<?php echo nav_active('/modules/admin/users/'); ?>">Users</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_teachers')): ?>
+            <?php if (can('view', 'module_teachers')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/teachers/index.php" class="<?php echo nav_active('/modules/admin/teachers/'); ?>">Teachers</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_students')): ?>
+            <?php if (can('view', 'module_students')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php" class="<?php echo nav_active('/modules/admin/students/'); ?>">Students</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_branches')): ?>
+            <?php if (can('view', 'module_branches')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/branches/index.php" class="<?php echo nav_active('/modules/admin/branches/'); ?>">Branches</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_classes')): ?>
+            <?php if (can('view', 'module_classes')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php" class="<?php echo nav_active('/modules/admin/classes/'); ?>">Classes</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_online_classes')): ?>
+            <?php if (can('view', 'module_online_classes')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/online-classes/index.php" class="<?php echo nav_active('/modules/admin/online-classes/'); ?>">Online Classes</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_attendance')): ?>
+            <?php if (can('view', 'module_attendance')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="<?php echo nav_active('/modules/admin/attendance/'); ?>">Attendance</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_billing')): ?>
+            <?php if (can('view', 'module_billing')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/billing/index.php" class="<?php echo nav_active('/modules/admin/billing/'); ?>">Billing</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_reports')): ?>
+            <?php if (can('view', 'module_reports')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/reports/index.php" class="<?php echo nav_active('/modules/admin/reports/'); ?>">Reports</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_audit')): ?>
+            <?php if (can('view', 'module_audit')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/audit/index.php" class="<?php echo nav_active('/modules/admin/audit/'); ?>">Audit Logs</a></li>
             <?php endif; ?>
 
@@ -80,21 +80,27 @@ if (!function_exists('nav_active')) {
 
         <?php elseif ($currentRole === ROLE_TEACHER): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/teacher/dashboard.php" class="<?php echo nav_active('/modules/teacher/dashboard.php'); ?>">Dashboard</a></li>
+            <?php if (can('view', 'module_classes')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php" class="<?php echo nav_active('/modules/teacher/classes/'); ?>">My Classes</a></li>
-            <?php if (is_feature_enabled('module_online_classes')): ?>
+            <?php endif; ?>
+            <?php if (can('view', 'module_online_classes')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/teacher/availability/index.php" class="<?php echo nav_active('/modules/teacher/availability/'); ?>">My Availability</a></li>
             <?php endif; ?>
-            <?php if ($currentRole === ROLE_SUPER_ADMIN || is_feature_enabled('module_attendance')): ?>
+            <?php if (can('view', 'module_attendance')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="<?php echo nav_active('/modules/admin/attendance/'); ?>">Attendance</a></li>
             <?php endif; ?>
 
         <?php elseif ($currentRole === ROLE_STUDENT): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/student/dashboard.php" class="<?php echo nav_active('/modules/student/dashboard.php'); ?>">Dashboard</a></li>
+            <?php if (can('view', 'module_classes')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/student/classes/index.php" class="<?php echo nav_active('/modules/student/classes/'); ?>">My Classes</a></li>
-            <?php if (is_feature_enabled('module_online_classes')): ?>
+            <?php endif; ?>
+            <?php if (can('view', 'module_online_classes')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/student/online-classes/index.php" class="<?php echo nav_active('/modules/student/online-classes/'); ?>">Online Classes</a></li>
             <?php endif; ?>
+            <?php if (can('view', 'module_billing')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/student/payments/index.php" class="<?php echo nav_active('/modules/student/payments/'); ?>">Payment History</a></li>
+            <?php endif; ?>
         <?php endif; ?>
 
         <li><a href="<?php echo BASE_URL; ?>/modules/account/profile.php" class="<?php echo nav_active('/modules/account/profile.php'); ?>">My Profile</a></li>

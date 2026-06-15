@@ -8,6 +8,7 @@ if (current_user_role() !== ROLE_STUDENT) {
 }
 require_feature('portal_student');
 require_feature('module_online_classes');
+require_permission('view', 'module_online_classes');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -74,7 +75,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <h2>My Weekly Online Classes</h2>
                     <p class="muted-text">Each class repeats every week. Use the same join link each session.</p>
                 </div>
+                <?php if (can('create', 'module_online_classes')): ?>
                 <a href="browse.php" class="primary-btn">+ Book a Class</a>
+                <?php endif; ?>
             </div>
 
             <div class="table-scroll">
@@ -121,12 +124,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <?php endif; ?>
                             </td>
                             <td data-label="" class="no-wrap">
+                                <?php if (can('edit', 'module_online_classes')): ?>
                                 <form method="post" action="cancel.php" style="display:inline;"
                                       onsubmit="return confirm('Cancel this weekly online class?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                     <input type="hidden" name="class_id" value="<?php echo e($class['id']); ?>">
                                     <button type="submit" class="btn-link action-danger">Cancel</button>
                                 </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>

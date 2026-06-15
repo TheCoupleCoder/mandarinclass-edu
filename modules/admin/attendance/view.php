@@ -10,6 +10,8 @@ if (
 ) {
     redirect('index.php');
 }
+require_feature('module_attendance');
+require_permission('view', 'module_attendance');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -159,7 +161,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Status</th>
                         <th>Remarks</th>
                         <th>Updated At</th>
-                        <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                        <?php if (can('delete', 'module_attendance')): ?>
                         <th>Action</th>
                         <?php endif; ?>
                     </tr>
@@ -167,7 +169,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td data-label="" colspan="<?php echo current_user_role() === ROLE_SUPER_ADMIN ? 6 : 5; ?>">
+                            <td data-label="" colspan="<?php echo can('delete', 'module_attendance') ? 6 : 5; ?>">
                                 No attendance records found for this period.
                             </td>
                         </tr>
@@ -188,7 +190,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             </td>
                             <td data-label="Remarks"><?php echo e($record['remarks']); ?></td>
                             <td data-label="Updated At"><?php echo e($record['updated_at'] ? substr($record['updated_at'], 0, 16) : '—'); ?></td>
-                            <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                            <?php if (can('delete', 'module_attendance')): ?>
                             <td data-label="">
                                 <form method="post" action="delete.php" onsubmit="return confirm('Delete this attendance record?');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">

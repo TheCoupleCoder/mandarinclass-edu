@@ -151,6 +151,337 @@ function require_feature(string $key): void
 }
 
 /* =========================
+   Role-based permissions (per module × per role × CRUD)
+   Layered on top of feature flags: a non-super role may perform an action only
+   if the module's feature flag is enabled AND the role holds that bit.
+   SUPER_ADMIN always bypasses both. Edited in Admin → Feature Flags.
+========================= */
+
+/** Modules that take part in the permission matrix: key => display label. */
+function permission_modules(): array
+{
+    return [
+        'module_users'          => 'User Management',
+        'module_teachers'       => 'Teacher Management',
+        'module_students'       => 'Student Management',
+        'module_branches'       => 'Branch Management',
+        'module_classes'        => 'Class Management',
+        'module_online_classes' => 'Online Classes',
+        'module_attendance'     => 'Attendance',
+        'module_billing'        => 'Billing',
+        'module_reports'        => 'Reports',
+        'module_audit'          => 'Audit Logs',
+        'module_backup'         => 'Database Backup',
+    ];
+}
+
+/** Roles the matrix can be edited for. SUPER_ADMIN is intentionally excluded. */
+function permission_roles(): array
+{
+    return [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
+}
+
+/** CRUD actions tracked per module: key => display label. */
+function permission_actions(): array
+{
+    return [
+        'view'   => 'View',
+        'create' => 'Create',
+        'edit'   => 'Edit',
+        'delete' => 'Delete',
+    ];
+}
+
+/**
+ * The actions that actually make sense for a given module. Defaults to the full
+ * CRUD set; read-only modules (Reports, Audit) and the Backup download expose
+ * only View. Actions outside this set are never granted and render disabled in
+ * the permissions UI.
+ */
+function module_applicable_actions(string $moduleKey): array
+{
+    $map = [
+        'module_reports'        => ['view'],
+        'module_audit'          => ['view'],
+        'module_backup'         => ['view'],
+        // Online classes are deactivated (edit), never hard-deleted from here —
+        // deletion happens through the Classes module.
+        'module_online_classes' => ['view', 'create', 'edit'],
+    ];
+
+    return $map[$moduleKey] ?? ['view', 'create', 'edit', 'delete'];
+}
+
+/** True if $action is meaningful for $moduleKey (see module_applicable_actions). */
+function action_applies(string $moduleKey, string $action): bool
+{
+    return in_array($action, module_applicable_actions($moduleKey), true);
+}
+
+/**
+ * Built-in default permission bits for a role/module, used before an admin has
+ * customised them. Preserves the system's current behaviour: ADMIN gets full
+ * access (view/create/edit/delete) to every module except super-admin-only
+ * Backup — non-applicable actions (e.g. delete on read-only or
+ * deactivate-only modules) are masked off below; TEACHER manages their own
+ * Classes (My Classes), works with Attendance, and views & toggles their
+ * Online Classes (availability); STUDENT/PARENT get nothing on these admin
+ * modules (they use their own portals).
+ */
+function default_role_permission(string $role, string $moduleKey): array
+{
+    $none = ['view' => false, 'create' => false, 'edit' => false, 'delete' => false];
+    $bits = $none;
+
+    if ($role === ROLE_ADMIN) {
+        $bits = $moduleKey === 'module_backup'
+            ? $none
+            : ['view' => true, 'create' => true, 'edit' => true, 'delete' => true];
+    } elseif ($role === ROLE_TEACHER) {
+        if ($moduleKey === 'module_classes') {
+            $bits = ['view' => true, 'create' => true, 'edit' => true, 'delete' => true];
+        } elseif ($moduleKey === 'module_attendance') {
+            $bits = ['view' => true, 'create' => true, 'edit' => true, 'delete' => false];
+        } elseif ($moduleKey === 'module_online_classes') {
+            $bits = ['view' => true, 'create' => false, 'edit' => true, 'delete' => false];
+        }
+    } elseif ($role === ROLE_STUDENT) {
+        // Student portal actions: view their classes; view/book(create)/cancel(edit)
+        // their online classes; view payments and upload proof(create).
+        if ($moduleKey === 'module_classes') {
+            $bits = ['view' => true, 'create' => false, 'edit' => false, 'delete' => false];
+        } elseif ($moduleKey === 'module_online_classes') {
+            $bits = ['view' => true, 'create' => true, 'edit' => true, 'delete' => false];
+        } elseif ($moduleKey === 'module_billing') {
+            $bits = ['view' => true, 'create' => true, 'edit' => false, 'delete' => false];
+        }
+    }
+
+    // Never grant an action the module doesn't actually support.
+    foreach (array_keys($bits) as $action) {
+        if (!action_applies($moduleKey, $action)) {
+            $bits[$action] = false;
+        }
+    }
+
+    return $bits;
+}
+
+/**
+ * Creates the role_permissions table if needed and seeds each role/module with
+ * the built-in defaults the first time only (INSERT IGNORE leaves any admin
+ * customisations untouched). Idempotent.
+ */
+function ensure_role_permissions_table(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS role_permissions (
+            id         INT AUTO_INCREMENT PRIMARY KEY,
+            role       VARCHAR(20)  NOT NULL,
+            module_key VARCHAR(100) NOT NULL,
+            can_view   TINYINT(1)   NOT NULL DEFAULT 0,
+            can_create TINYINT(1)   NOT NULL DEFAULT 0,
+            can_edit   TINYINT(1)   NOT NULL DEFAULT 0,
+            can_delete TINYINT(1)   NOT NULL DEFAULT 0,
+            updated_at TIMESTAMP    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_role_module (role, module_key)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $insert = $pdo->prepare("
+        INSERT IGNORE INTO role_permissions
+            (role, module_key, can_view, can_create, can_edit, can_delete)
+        VALUES (:role, :module_key, :can_view, :can_create, :can_edit, :can_delete)
+    ");
+
+    foreach (permission_roles() as $role) {
+        foreach (array_keys(permission_modules()) as $moduleKey) {
+            $d = default_role_permission($role, $moduleKey);
+            $insert->execute([
+                'role'       => $role,
+                'module_key' => $moduleKey,
+                'can_view'   => $d['view']   ? 1 : 0,
+                'can_create' => $d['create'] ? 1 : 0,
+                'can_edit'   => $d['edit']   ? 1 : 0,
+                'can_delete' => $d['delete'] ? 1 : 0,
+            ]);
+        }
+    }
+
+    reconcile_role_permission_defaults($pdo);
+}
+
+/**
+ * One-time, versioned upgrades that adjust *already-seeded* rows when a module
+ * is newly brought under permission control. Without this, a deployment seeded
+ * before a module was enforced keeps that module's row at all-zero and would
+ * lock the role out the moment enforcement is added. Guarded by a sentinel row
+ * (__meta__/seed_version) so each step runs exactly once and never clobbers an
+ * admin's later edits. Add a new block and bump $target to ship another step.
+ */
+function reconcile_role_permission_defaults(PDO $pdo): void
+{
+    $target = 4;
+
+    $current = $pdo->query("
+        SELECT can_view FROM role_permissions
+        WHERE role = '__meta__' AND module_key = 'seed_version' LIMIT 1
+    ")->fetchColumn();
+    $current = $current === false ? 0 : (int)$current;
+
+    if ($current >= $target) {
+        return;
+    }
+
+    // v1 — Teacher "My Classes" wired to module_classes. Grant the built-in
+    // teacher view/create/edit for that one row (it was seeded all-zero before
+    // Classes was enforced); leaves every other row, including admin
+    // customisations, untouched.
+    if ($current < 1) {
+        $pdo->prepare("
+            UPDATE role_permissions
+            SET can_view = 1, can_create = 1, can_edit = 1
+            WHERE role = :role AND module_key = 'module_classes'
+        ")->execute(['role' => ROLE_TEACHER]);
+    }
+
+    // v2 — Teachers may now delete their own classes (a delete.php endpoint was
+    // added). Grant the delete bit on module_classes for the teacher role.
+    if ($current < 2) {
+        $pdo->prepare("
+            UPDATE role_permissions
+            SET can_delete = 1
+            WHERE role = :role AND module_key = 'module_classes'
+        ")->execute(['role' => ROLE_TEACHER]);
+    }
+
+    // v3 — Admins may now delete in every module that supports deletion. Grant
+    // the delete bit for each admin row whose built-in default allows it.
+    if ($current < 3) {
+        $grant = $pdo->prepare("
+            UPDATE role_permissions
+            SET can_delete = 1
+            WHERE role = :role AND module_key = :mk
+        ");
+        foreach (array_keys(permission_modules()) as $moduleKey) {
+            if (default_role_permission(ROLE_ADMIN, $moduleKey)['delete']) {
+                $grant->execute(['role' => ROLE_ADMIN, 'mk' => $moduleKey]);
+            }
+        }
+    }
+
+    // v4 — Student portal wired to the matrix. Apply the built-in student
+    // defaults for the modules students use (they were seeded all-zero before
+    // the portal was enforced); leaves all other rows untouched.
+    if ($current < 4) {
+        $apply = $pdo->prepare("
+            UPDATE role_permissions
+            SET can_view = :v, can_create = :c, can_edit = :e, can_delete = :d
+            WHERE role = :role AND module_key = :mk
+        ");
+        foreach (['module_classes', 'module_online_classes', 'module_billing'] as $mk) {
+            $d = default_role_permission(ROLE_STUDENT, $mk);
+            $apply->execute([
+                'v' => $d['view'] ? 1 : 0, 'c' => $d['create'] ? 1 : 0,
+                'e' => $d['edit'] ? 1 : 0, 'd' => $d['delete'] ? 1 : 0,
+                'role' => ROLE_STUDENT, 'mk' => $mk,
+            ]);
+        }
+    }
+
+    $pdo->prepare("
+        INSERT INTO role_permissions (role, module_key, can_view, can_create, can_edit, can_delete)
+        VALUES ('__meta__', 'seed_version', :v_ins, 0, 0, 0)
+        ON DUPLICATE KEY UPDATE can_view = :v_upd
+    ")->execute(['v_ins' => $target, 'v_upd' => $target]);
+}
+
+/**
+ * Loads the stored permission matrix as map[role][module_key] => bits.
+ * Statically cached for the request; returns [] if the table is absent.
+ */
+function get_role_permissions(): array
+{
+    static $map = null;
+
+    if ($map !== null) {
+        return $map;
+    }
+
+    $map = [];
+    try {
+        $db   = new Database();
+        $pdo  = $db->connect();
+        $rows = $pdo->query("
+            SELECT role, module_key, can_view, can_create, can_edit, can_delete
+            FROM role_permissions
+        ")->fetchAll();
+
+        foreach ($rows as $r) {
+            $map[$r['role']][$r['module_key']] = [
+                'view'   => (bool)$r['can_view'],
+                'create' => (bool)$r['can_create'],
+                'edit'   => (bool)$r['can_edit'],
+                'delete' => (bool)$r['can_delete'],
+            ];
+        }
+    } catch (Exception $e) {
+        $map = [];
+    }
+
+    return $map;
+}
+
+/**
+ * True if $role may perform $action ('view'|'create'|'edit'|'delete') on
+ * $moduleKey. SUPER_ADMIN always may. Falls back to the built-in defaults when
+ * no row has been saved for the role/module yet. Defaults to the current role.
+ */
+function role_can(string $action, string $moduleKey, ?string $role = null): bool
+{
+    $role = $role ?? current_user_role() ?? '';
+
+    if ($role === ROLE_SUPER_ADMIN) {
+        return true;
+    }
+
+    $map  = get_role_permissions();
+    $bits = $map[$role][$moduleKey] ?? default_role_permission($role, $moduleKey);
+
+    return !empty($bits[$action]);
+}
+
+/**
+ * View helper: true when the current role may perform $action on $moduleKey AND
+ * the module's feature flag is enabled. Use to show/hide buttons and links.
+ */
+function can(string $action, string $moduleKey): bool
+{
+    if (current_user_role() === ROLE_SUPER_ADMIN) {
+        return true;
+    }
+
+    return is_feature_enabled($moduleKey) && role_can($action, $moduleKey);
+}
+
+/**
+ * Page guard: blocks the request unless the current role may perform $action on
+ * $moduleKey. SUPER_ADMIN bypasses. A disabled feature flag or a missing
+ * permission sends the user back to their own dashboard. Call after
+ * require_login() / the coarse role gate, alongside require_feature().
+ */
+function require_permission(string $action, string $moduleKey): void
+{
+    if (current_user_role() === ROLE_SUPER_ADMIN) {
+        return;
+    }
+
+    if (!is_feature_enabled($moduleKey) || !role_can($action, $moduleKey)) {
+        redirect(dashboard_path_by_role(current_user_role() ?? ''));
+    }
+}
+
+/* =========================
    Tuition fee types
 ========================= */
 

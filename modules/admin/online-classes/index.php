@@ -47,8 +47,12 @@ $sql = "
 $params = [];
 
 if ($search !== '') {
-    $sql .= " AND (c.class_code LIKE :search OR c.class_name LIKE :search OR c.subject LIKE :search OR u.full_name LIKE :search) ";
-    $params['search'] = '%' . $search . '%';
+    $searchParam = '%' . $search . '%';
+    $sql .= " AND (c.class_code LIKE :s1 OR c.class_name LIKE :s2 OR c.subject LIKE :s3 OR u.full_name LIKE :s4) ";
+    $params['s1'] = $searchParam;
+    $params['s2'] = $searchParam;
+    $params['s3'] = $searchParam;
+    $params['s4'] = $searchParam;
 }
 if (in_array($statusFilt, $statuses, true)) {
     $sql .= " AND c.status = :status ";

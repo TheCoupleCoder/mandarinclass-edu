@@ -16,32 +16,41 @@ $pdo = $db->connect();
 $search = trim($_GET['search'] ?? '');
 
 if ($search !== '') {
+    $searchParam = '%' . $search . '%';
     if(current_user_role() == ROLE_SUPER_ADMIN){
         $stmt = $pdo->prepare("
             SELECT *
             FROM users
-            WHERE username LIKE :search
-            OR email LIKE :search
-            OR full_name LIKE :search
-            OR mobile_number LIKE :search
+            WHERE username LIKE :s1
+            OR email LIKE :s2
+            OR full_name LIKE :s3
+            OR mobile_number LIKE :s4
             ORDER BY id DESC
         ");
         $stmt->execute([
-            'search' => '%' . $search . '%'
+            's1' => $searchParam,
+            's2' => $searchParam,
+            's3' => $searchParam,
+            's4' => $searchParam,
         ]);
     } else {
         $stmt = $pdo->prepare("
             SELECT *
             FROM users
-            WHERE username LIKE :search
-            OR email LIKE :search
-            OR full_name LIKE :search
-            OR mobile_number LIKE :search
-            AND ROLE != 'SUPER_ADMIN'
+            WHERE (
+                username LIKE :s1
+                OR email LIKE :s2
+                OR full_name LIKE :s3
+                OR mobile_number LIKE :s4
+            )
+            AND role != 'SUPER_ADMIN'
             ORDER BY id DESC
         ");
         $stmt->execute([
-            'search' => '%' . $search . '%'
+            's1' => $searchParam,
+            's2' => $searchParam,
+            's3' => $searchParam,
+            's4' => $searchParam,
         ]);
     }
 } else {
@@ -132,7 +141,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Last Login"><?php echo e($user['last_login']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
-                                    <?php if (in_array($user['role'], [ROLE_TEACHER, ROLE_STUDENT], true)): ?>
+                                    <?php if ($user['role'] === ROLE_STUDENT): ?>
+                                        <?php if (current_user_role() === ROLE_SUPER_ADMIN || is_feature_enabled('module_students')): ?>
+                                        <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?user_id=<?php echo e($user['id']); ?>">View</a>
+                                        <?php endif; ?>
+                                    <?php elseif ($user['role'] === ROLE_TEACHER): ?>
                                         <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?user_id=<?php echo e($user['id']); ?>">View</a>
                                     <?php else: ?>
                                         <a href="view.php?id=<?php echo e($user['id']); ?>">View</a>
@@ -146,7 +159,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $user['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
-                                    <?php if (current_user_role() === ROLE_SUPER_ADMIN && (int)$user['id'] !== (int)$_SESSION['user_id']): ?>
+                                    <?php if (can('delete', 'module_users') && (int)$user['id'] !== (int)$_SESSION['user_id']): ?>
                                     <form method="post" action="delete.php" style="display:contents;" onsubmit="return confirm('Permanently delete this user? This cannot be undone.');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                         <input type="hidden" name="id" value="<?php echo e($user['id']); ?>">

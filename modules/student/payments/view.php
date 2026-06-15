@@ -7,6 +7,8 @@ if (current_user_role() !== ROLE_STUDENT) {
     redirect('index.php');
 }
 require_feature('portal_student');
+require_feature('module_billing');
+require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -204,7 +206,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <?php endif; ?>
 
         <!-- Upload Proof of Payment -->
-        <?php if (!$isSettled): ?>
+        <?php if (!$isSettled && can('create', 'module_billing')): ?>
         <div class="content-card">
             <h2 style="margin-top:0;">Submit Proof of Payment</h2>
             <p class="muted-text" style="margin-bottom:20px;">

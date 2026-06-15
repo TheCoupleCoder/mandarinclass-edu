@@ -4,9 +4,8 @@ require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN) {
-    redirect('index.php');
-}
+require_feature('module_students');
+require_permission('delete', 'module_students');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     redirect('modules/admin/students/index.php');

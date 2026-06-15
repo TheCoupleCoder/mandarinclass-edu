@@ -8,6 +8,7 @@ if (current_user_role() !== ROLE_TEACHER) {
 }
 require_feature('portal_teacher');
 require_feature('module_online_classes');
+require_permission('edit', 'module_online_classes');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     redirect('modules/teacher/availability/index.php');

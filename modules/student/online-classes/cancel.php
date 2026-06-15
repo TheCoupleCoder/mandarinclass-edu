@@ -8,6 +8,7 @@ if (current_user_role() !== ROLE_STUDENT) {
 }
 require_feature('portal_student');
 require_feature('module_online_classes');
+require_permission('edit', 'module_online_classes');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     redirect('modules/student/online-classes/index.php');

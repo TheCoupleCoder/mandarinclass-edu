@@ -104,29 +104,34 @@ $todaySessionsStmt->execute([
 
 $todaySessions = $todaySessionsStmt->fetchAll();
 
-$pendingAttendanceStmt = $pdo->prepare("
-    SELECT COUNT(*) AS total
-    FROM class_sessions cs
-    INNER JOIN classes c ON cs.class_id = c.id
-    WHERE c.teacher_id = :teacher_id
-      AND cs.day_of_week = :today_day
-      AND c.status = 'ACTIVE'
-      AND cs.status = 'ACTIVE'
-      AND NOT EXISTS (
-          SELECT 1
-          FROM attendance a
-          WHERE a.class_session_id = cs.id
-            AND a.attendance_date = :today
-      )
-");
+$showAttendance = is_feature_enabled('module_attendance');
 
-$pendingAttendanceStmt->execute([
-    'teacher_id' => $teacherId,
-    'today_day' => $todayDay,
-    'today' => $today
-]);
+$pendingAttendance = 0;
+if ($showAttendance) {
+    $pendingAttendanceStmt = $pdo->prepare("
+        SELECT COUNT(*) AS total
+        FROM class_sessions cs
+        INNER JOIN classes c ON cs.class_id = c.id
+        WHERE c.teacher_id = :teacher_id
+          AND cs.day_of_week = :today_day
+          AND c.status = 'ACTIVE'
+          AND cs.status = 'ACTIVE'
+          AND NOT EXISTS (
+              SELECT 1
+              FROM attendance a
+              WHERE a.class_session_id = cs.id
+                AND a.attendance_date = :today
+          )
+    ");
 
-$pendingAttendance = $pendingAttendanceStmt->fetch()['total'] ?? 0;
+    $pendingAttendanceStmt->execute([
+        'teacher_id' => $teacherId,
+        'today_day'  => $todayDay,
+        'today'      => $today,
+    ]);
+
+    $pendingAttendance = $pendingAttendanceStmt->fetch()['total'] ?? 0;
+}
 
 $upcomingSessionsStmt = $pdo->prepare("
     SELECT
@@ -212,10 +217,12 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <div class="number"><?php echo count($todaySessions); ?></div>
             </div>
 
+            <?php if ($showAttendance): ?>
             <div class="dashboard-card">
                 <h3>Pending Attendance</h3>
                 <div class="number"><?php echo e($pendingAttendance); ?></div>
             </div>
+            <?php endif; ?>
         </div>
 
         <div class="content-card">
@@ -227,9 +234,11 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     </p>
                 </div>
 
+                <?php if ($showAttendance): ?>
                 <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="primary-btn">
                     Attendance Board
                 </a>
+                <?php endif; ?>
             </div>
 
             <div class="table-scroll">
@@ -269,6 +278,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             <td data-label="Students"><?php echo e($session['student_count']); ?></td>
 
                             <td data-label="">
+                                <?php if ($showAttendance): ?>
                                 <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/take.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">
                                     Take Attendance
                                 </a>
@@ -276,6 +286,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                 <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">
                                     View
                                 </a>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>

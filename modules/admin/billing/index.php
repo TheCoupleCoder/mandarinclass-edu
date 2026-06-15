@@ -7,6 +7,7 @@ if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADM
     redirect('index.php');
 }
 require_feature('module_billing');
+require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -206,7 +207,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </p>
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;">
+                    <?php if (can('create', 'module_billing')): ?>
                     <a href="generate.php" class="primary-btn">+ Generate Billing</a>
+                    <?php endif; ?>
                     <a href="proofs.php" class="btn-dark" style="position:relative;">
                         Proof Submissions
                         <?php if ($pendingProofs > 0): ?>
@@ -403,8 +406,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="" class="no-wrap">
                                 <div class="table-actions">
                                     <a href="view.php?id=<?php echo e($p['id']); ?>">View</a>
-                                    <a href="edit.php?id=<?php echo e($p['id']); ?>">Edit</a>
-                                    <?php if (!$isSettled): ?>
+                                    <?php if (can('edit', 'module_billing')): ?>
+                                        <a href="edit.php?id=<?php echo e($p['id']); ?>">Edit</a>
+                                    <?php endif; ?>
+                                    <?php if (!$isSettled && can('create', 'module_billing')): ?>
                                         <a href="record-payment.php?id=<?php echo e($p['id']); ?>" style="color:var(--success);font-weight:700;">Record</a>
                                     <?php endif; ?>
                                 </div>

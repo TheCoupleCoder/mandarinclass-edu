@@ -45,15 +45,19 @@ $sql = "
 $params = [];
 
 if ($search !== '') {
+    $searchParam = '%' . $search . '%';
     $sql .= "
         AND (
-            c.class_code LIKE :search
-            OR c.class_name LIKE :search
-            OR b.branch_name LIKE :search
-            OR u.full_name LIKE :search
+            c.class_code LIKE :s1
+            OR c.class_name LIKE :s2
+            OR b.branch_name LIKE :s3
+            OR u.full_name LIKE :s4
         )
     ";
-    $params['search'] = '%' . $search . '%';
+    $params['s1'] = $searchParam;
+    $params['s2'] = $searchParam;
+    $params['s3'] = $searchParam;
+    $params['s4'] = $searchParam;
 }
 
 $sql .= "
@@ -157,7 +161,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Status"><?php echo e($class['status']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
+                                    <?php if (current_user_role() === ROLE_SUPER_ADMIN || is_feature_enabled('module_students')): ?>
                                     <a href="students.php?id=<?php echo e($class['id']); ?>">Students</a>
+                                    <?php endif; ?>
                                     <a href="edit.php?id=<?php echo e($class['id']); ?>">Edit</a>
                                     <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this class status?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
@@ -166,7 +172,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $class['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
-                                    <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                                    <?php if (can('delete', 'module_classes')): ?>
                                     <form method="post" action="delete.php" style="display:contents;" onsubmit="return confirm('Permanently delete this class? This cannot be undone.');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                         <input type="hidden" name="id" value="<?php echo e($class['id']); ?>">

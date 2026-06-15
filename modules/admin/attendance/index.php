@@ -11,6 +11,7 @@ if (
     redirect('index.php');
 }
 require_feature('module_attendance');
+require_permission('view', 'module_attendance');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -109,7 +110,9 @@ function renderClassCard(array $session, string $selectedDate, array $attCounts,
         </div>
 
         <div class="card-actions">
+            <?php if (can('create', 'module_attendance')): ?>
             <a href="<?php echo $takeUrl; ?>" class="att-take-btn">Take Attendance</a>
+            <?php endif; ?>
             <a href="<?php echo $viewUrl; ?>" class="att-view-link">View</a>
         </div>
     </div>

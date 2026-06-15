@@ -1,4 +1,16 @@
 <?php
+// Set page title BEFORE header.php outputs <title> — determined from GET params.
+// Line 175 later refines $pageTitle using the actual DB role for the <h1> heading.
+if (isset($_GET['teacher_id']) && (int)$_GET['teacher_id'] > 0) {
+    $pageTitle = 'View Teacher';
+} elseif (isset($_GET['student_id']) && (int)$_GET['student_id'] > 0) {
+    $pageTitle = 'View Student';
+} elseif (isset($_GET['user_id']) && (int)$_GET['user_id'] > 0) {
+    $pageTitle = 'View User';
+} else {
+    $pageTitle = 'My Profile';
+}
+
 require_once __DIR__ . '/../../includes/header.php';
 require_login();
 

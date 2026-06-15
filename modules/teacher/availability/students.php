@@ -8,6 +8,7 @@ if (current_user_role() !== ROLE_TEACHER) {
 }
 require_feature('portal_teacher');
 require_feature('module_online_classes');
+require_permission('view', 'module_online_classes');
 
 require_once __DIR__ . '/../../../config/database.php';
 

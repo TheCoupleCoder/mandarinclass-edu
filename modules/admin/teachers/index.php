@@ -31,13 +31,17 @@ $sql = "
 $params = [];
 
 if ($search !== '') {
+    $searchParam = '%' . $search . '%';
     $sql .= "
-        WHERE u.full_name LIKE :search
-           OR u.email LIKE :search
-           OR t.employee_code LIKE :search
-           OR t.specialization LIKE :search
+        WHERE u.full_name LIKE :s1
+           OR u.email LIKE :s2
+           OR t.employee_code LIKE :s3
+           OR t.specialization LIKE :s4
     ";
-    $params['search'] = '%' . $search . '%';
+    $params['s1'] = $searchParam;
+    $params['s2'] = $searchParam;
+    $params['s3'] = $searchParam;
+    $params['s4'] = $searchParam;
 }
 
 $sql .= "
@@ -128,7 +132,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $teacher['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
-                                    <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                                    <?php if (can('delete', 'module_teachers')): ?>
                                     <form method="post" action="delete.php" style="display:contents;" onsubmit="return confirm('Delete this teacher profile? Their user account will remain. This cannot be undone.');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                         <input type="hidden" name="id" value="<?php echo e($teacher['id']); ?>">

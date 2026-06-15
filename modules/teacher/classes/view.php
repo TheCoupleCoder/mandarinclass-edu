@@ -7,6 +7,7 @@ if (current_user_role() !== ROLE_TEACHER) {
     redirect('index.php');
 }
 require_feature('portal_teacher');
+require_permission('view', 'module_classes');
 
 require_once __DIR__ . '/../../../config/database.php';
 

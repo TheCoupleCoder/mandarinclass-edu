@@ -8,6 +8,7 @@ if (current_user_role() !== ROLE_TEACHER) {
 }
 require_feature('portal_teacher');
 require_feature('module_online_classes');
+require_permission('view', 'module_online_classes');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -126,10 +127,18 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 </span>
                             </td>
                             <td data-label="" class="no-wrap">
+                                <?php $printed = false; ?>
+                                <?php if (can('view', 'module_online_classes')): ?>
                                 <a href="students.php?id=<?php echo e($class['id']); ?>">Students</a>
-                                |
+                                <?php $printed = true; ?>
+                                <?php endif; ?>
+                                <?php if (can('edit', 'module_classes')): ?>
+                                <?php if ($printed): ?>|<?php endif; ?>
                                 <a href="<?php echo BASE_URL; ?>/modules/teacher/classes/edit.php?id=<?php echo e($class['id']); ?>">Edit</a>
-                                |
+                                <?php $printed = true; ?>
+                                <?php endif; ?>
+                                <?php if (can('edit', 'module_online_classes')): ?>
+                                <?php if ($printed): ?>|<?php endif; ?>
                                 <form method="post" action="cancel.php" style="display:inline;"
                                       onsubmit="return confirm('<?php echo $class['status'] === 'ACTIVE' ? 'Deactivate this class? Students will no longer be able to book it.' : 'Reactivate this class for bookings?'; ?>');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
@@ -139,6 +148,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                         <?php echo $class['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                     </button>
                                 </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>

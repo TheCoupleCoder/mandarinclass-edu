@@ -4,9 +4,8 @@ require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN) {
-    redirect('index.php');
-}
+require_feature('module_billing');
+require_permission('delete', 'module_billing');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     redirect('modules/admin/billing/index.php');

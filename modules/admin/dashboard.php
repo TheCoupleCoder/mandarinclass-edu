@@ -15,12 +15,20 @@ $pdo = $db->connect();
 $today = date('Y-m-d');
 $todayDay = strtoupper(date('l'));
 
-$totalStudentsStmt = $pdo->query("
-    SELECT COUNT(*) AS total
-    FROM students
-    WHERE status = 'ACTIVE'
-");
-$totalStudents = $totalStudentsStmt->fetch()['total'] ?? 0;
+$isSuperAdmin    = current_user_role() === ROLE_SUPER_ADMIN;
+$showStudents    = $isSuperAdmin || is_feature_enabled('module_students');
+$showAttendance  = $isSuperAdmin || is_feature_enabled('module_attendance');
+$showBilling     = $isSuperAdmin || is_feature_enabled('module_billing');
+
+$totalStudents = 0;
+if ($showStudents) {
+    $totalStudentsStmt = $pdo->query("
+        SELECT COUNT(*) AS total
+        FROM students
+        WHERE status = 'ACTIVE'
+    ");
+    $totalStudents = $totalStudentsStmt->fetch()['total'] ?? 0;
+}
 
 $totalTeachersStmt = $pdo->query("
     SELECT COUNT(*) AS total
@@ -36,12 +44,15 @@ $activeClassesStmt = $pdo->query("
 ");
 $activeClasses = $activeClassesStmt->fetch()['total'] ?? 0;
 
-$unpaidBillingStmt = $pdo->query("
-    SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS total
-    FROM student_class_payments
-    WHERE payment_status IN ('UNPAID', 'PARTIAL')
-");
-$unpaidBilling = $unpaidBillingStmt->fetch()['total'] ?? 0;
+$unpaidBilling = 0;
+if ($showBilling) {
+    $unpaidBillingStmt = $pdo->query("
+        SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS total
+        FROM student_class_payments
+        WHERE payment_status IN ('UNPAID', 'PARTIAL')
+    ");
+    $unpaidBilling = $unpaidBillingStmt->fetch()['total'] ?? 0;
+}
 
 $todaySessionsStmt = $pdo->prepare("
     SELECT 
@@ -78,24 +89,27 @@ $todaySessionsStmt->execute([
 ]);
 $todaySessions = $todaySessionsStmt->fetchAll();
 
-$recentPaymentsStmt = $pdo->query("
-    SELECT 
-        pt.payment_date,
-        pt.amount,
-        pt.payment_method,
-        pt.reference_no,
-        u.full_name AS student_name,
-        s.student_code,
-        c.class_name
-    FROM payment_transactions pt
-    INNER JOIN student_class_payments scp ON pt.student_class_payment_id = scp.id
-    INNER JOIN students s ON scp.student_id = s.id
-    INNER JOIN users u ON s.user_id = u.id
-    INNER JOIN classes c ON scp.class_id = c.id
-    ORDER BY pt.payment_date DESC, pt.id DESC
-    LIMIT 8
-");
-$recentPayments = $recentPaymentsStmt->fetchAll();
+$recentPayments = [];
+if ($showBilling) {
+    $recentPaymentsStmt = $pdo->query("
+        SELECT
+            pt.payment_date,
+            pt.amount,
+            pt.payment_method,
+            pt.reference_no,
+            u.full_name AS student_name,
+            s.student_code,
+            c.class_name
+        FROM payment_transactions pt
+        INNER JOIN student_class_payments scp ON pt.student_class_payment_id = scp.id
+        INNER JOIN students s ON scp.student_id = s.id
+        INNER JOIN users u ON s.user_id = u.id
+        INNER JOIN classes c ON scp.class_id = c.id
+        ORDER BY pt.payment_date DESC, pt.id DESC
+        LIMIT 8
+    ");
+    $recentPayments = $recentPaymentsStmt->fetchAll();
+}
 
 require_once __DIR__ . '/../../includes/sidebar.php';
 ?>
@@ -112,10 +126,12 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
     <div class="page-content">
         <div class="dashboard-grid">
+            <?php if ($showStudents): ?>
             <div class="dashboard-card">
                 <h3>Total Students</h3>
                 <div class="number"><?php echo e($totalStudents); ?></div>
             </div>
+            <?php endif; ?>
 
             <div class="dashboard-card">
                 <h3>Total Teachers</h3>
@@ -127,10 +143,12 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <div class="number"><?php echo e($activeClasses); ?></div>
             </div>
 
+            <?php if ($showBilling): ?>
             <div class="dashboard-card">
                 <h3>Unpaid Billing</h3>
                 <div class="number">RM<?php echo number_format((float)$unpaidBilling, 2); ?></div>
             </div>
+            <?php endif; ?>
         </div>
 
         <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
@@ -154,6 +172,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         </div>
         <?php endif; ?>
 
+        <?php if ($showAttendance): ?>
         <div class="content-card">
             <div class="page-title-row">
                 <div>
@@ -191,20 +210,20 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <?php foreach ($todaySessions as $session): ?>
                         <tr>
                             <td data-label="Time">
-                                <?php echo e(substr($session['start_time'], 0, 5)); ?>
+                                <?php echo e(substr($session[‘start_time’], 0, 5)); ?>
                                 -
-                                <?php echo e(substr($session['end_time'], 0, 5)); ?>
+                                <?php echo e(substr($session[‘end_time’], 0, 5)); ?>
                             </td>
                             <td data-label="Class">
-                                <?php echo e($session['class_name']); ?><br>
-                                <small><?php echo e($session['class_code']); ?></small>
+                                <?php echo e($session[‘class_name’]); ?><br>
+                                <small><?php echo e($session[‘class_code’]); ?></small>
                             </td>
-                            <td data-label="Branch"><?php echo e($session['branch_name']); ?></td>
-                            <td data-label="Teacher"><?php echo e($session['teacher_name'] ?? '-'); ?></td>
-                            <td data-label="Students"><?php echo e($session['student_count']); ?></td>
+                            <td data-label="Branch"><?php echo e($session[‘branch_name’]); ?></td>
+                            <td data-label="Teacher"><?php echo e($session[‘teacher_name’] ?? ‘-’); ?></td>
+                            <td data-label="Students"><?php echo e($session[‘student_count’]); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
-                                    <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">View Attendance</a>
+                                    <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session[‘class_session_id’]); ?>&date=<?php echo e($today); ?>">View Attendance</a>
                                 </div>
                             </td>
                         </tr>
@@ -213,7 +232,9 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 </table>
             </div>
         </div>
+        <?php endif; ?>
 
+        <?php if ($showBilling): ?>
         <div class="content-card">
             <div class="page-title-row">
                 <div>
@@ -248,21 +269,22 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
                     <?php foreach ($recentPayments as $payment): ?>
                         <tr>
-                            <td data-label="Date"><?php echo e($payment['payment_date']); ?></td>
+                            <td data-label="Date"><?php echo e($payment[‘payment_date’]); ?></td>
                             <td data-label="Student">
-                                <?php echo e($payment['student_name']); ?><br>
-                                <small><?php echo e($payment['student_code']); ?></small>
+                                <?php echo e($payment[‘student_name’]); ?><br>
+                                <small><?php echo e($payment[‘student_code’]); ?></small>
                             </td>
-                            <td data-label="Class"><?php echo e($payment['class_name']); ?></td>
-                            <td data-label="Amount">RM<?php echo number_format((float)$payment['amount'], 2); ?></td>
-                            <td data-label="Method"><?php echo e($payment['payment_method']); ?></td>
-                            <td data-label="Reference"><?php echo e($payment['reference_no']); ?></td>
+                            <td data-label="Class"><?php echo e($payment[‘class_name’]); ?></td>
+                            <td data-label="Amount">RM<?php echo number_format((float)$payment[‘amount’], 2); ?></td>
+                            <td data-label="Method"><?php echo e($payment[‘payment_method’]); ?></td>
+                            <td data-label="Reference"><?php echo e($payment[‘reference_no’]); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
         </div>
+        <?php endif; ?>
     </div>
 
 <?php require_once __DIR__ . '/../../includes/footer.php'; ?>

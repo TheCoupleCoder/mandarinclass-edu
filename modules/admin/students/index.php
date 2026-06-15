@@ -7,6 +7,7 @@ if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADM
     redirect('index.php');
 }
 require_feature('module_students');
+require_permission('view', 'module_students');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -74,9 +75,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <div class="filter-form">
                 <h2>Students</h2>
+                <?php if (can('create', 'module_students')): ?>
                 <a href="<?php echo BASE_URL; ?>/modules/admin/users/create.php?role=STUDENT" class="primary-btn">
                     + Add Student
                 </a>
+                <?php endif; ?>
             </div>
 
             <form method="get">
@@ -111,6 +114,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="">
                                 <div class="table-actions">
                                     <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?student_id=<?php echo e($student['id']); ?>">View</a>
+                                    <?php if (can('edit', 'module_students')): ?>
                                     <a href="edit.php?id=<?php echo e($student['id']); ?>">Edit</a>
                                     <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this student status?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
@@ -119,7 +123,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $student['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
-                                    <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                                    <?php endif; ?>
+                                    <?php if (can('delete', 'module_students')): ?>
                                     <form method="post" action="delete.php" style="display:contents;" onsubmit="return confirm('Permanently delete this student? Attendance records will also be removed. This cannot be undone.');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                         <input type="hidden" name="id" value="<?php echo e($student['id']); ?>">

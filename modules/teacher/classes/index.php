@@ -7,6 +7,7 @@ if (current_user_role() !== ROLE_TEACHER) {
     redirect('index.php');
 }
 require_feature('portal_teacher');
+require_permission('view', 'module_classes');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -54,6 +55,9 @@ $classesStmt = $pdo->prepare("
 $classesStmt->execute(['teacher_id' => $teacherId]);
 $classes = $classesStmt->fetchAll();
 
+$flashSuccess = isset($_GET['deleted']) ? 'Class deleted successfully.' : '';
+$flashError   = isset($_GET['error'])   ? urldecode($_GET['error'])     : '';
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -67,13 +71,21 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
+        <?php if ($flashSuccess): ?>
+            <div class="alert-success"><?php echo e($flashSuccess); ?></div>
+        <?php endif; ?>
+        <?php if ($flashError): ?>
+            <div class="alert-error"><?php echo e($flashError); ?></div>
+        <?php endif; ?>
         <div class="content-card">
             <div class="filter-form">
                 <div>
                     <h2>Classes</h2>
                     <p class="muted-text">Classes you are assigned to or have created.</p>
                 </div>
+                <?php if (can('create', 'module_classes')): ?>
                 <a href="create.php" class="primary-btn">+ Create Class</a>
+                <?php endif; ?>
             </div>
 
             <div class="table-scroll">
@@ -126,8 +138,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             </td>
                             <td data-label="" class="no-wrap">
                                 <a href="view.php?id=<?php echo e($class['id']); ?>">View</a>
+                                <?php if (can('edit', 'module_classes')): ?>
                                 |
                                 <a href="edit.php?id=<?php echo e($class['id']); ?>">Edit</a>
+                                <?php endif; ?>
+                                <?php if (can('delete', 'module_classes')): ?>
+                                |
+                                <form method="post" action="delete.php" style="display:inline;"
+                                      onsubmit="return confirm('Permanently delete &quot;<?php echo e($class['class_name']); ?>&quot;? This also removes its sessions and enrollment history. This cannot be undone.');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                    <input type="hidden" name="id" value="<?php echo e($class['id']); ?>">
+                                    <button type="submit" class="btn-link action-danger">Delete</button>
+                                </form>
+                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>
