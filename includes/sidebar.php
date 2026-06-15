@@ -25,7 +25,7 @@ if (!function_exists('nav_active')) {
     <button class="sidebar-close" id="sidebarClose" aria-label="Close menu">&times;</button>
 
     <div class="sidebar-logo">
-        <h2>Mandarin EDU</h2>
+        <h2>EDU Mandarin (KL) 吉隆坡卓越汉语</h2>
         <p><?php echo e($currentRole); ?></p>
     </div>
 
