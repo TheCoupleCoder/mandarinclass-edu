@@ -174,6 +174,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            audit_log('CREATE_CLASS', 'CLASSES', 'Created class ' . $className . ' (ID ' . $classId . ')');
+
             redirect('modules/admin/classes/index.php');
         } catch (PDOException $e) {
             $pdo->rollBack();
@@ -197,6 +199,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
 
             <form method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
                 <h3>Class Information</h3>
 
                 <label>Class Code *</label>

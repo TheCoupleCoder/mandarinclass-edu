@@ -47,6 +47,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'id' => $id
         ]);
 
+        audit_log('RESET_PASSWORD', 'USERS', 'Reset password for user ID ' . $id . ' (' . $user['full_name'] . ')');
+
         $success = 'Password reset successfully.';
     }
 }
@@ -76,6 +78,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
 
             <form method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
                 <label>New Password</label>
                 <input type="password" name="new_password" required class="form-control">
 

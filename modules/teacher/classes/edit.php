@@ -214,6 +214,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </p>
 
             <form method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
 
                 <h3>Class Information</h3>
 

@@ -97,6 +97,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'id' => $id
             ]);
 
+            audit_log('UPDATE_BILLING', 'BILLING', 'Updated billing ID ' . $id . ' for ' . $payment['student_name'] . ' — amount due RM' . number_format($amountDue, 2) . ', status ' . $newStatus);
+
             redirect('modules/admin/billing/view.php?id=' . $id);
         } catch (PDOException $e) {
             $error = 'Failed to update billing. Duplicate billing period may already exist.';
@@ -127,6 +129,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </p>
 
             <form method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
                 <label>Billing Period Start *</label>
                 <input type="date" name="billing_period_start" value="<?php echo e($payment['billing_period_start']); ?>" required
                        class="form-control">

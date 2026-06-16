@@ -46,4 +46,6 @@ $updateStmt->execute([
     'id' => $id
 ]);
 
+audit_log('TOGGLE_BRANCH_STATUS', 'BRANCHES', 'Branch ID ' . $id . ' status changed to ' . $newStatus);
+
 redirect('modules/admin/branches/index.php');

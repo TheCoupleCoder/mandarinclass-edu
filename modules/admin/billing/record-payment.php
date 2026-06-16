@@ -141,6 +141,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <p><strong>Balance:</strong> RM<?php echo number_format($balance, 2); ?></p>
 
             <form method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
                 <label>Payment Date *</label>
                 <input type="date" name="payment_date" value="<?php echo date('Y-m-d'); ?>" required
                        class="form-control">

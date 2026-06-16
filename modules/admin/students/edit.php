@@ -220,6 +220,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            audit_log('UPDATE_STUDENT', 'STUDENTS', 'Updated student ID ' . $id . ' (' . $student['full_name'] . ')');
+
             redirect('modules/admin/students/index.php');
         } catch (PDOException $e) {
             $pdo->rollBack();
@@ -249,6 +251,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </p>
 
             <form method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
                 <label>Student Code *</label>
                 <input name="student_code" value="<?php echo e($student['student_code']); ?>" required
                        class="form-control">

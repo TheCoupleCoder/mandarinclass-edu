@@ -13,12 +13,6 @@ $publicLoggedIn = is_logged_in();
 $teachersUrl    = BASE_URL . '/modules/public/teachers.php';
 $waUrl          = 'https://wa.me/60166228057';
 ?>
-<?php
-// Force no-cache headers for development
-header("Cache-Control: no-store, no-cache, must-revalidate, max-age=0");
-header("Pragma: no-cache");
-header("Expires: 0");
-?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -26,13 +20,10 @@ header("Expires: 0");
     <title><?php echo e($pageTitle); ?> | <?php echo APP_NAME; ?></title>
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="description" content="EDU Mandarin — Malaysia's trusted Mandarin language school since 2005. Qualified native teachers, HSK preparation, online and in-person classes.">
-    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
-    <meta http-equiv="Pragma" content="no-cache">
-    <meta http-equiv="Expires" content="0">
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/style.css?v=<?php echo $cssVersion; ?>&t=<?php echo time(); ?>">
+    <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/style.css?v=<?php echo $cssVersion; ?>">
 </head>
 <body class="public-body">
 

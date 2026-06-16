@@ -290,6 +290,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <p class="muted-text">No students enrolled in this class.</p>
             <?php else: ?>
                 <form method="post">
+                    <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
                     <input type="hidden" name="attendance_date" value="<?php echo e($attendanceDate); ?>">
 
                     <div class="att-toolbar">

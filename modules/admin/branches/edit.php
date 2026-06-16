@@ -64,6 +64,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'id' => $id
             ]);
 
+            audit_log('UPDATE_BRANCH', 'BRANCHES', 'Updated branch ID ' . $id . ' (' . $branchName . ')');
+
             redirect('modules/admin/branches/index.php');
         } catch (PDOException $e) {
             $error = 'Failed to update branch. Branch code may already exist.';
@@ -88,6 +90,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
 
             <form method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
                 <label>Branch Code *</label>
                 <input name="branch_code" value="<?php echo e($branch['branch_code']); ?>" required
                        class="form-control">

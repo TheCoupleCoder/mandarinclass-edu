@@ -42,8 +42,8 @@ $schStmt = $pdo->prepare("
     SELECT cs.day_of_week, cs.start_time, cs.end_time, c.id AS class_id, c.class_name, b.branch_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
-    WHERE c.teacher_id = :tid AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
+    INNER JOIN branches b ON c.branch_id = b.id AND b.status = 'ACTIVE'
+    WHERE c.teacher_id = :tid AND c.is_online = 1 AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
     ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
 ");
 $schStmt->execute(['tid' => $id]);
@@ -95,8 +95,8 @@ $cardColors = ['#8b451e','#b36633','#c47253','#7a3a12','#a05228','#d4814a','#6e3
 
     <?php if ($scheduleCount > 0): ?>
         <div class="content-card">
-            <h3 style="margin-top:0;">Weekly Class Schedule</h3>
-            <p class="muted-text" style="margin-bottom:18px;">Classes currently taught by <?php echo e($teacher['full_name']); ?>.</p>
+            <h3 style="margin-top:0;">Online Class Schedule</h3>
+            <p class="muted-text" style="margin-bottom:18px;">Online classes currently taught by <?php echo e($teacher['full_name']); ?>.</p>
 
             <?php $activeDays = array_filter($sessionsByDay, fn($s) => !empty($s)); ?>
             <div class="kanban-board">

@@ -74,6 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'id' => $id
             ]);
 
+            audit_log('UPDATE_USER', 'USERS', 'Updated user ID ' . $id . ' (' . trim($_POST['full_name']) . ')');
+
             redirect('modules/admin/users/index.php');
         } catch (PDOException $e) {
             $error = 'Failed to update user.';
@@ -98,6 +100,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
 
             <form method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
                 <label>Username</label>
                 <input name="username" value="<?php echo e($user['username']); ?>" required class="form-control">
 

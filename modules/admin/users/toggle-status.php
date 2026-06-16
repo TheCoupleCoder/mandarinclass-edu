@@ -50,4 +50,6 @@ $updateStmt->execute([
     'id' => $id
 ]);
 
+audit_log('TOGGLE_USER_STATUS', 'USERS', 'User ID ' . $id . ' status changed to ' . $newStatus);
+
 redirect('modules/admin/users/index.php');

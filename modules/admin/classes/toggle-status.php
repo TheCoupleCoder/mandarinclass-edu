@@ -46,4 +46,6 @@ $updateStmt->execute([
     'id' => $id
 ]);
 
+audit_log('TOGGLE_CLASS_STATUS', 'CLASSES', 'Class ID ' . $id . ' status changed to ' . $newStatus);
+
 redirect('modules/admin/classes/index.php');

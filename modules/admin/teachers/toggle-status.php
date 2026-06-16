@@ -46,4 +46,6 @@ $updateStmt->execute([
     'id' => $id
 ]);
 
+audit_log('TOGGLE_TEACHER_STATUS', 'TEACHERS', 'Teacher ID ' . $id . ' status changed to ' . $newStatus);
+
 redirect('modules/admin/teachers/index.php');

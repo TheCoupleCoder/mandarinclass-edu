@@ -53,6 +53,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'country' => $country
             ]);
 
+            audit_log('CREATE_BRANCH', 'BRANCHES', 'Created branch ' . $branchName . ' (' . $branchCode . ')');
+
             redirect('modules/admin/branches/index.php');
         } catch (PDOException $e) {
             $error = 'Failed to create branch. Branch code may already exist.';
@@ -77,6 +79,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
 
             <form method="post">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
                 <label>Branch Code *</label>
                 <input name="branch_code" required placeholder="e.g. HQ, PJ, KL"
                        class="form-control">

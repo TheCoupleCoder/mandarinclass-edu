@@ -48,4 +48,6 @@ $updateStmt->execute([
     'id' => $id
 ]);
 
+audit_log('TOGGLE_STUDENT_STATUS', 'STUDENTS', 'Student ID ' . $id . ' status changed to ' . $newStatus);
+
 redirect('modules/admin/students/index.php');
