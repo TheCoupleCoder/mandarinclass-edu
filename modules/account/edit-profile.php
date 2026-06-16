@@ -30,7 +30,7 @@ if (!$user) {
 }
 
 $teacherStmt = $pdo->prepare("
-    SELECT id, specialization, years_of_experience, qualifications, biography
+    SELECT id, specialization, years_of_experience, qualifications, biography, is_public
     FROM teachers
     WHERE user_id = :user_id
     LIMIT 1
@@ -61,6 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $yearsOfExperience = (int)($_POST['years_of_experience'] ?? 0);
     $qualifications    = trim($_POST['qualifications']     ?? '');
     $biography         = trim($_POST['biography']         ?? '');
+    $is_public         = trim($_POST['is_public']         ?? '');
 
     if ($fullName === '') {
         $error = 'Full name is required.';
@@ -104,13 +105,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 SET specialization     = :specialization,
                     years_of_experience = :years_of_experience,
                     qualifications     = :qualifications,
-                    biography          = :biography
+                    biography          = :biography,
+                    is_public          = :is_public
                 WHERE user_id = :user_id
             ")->execute([
                 'specialization'     => $specialization,
                 'years_of_experience' => $yearsOfExperience,
                 'qualifications'     => $qualifications,
                 'biography'          => $biography,
+                'is_public'          => $is_public,
                 'user_id'            => $userId,
             ]);
 
@@ -272,6 +275,11 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <input type="number" name="years_of_experience" min="0" class="form-control"
                                value="<?php echo e($teacher['years_of_experience']); ?>">
                     </div>
+
+                    <label class="checkbox-item" style="display:flex;align-items:center;gap:8px;">
+                        <input type="checkbox" name="is_public" value="1" <?php echo !empty($teacher['is_public']) ? 'checked' : ''; ?>>
+                        Show this teacher on the public website
+                    </label>
 
                     <div class="detail-item full-width">
                         <label>Qualifications</label>
