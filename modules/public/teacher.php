@@ -5,8 +5,6 @@ require_once __DIR__ . '/../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
-ensure_avatar_table($pdo);
-
 $id = (int)($_GET['id'] ?? 0);
 
 $tStmt = $pdo->prepare("
@@ -24,7 +22,7 @@ $tStmt = $pdo->prepare("
     LEFT JOIN user_avatars ua ON ua.user_id = u.id
     LEFT JOIN teacher_branches tb ON t.id = tb.teacher_id
     LEFT JOIN branches b ON tb.branch_id = b.id AND b.status = 'ACTIVE'
-    WHERE t.id = :id AND t.status = 'ACTIVE' AND u.status = 'ACTIVE'
+    WHERE t.id = :id AND t.status = 'ACTIVE' AND u.status = 'ACTIVE' AND t.is_public = 1
     GROUP BY t.id, t.specialization, t.years_of_experience, t.qualifications, t.biography, u.full_name, ua.filename
     LIMIT 1
 ");

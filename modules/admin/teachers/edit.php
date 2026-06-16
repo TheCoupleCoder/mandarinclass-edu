@@ -6,6 +6,8 @@ require_once __DIR__ . '/../../../includes/header.php';
 if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
     redirect('index.php');
 }
+require_feature('module_teachers');
+require_permission('edit', 'module_teachers');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -55,6 +57,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $hourlyRate = $_POST['hourly_rate'] !== '' ? $_POST['hourly_rate'] : null;
     $joinDate = $_POST['join_date'] !== '' ? $_POST['join_date'] : null;
     $status = $_POST['status'] ?? 'ACTIVE';
+    $isPublic = isset($_POST['is_public']) ? 1 : 0;
     $branchIds = $_POST['branch_ids'] ?? [];
 
     if ($employeeCode === '') {
@@ -75,7 +78,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     specialization = :specialization,
                     hourly_rate = :hourly_rate,
                     join_date = :join_date,
-                    status = :status
+                    status = :status,
+                    is_public = :is_public
                 WHERE id = :id
             ");
 
@@ -88,6 +92,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'hourly_rate' => $hourlyRate,
                 'join_date' => $joinDate,
                 'status' => $status,
+                'is_public' => $isPublic,
                 'id' => $id
             ]);
 
@@ -188,6 +193,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <option value="ACTIVE" <?php echo $teacher['status'] === 'ACTIVE' ? 'selected' : ''; ?>>ACTIVE</option>
                     <option value="INACTIVE" <?php echo $teacher['status'] === 'INACTIVE' ? 'selected' : ''; ?>>INACTIVE</option>
                 </select>
+
+                <label class="checkbox-item" style="display:flex;align-items:center;gap:8px;margin-top:12px;">
+                    <input type="checkbox" name="is_public" value="1" <?php echo !empty($teacher['is_public']) ? 'checked' : ''; ?>>
+                    Show this teacher on the public website
+                </label>
 
                 <label>Qualifications</label>
                 <textarea name="qualifications" rows="4"

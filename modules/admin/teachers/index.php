@@ -101,6 +101,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Branches</th>
                         <th>Specialization</th>
                         <th>Status</th>
+                        <th>Public</th>
                         <th>Action</th>
                     </tr>
                     </thead>
@@ -108,7 +109,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($teachers)): ?>
                         <tr>
-                            <td data-label="" colspan="8">No teachers found.</td>
+                            <td data-label="" colspan="9">No teachers found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -121,6 +122,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Branches"><?php echo e($teacher['branches']); ?></td>
                             <td data-label="Specialization"><?php echo e($teacher['specialization']); ?></td>
                             <td data-label="Status"><?php echo e($teacher['status']); ?></td>
+                            <td data-label="Public">
+                                <?php if (!empty($teacher['is_public'])): ?>
+                                    <span class="pill pill-success">Public</span>
+                                <?php else: ?>
+                                    <span class="pill pill-danger">Hidden</span>
+                                <?php endif; ?>
+                            </td>
                             <td data-label="">
                                 <div class="table-actions">
                                     <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?teacher_id=<?php echo e($teacher['id']); ?>">View</a>

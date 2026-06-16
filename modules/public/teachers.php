@@ -7,9 +7,6 @@ require_once __DIR__ . '/../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
-ensure_avatar_table($pdo);
-ensure_online_class_columns($pdo);
-
 $teacherCount = (int)$pdo->query("SELECT COUNT(*) FROM teachers WHERE status = 'ACTIVE'")->fetchColumn();
 $branchCount  = (int)$pdo->query("SELECT COUNT(*) FROM branches WHERE status = 'ACTIVE'")->fetchColumn();
 
@@ -44,7 +41,7 @@ $fetchSql = "
     LEFT JOIN user_avatars ua ON ua.user_id = u.id
     LEFT JOIN teacher_branches tb ON t.id = tb.teacher_id
     LEFT JOIN branches b ON tb.branch_id = b.id AND b.status = 'ACTIVE'
-    WHERE t.status = 'ACTIVE' AND u.status = 'ACTIVE'
+    WHERE t.status = 'ACTIVE' AND u.status = 'ACTIVE' AND t.is_public = 1
 ";
 $fetchParams = [];
 if ($branchFilter > 0) {

@@ -7,6 +7,8 @@ require_login();
 if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
     redirect('index.php');
 }
+require_feature('module_teachers');
+require_permission('edit', 'module_teachers');
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     redirect('modules/admin/teachers/index.php');
