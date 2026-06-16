@@ -27,10 +27,7 @@ if (!$user) {
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $allowedRoles = [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
-    if (current_user_role() === ROLE_SUPER_ADMIN) {
-        $allowedRoles[] = ROLE_SUPER_ADMIN;
-    }
+    $allowedRoles = available_user_roles($user['role']);
 
     if (!in_array($_POST['role'] ?? '', $allowedRoles, true)) {
         $error = 'Invalid role selected.';
@@ -115,15 +112,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Role</label>
                 <select name="role" required class="form-control">
-                    <?php
-                    $roles = [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
-                    if (current_user_role() === ROLE_SUPER_ADMIN) {
-                        array_unshift($roles, ROLE_SUPER_ADMIN);
-                    }
-                    foreach ($roles as $role):
-                    ?>
-                        <option value="<?php echo $role; ?>" <?php echo $user['role'] === $role ? 'selected' : ''; ?>>
-                            <?php echo $role; ?>
+                    <?php foreach (available_user_roles($user['role']) as $role): ?>
+                        <option value="<?php echo e($role); ?>" <?php echo $user['role'] === $role ? 'selected' : ''; ?>>
+                            <?php echo e(role_label($role)); ?>
                         </option>
                     <?php endforeach; ?>
                 </select>

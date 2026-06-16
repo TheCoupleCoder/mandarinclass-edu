@@ -16,10 +16,7 @@ $pdo = $db->connect();
 
 $error = '';
 
-$allowedRoles = [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
-if (current_user_role() === ROLE_SUPER_ADMIN) {
-    $allowedRoles[] = ROLE_SUPER_ADMIN;
-}
+$allowedRoles = available_user_roles();
 
 /** Returns a clash description if any of the chosen classes overlap, else ''. */
 function hasClassSessionConflict(PDO $pdo, array $classIds): string
@@ -261,13 +258,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Role *</label>
                 <select name="role" id="role" required class="form-control-lg" onchange="updateRoleSections()">
                     <option value="">-- Select Role --</option>
-                    <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
-                    <option value="SUPER_ADMIN" <?php echo $selectedRole === 'SUPER_ADMIN' ? 'selected' : ''; ?>>Super Admin</option>
-                    <?php endif; ?>
-                    <option value="ADMIN"   <?php echo $selectedRole === 'ADMIN' ? 'selected' : ''; ?>>Admin</option>
-                    <option value="TEACHER" <?php echo $selectedRole === 'TEACHER' ? 'selected' : ''; ?>>Teacher</option>
-                    <option value="STUDENT" <?php echo $selectedRole === 'STUDENT' ? 'selected' : ''; ?>>Student</option>
-                    <option value="PARENT"  <?php echo $selectedRole === 'PARENT' ? 'selected' : ''; ?>>Parent</option>
+                    <?php foreach ($allowedRoles as $roleOption): ?>
+                        <option value="<?php echo e($roleOption); ?>" <?php echo $selectedRole === $roleOption ? 'selected' : ''; ?>>
+                            <?php echo e(role_label($roleOption)); ?>
+                        </option>
+                    <?php endforeach; ?>
                 </select>
 
                 <label>Username *</label>

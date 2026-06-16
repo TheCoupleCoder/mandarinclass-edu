@@ -182,6 +182,52 @@ function permission_roles(): array
     return [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
 }
 
+/**
+ * Roles selectable when creating/editing a user account, gated by the current
+ * release: a role only appears when the feature that makes it usable is enabled.
+ * SUPER_ADMIN bypasses (sees all). Pass $currentRole when editing so an existing
+ * user's role is never dropped from the list even if its module is now disabled.
+ */
+function available_user_roles(?string $currentRole = null): array
+{
+    $isSuper = current_user_role() === ROLE_SUPER_ADMIN;
+
+    $roles = [];
+    if ($isSuper) {
+        $roles[] = ROLE_SUPER_ADMIN;
+    }
+    $roles[] = ROLE_ADMIN; // the admin portal is the core — always available
+    if ($isSuper || is_feature_enabled('module_teachers')) {
+        $roles[] = ROLE_TEACHER;
+    }
+    if ($isSuper || is_feature_enabled('module_students')) {
+        $roles[] = ROLE_STUDENT;
+    }
+    if ($isSuper) {
+        $roles[] = ROLE_PARENT; // no parent module/portal yet — owner only
+    }
+
+    // Editing must never silently drop the user's existing role.
+    if ($currentRole !== null && $currentRole !== '' && !in_array($currentRole, $roles, true)) {
+        $roles[] = $currentRole;
+    }
+
+    return $roles;
+}
+
+/** Display label for a role constant. */
+function role_label(string $role): string
+{
+    $map = [
+        ROLE_SUPER_ADMIN => 'Super Admin',
+        ROLE_ADMIN       => 'Admin',
+        ROLE_TEACHER     => 'Teacher',
+        ROLE_STUDENT     => 'Student',
+        ROLE_PARENT      => 'Parent',
+    ];
+    return $map[$role] ?? $role;
+}
+
 /** CRUD actions tracked per module: key => display label. */
 function permission_actions(): array
 {
