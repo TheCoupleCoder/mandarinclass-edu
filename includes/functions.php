@@ -58,15 +58,16 @@ function audit_log($action, $module, $description = '')
                 :user_agent
             )
         ");
-
-        $stmt->execute([
-            'user_id' => $userId,
-            'action' => $action,
-            'module' => $module,
-            'description' => $description,
-            'ip_address' => $ipAddress,
-            'user_agent' => $userAgent
-        ]);
+        
+        // DISABLE THIS FOR NOW, audit_log eats up db space
+        // $stmt->execute([
+        //     'user_id' => $userId,
+        //     'action' => $action,
+        //     'module' => $module,
+        //     'description' => $description,
+        //     'ip_address' => $ipAddress,
+        //     'user_agent' => $userAgent
+        // ]);
     } catch (Exception $e) {
         // Do not stop the system if audit log fails.
     }
