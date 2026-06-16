@@ -123,7 +123,6 @@ function truncate(string $text, int $max = 110): string {
     <div><div class="num">2005</div><div class="lbl">Teaching since</div></div>
     <div><div class="num"><?php echo $teacherCount; ?></div><div class="lbl">Qualified teachers</div></div>
     <div><div class="num"><?php echo $branchCount; ?></div><div class="lbl">Branch<?php echo $branchCount === 1 ? '' : 'es'; ?></div></div>
-    <div><div class="num">MOE</div><div class="lbl">Ministry-registered</div></div>
 </div>
 
 <!-- ─── TEACHERS ─────────────────────────────────────────────────── -->
