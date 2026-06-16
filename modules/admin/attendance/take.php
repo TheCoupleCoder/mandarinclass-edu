@@ -63,6 +63,8 @@ if ($isTeacher) {
             c.id AS class_id,
             c.class_name,
             c.class_code,
+            c.start_date,
+            c.end_date,
             b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
@@ -86,6 +88,8 @@ if ($isTeacher) {
             c.id AS class_id,
             c.class_name,
             c.class_code,
+            c.start_date,
+            c.end_date,
             b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
@@ -105,69 +109,103 @@ if (!$session) {
     redirect('modules/admin/attendance/index.php');
 }
 
-$attendanceDate = getSessionDateForSelectedWeek($attendanceDate, $session['day_of_week']);
+$makeupDate = $_GET['makeup_date'] ?? '';
+$isMakeup   = $makeupDate !== '';
+if ($isMakeup) {
+    // One-off replacement / makeup class — use the exact date, no weekday snapping.
+    $attendanceDate = $makeupDate;
+} else {
+    $attendanceDate = getSessionDateForSelectedWeek($attendanceDate, $session['day_of_week']);
+}
+
+// Attendance is only valid within the class's run period.
+// A blank end date means the class is ongoing (no upper bound).
+$periodStart = !empty($session['start_date']) ? $session['start_date'] : null;
+$periodEnd   = !empty($session['end_date'])   ? $session['end_date']   : null;
+$dateInPeriod = function (string $d) use ($periodStart, $periodEnd): bool {
+    if ($periodStart !== null && $d < $periodStart) return false;
+    if ($periodEnd !== null && $d > $periodEnd) return false;
+    return true;
+};
+
+// Whether this session occurrence is marked "not held" (cancelled / holiday),
+// plus any replacement scheduled for it. (Not applicable in makeup mode.)
+ensure_class_session_cancellations_table($pdo);
+ensure_class_session_replacements_table($pdo);
+$cancellation = $isMakeup ? null : get_session_cancellation($pdo, $classSessionId, $attendanceDate);
+$replacement  = $cancellation ? get_session_replacement($pdo, $classSessionId, $attendanceDate) : null;
 
 $success = '';
+$error   = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $attendanceDate = $_POST['attendance_date'];
     $statuses = $_POST['status'] ?? [];
     $remarks = $_POST['remarks'] ?? [];
 
-    $validIdStmt = $pdo->prepare("SELECT student_id FROM student_classes WHERE class_id = :class_id");
-    $validIdStmt->execute(['class_id' => $session['class_id']]);
-    $validStudentIds = array_column($validIdStmt->fetchAll(), 'student_id');
+    if (!$isMakeup && !$dateInPeriod($attendanceDate)) {
+        $error = 'This date is outside the class period, so attendance was not saved.';
+    } elseif (!$isMakeup && $cancellation) {
+        $error = 'This session is marked as not held, so attendance was not saved.';
+    } else {
+        $validIdStmt = $pdo->prepare("SELECT student_id FROM student_classes WHERE class_id = :class_id");
+        $validIdStmt->execute(['class_id' => $session['class_id']]);
+        $validStudentIds = array_column($validIdStmt->fetchAll(), 'student_id');
 
-    $pdo->beginTransaction();
+        $pdo->beginTransaction();
 
-    try {
-        $stmt = $pdo->prepare("
-            INSERT INTO attendance (
-                class_id,
-                class_session_id,
-                student_id,
-                attendance_date,
-                status,
-                remarks
-            ) VALUES (
-                :class_id,
-                :class_session_id,
-                :student_id,
-                :attendance_date,
-                :status,
-                :remarks
-            )
-            ON DUPLICATE KEY UPDATE
-                status = VALUES(status),
-                remarks = VALUES(remarks),
-                updated_at = CURRENT_TIMESTAMP
-        ");
+        try {
+            $stmt = $pdo->prepare("
+                INSERT INTO attendance (
+                    class_id,
+                    class_session_id,
+                    student_id,
+                    attendance_date,
+                    status,
+                    remarks
+                ) VALUES (
+                    :class_id,
+                    :class_session_id,
+                    :student_id,
+                    :attendance_date,
+                    :status,
+                    :remarks
+                )
+                ON DUPLICATE KEY UPDATE
+                    status = VALUES(status),
+                    remarks = VALUES(remarks),
+                    updated_at = CURRENT_TIMESTAMP
+            ");
 
-        foreach ($statuses as $studentId => $status) {
-            if (!in_array((int)$studentId, $validStudentIds, true)) {
-                continue;
+            foreach ($statuses as $studentId => $status) {
+                if (!in_array((int)$studentId, $validStudentIds, true)) {
+                    continue;
+                }
+                if (!in_array($status, ['PRESENT', 'ABSENT', 'LATE', 'MC', 'HOLIDAY'], true)) {
+                    continue; // 'Unmarked' (or anything invalid) records no row
+                }
+                $stmt->execute([
+                    'class_id' => $session['class_id'],
+                    'class_session_id' => $classSessionId,
+                    'student_id' => (int)$studentId,
+                    'attendance_date' => $attendanceDate,
+                    'status' => $status,
+                    'remarks' => trim($remarks[$studentId] ?? '')
+                ]);
             }
-            $stmt->execute([
-                'class_id' => $session['class_id'],
-                'class_session_id' => $classSessionId,
-                'student_id' => (int)$studentId,
-                'attendance_date' => $attendanceDate,
-                'status' => $status,
-                'remarks' => trim($remarks[$studentId] ?? '')
-            ]);
+
+            $pdo->commit();
+            $success = 'Attendance saved successfully.';
+
+            audit_log(
+                'SAVE_ATTENDANCE',
+                'ATTENDANCE',
+                'Saved attendance for class session ID ' . $classSessionId . ' on ' . $attendanceDate
+            );
+        } catch (PDOException $e) {
+            $pdo->rollBack();
+            die('Failed to save attendance.');
         }
-
-        $pdo->commit();
-        $success = 'Attendance saved successfully.';
-
-        audit_log(
-            'SAVE_ATTENDANCE',
-            'ATTENDANCE',
-            'Saved attendance for class session ID ' . $classSessionId . ' on ' . $attendanceDate
-        );
-    } catch (PDOException $e) {
-        $pdo->rollBack();
-        die('Failed to save attendance.');
     }
 }
 
@@ -205,11 +243,12 @@ $studentStmt->execute([
 $students = $studentStmt->fetchAll();
 
 $statusList = [
-    'PRESENT' => 'Present',
-    'ABSENT'  => 'Absent',
-    'LATE'    => 'Late',
-    'MC'      => 'MC',
-    'HOLIDAY' => 'Holiday',
+    'UNMARKED' => 'Unmarked',
+    'PRESENT'  => 'Present',
+    'ABSENT'   => 'Absent',
+    'LATE'     => 'Late',
+    'MC'       => 'MC',
+    'HOLIDAY'  => 'Holiday',
 ];
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
@@ -238,6 +277,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     .att-late    input:checked + span { background:#d98200; border-color:#d98200; color:#fff; }
     .att-mc      input:checked + span { background:#2b6cb0; border-color:#2b6cb0; color:#fff; }
     .att-holiday input:checked + span { background:#6d584a; border-color:#6d584a; color:#fff; }
+    .att-unmarked input:checked + span { background:#6b7280; border-color:#6b7280; color:#fff; }
 
     .att-note-btn { background:none; border:none; color:var(--primary); font-weight:700; cursor:pointer; font-size:13px; white-space:nowrap; }
     .att-note { display:none; flex-basis:100%; margin-top:8px; }
@@ -278,30 +318,101 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php if ($success): ?>
                 <div class="alert-success"><?php echo e($success); ?></div>
             <?php endif; ?>
+            <?php if ($error): ?>
+                <div class="alert-error"><?php echo e($error); ?></div>
+            <?php endif; ?>
+            <?php if (isset($_GET['repl_error'])): ?>
+                <div class="alert-error">Please provide a valid replacement date and a start time earlier than the end time.</div>
+            <?php endif; ?>
 
-            <form method="get" class="mb-20">
-                <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
-                <label>Attendance Date</label>
-                <input type="date" name="date" value="<?php echo e($attendanceDate); ?>" class="filter-input">
-                <button type="submit" class="btn-dark">Load</button>
-            </form>
+            <?php if ($isMakeup): ?>
+                <div class="alert-warning">
+                    <strong>Replacement / makeup class</strong> on <?php echo e($attendanceDate); ?>
+                    — making up the <?php echo e(ucfirst(strtolower($session['day_of_week']))); ?>
+                    <?php echo e(substr($session['start_time'], 0, 5)); ?>–<?php echo e(substr($session['end_time'], 0, 5)); ?> session.
+                    Mark attendance for the students who attended.
+                </div>
+            <?php else: ?>
+                <form method="get" class="mb-20">
+                    <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                    <label>Attendance Date</label>
+                    <input type="date" name="date" value="<?php echo e($attendanceDate); ?>"<?php echo $periodStart ? ' min="' . e($periodStart) . '"' : ''; ?><?php echo $periodEnd ? ' max="' . e($periodEnd) . '"' : ''; ?> class="filter-input">
+                    <button type="submit" class="btn-dark">Load</button>
+                </form>
+            <?php endif; ?>
 
-            <?php if (empty($students)): ?>
+            <?php if (!$isMakeup && !$dateInPeriod($attendanceDate)): ?>
+                <div class="alert-error">
+                    The selected date (<?php echo e($attendanceDate); ?>) is outside this class's period
+                    (<?php echo e(class_period_label($periodStart, $periodEnd)); ?>). Attendance can only be
+                    recorded within the class period.
+                </div>
+            <?php elseif (!$isMakeup && $cancellation): ?>
+                <div class="alert-warning">
+                    This session is marked <strong>NOT HELD</strong> —
+                    <?php echo e(session_cancellation_label($cancellation['reason'])); ?><?php if ($cancellation['note'] !== ''): ?> (<?php echo e($cancellation['note']); ?>)<?php endif; ?>
+                    for <?php echo e($attendanceDate); ?>. Attendance is disabled for this date.
+                    <form method="post" action="cancel-session.php" style="margin-top:12px;"
+                          onsubmit="return confirm('Mark this class as held again on <?php echo e($attendanceDate); ?>?');">
+                        <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                        <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                        <input type="hidden" name="attendance_date" value="<?php echo e($attendanceDate); ?>">
+                        <input type="hidden" name="action" value="uncancel">
+                        <button type="submit" class="btn-dark">Mark as held / Undo</button>
+                    </form>
+
+                    <div style="margin-top:16px;padding-top:14px;border-top:1px solid rgba(0,0,0,0.12);">
+                        <?php if ($replacement): ?>
+                            <strong>Replacement class</strong> scheduled for
+                            <?php echo e($replacement['replacement_date']); ?>
+                            (<?php echo e(substr($replacement['start_time'], 0, 5)); ?>–<?php echo e(substr($replacement['end_time'], 0, 5)); ?>)<?php if ($replacement['note'] !== ''): ?> — <?php echo e($replacement['note']); ?><?php endif; ?>.
+                            <div style="margin-top:10px;display:flex;gap:10px;flex-wrap:wrap;">
+                                <a class="primary-btn" href="take.php?class_session_id=<?php echo e($classSessionId); ?>&makeup_date=<?php echo e($replacement['replacement_date']); ?>">
+                                    Take replacement attendance
+                                </a>
+                                <form method="post" action="replacement.php"
+                                      onsubmit="return confirm('Remove the scheduled replacement class?');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                                    <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                                    <input type="hidden" name="original_date" value="<?php echo e($attendanceDate); ?>">
+                                    <input type="hidden" name="action" value="remove">
+                                    <button type="submit" class="btn-dark">Remove replacement</button>
+                                </form>
+                            </div>
+                        <?php else: ?>
+                            <form method="post" action="replacement.php">
+                                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                                <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                                <input type="hidden" name="original_date" value="<?php echo e($attendanceDate); ?>">
+                                <input type="hidden" name="action" value="schedule">
+                                <label style="font-weight:600;">Schedule a replacement class</label>
+                                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;">
+                                    <input type="date" name="replacement_date" required class="filter-input">
+                                    <input type="time" name="start_time" value="<?php echo e(substr($session['start_time'], 0, 5)); ?>" required class="filter-input">
+                                    <input type="time" name="end_time" value="<?php echo e(substr($session['end_time'], 0, 5)); ?>" required class="filter-input">
+                                    <button type="submit" class="btn-dark">Schedule replacement</button>
+                                </div>
+                                <input name="note" placeholder="Note (optional)" maxlength="255" class="form-control" style="flex:1;min-width:160px;margin-top:10px;">
+                            </form>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            <?php elseif (empty($students)): ?>
                 <p class="muted-text">No students enrolled in this class.</p>
             <?php else: ?>
-                <form method="post">
+                <form method="post" onsubmit="return attConfirmSave();">
                     <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
                     <input type="hidden" name="attendance_date" value="<?php echo e($attendanceDate); ?>">
 
                     <div class="att-toolbar">
                         <button type="button" class="att-mark-all" onclick="attMarkAllPresent()">✓ Mark all Present</button>
-                        <span class="muted-text">Tap a status for each student. Most are present by default — just change the exceptions.</span>
+                        <span class="muted-text">Students start <strong>Unmarked</strong> — tap a status for each, or use "Mark all Present". Anyone left Unmarked is not recorded.</span>
                     </div>
 
                     <div class="att-list">
                         <?php foreach ($students as $student): ?>
                             <?php
-                            $currentStatus = $student['attendance_status'] ?? 'PRESENT';
+                            $currentStatus = $student['attendance_status'] ?? 'UNMARKED';
                             $hasRemark = trim((string)$student['attendance_remarks']) !== '';
                             $sid = (int)$student['student_id'];
                             ?>
@@ -346,6 +457,27 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <button type="submit" class="primary-btn">Save Attendance</button>
                     </div>
                 </form>
+
+                <?php if (!$isMakeup): ?>
+                <form method="post" action="cancel-session.php"
+                      style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border-light);"
+                      onsubmit="return confirm('Mark this class as NOT held on <?php echo e($attendanceDate); ?>? Any attendance already recorded for this date will be cleared.');">
+                    <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                    <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                    <input type="hidden" name="attendance_date" value="<?php echo e($attendanceDate); ?>">
+                    <input type="hidden" name="action" value="cancel">
+                    <label style="font-weight:600;">Class didn't run this date?</label>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;">
+                        <select name="reason" class="filter-input">
+                            <option value="CANCELLED">Class Cancelled</option>
+                            <option value="HOLIDAY">Public Holiday</option>
+                            <option value="OTHER">Other</option>
+                        </select>
+                        <button type="submit" class="btn-dark">Mark as not held</button>
+                        <input name="note" placeholder="Note (optional)" maxlength="255" class="form-control" style="min-width:100px;">
+                    </div>
+                </form>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>
@@ -378,6 +510,29 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     function attToggleNote(btn) {
         var note = btn.closest('.att-row').querySelector('.att-note');
         if (note) note.classList.toggle('show');
+    }
+
+    // Students default to Unmarked; warn before saving if some (or all) are unrecorded.
+    function attConfirmSave() {
+        var counts = { PRESENT:0, ABSENT:0, LATE:0, MC:0, HOLIDAY:0 };
+        var unmarked = 0, total = 0;
+        document.querySelectorAll('.att-row').forEach(function (row) {
+            total++;
+            var sel = row.querySelector('input[type=radio]:checked');
+            if (sel && counts.hasOwnProperty(sel.value)) { counts[sel.value]++; }
+            else { unmarked++; }
+        });
+        var marked = total - unmarked;
+        if (marked === 0) {
+            return confirm('No students have been marked — nothing will be saved. Continue anyway?');
+        }
+        var summary = 'Present: ' + counts.PRESENT + ', Absent: ' + counts.ABSENT
+            + ', Late: ' + counts.LATE + ', MC: ' + counts.MC + ', Holiday: ' + counts.HOLIDAY;
+        var msg = 'Save attendance for ' + marked + ' of ' + total + ' students?';
+        if (unmarked > 0) {
+            msg += '\n(' + unmarked + ' left Unmarked — they will not be recorded.)';
+        }
+        return confirm(msg + '\n\n' + summary);
     }
 
     document.addEventListener('change', function (e) {

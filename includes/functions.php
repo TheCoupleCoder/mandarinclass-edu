@@ -889,6 +889,93 @@ function ensure_payment_proofs_table(PDO $pdo): void
     ");
 }
 
+/* =========================
+   Session "not held" flag (class-wide cancellation / public holiday)
+========================= */
+
+function ensure_class_session_cancellations_table(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS class_session_cancellations (
+            id               INT AUTO_INCREMENT PRIMARY KEY,
+            class_session_id INT          NOT NULL,
+            class_id         INT          NOT NULL,
+            session_date     DATE         NOT NULL,
+            reason           VARCHAR(20)  NOT NULL DEFAULT 'CANCELLED',
+            note             VARCHAR(255) NOT NULL DEFAULT '',
+            created_by       INT          NULL,
+            created_at       TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_session_date (class_session_id, session_date),
+            INDEX idx_csc_class (class_id),
+            INDEX idx_csc_date (session_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+}
+
+/** The cancellation row for a session on a date, or null if it ran as normal. */
+function get_session_cancellation(PDO $pdo, int $classSessionId, string $date): ?array
+{
+    $stmt = $pdo->prepare("
+        SELECT id, reason, note, created_at
+        FROM class_session_cancellations
+        WHERE class_session_id = :sid AND session_date = :d
+        LIMIT 1
+    ");
+    $stmt->execute(['sid' => $classSessionId, 'd' => $date]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}
+
+/** Human-friendly label for a session cancellation reason. */
+function session_cancellation_label(string $reason): string
+{
+    $map = [
+        'CANCELLED' => 'Class Cancelled',
+        'HOLIDAY'   => 'Public Holiday',
+        'OTHER'     => 'Not Held',
+    ];
+    return $map[$reason] ?? 'Not Held';
+}
+
+/* =========================
+   Replacement / makeup classes
+========================= */
+
+function ensure_class_session_replacements_table(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS class_session_replacements (
+            id                        INT AUTO_INCREMENT PRIMARY KEY,
+            class_id                  INT          NOT NULL,
+            original_class_session_id INT          NOT NULL,
+            original_date             DATE         NOT NULL,
+            replacement_date          DATE         NOT NULL,
+            start_time                TIME         NOT NULL,
+            end_time                  TIME         NOT NULL,
+            note                      VARCHAR(255) NOT NULL DEFAULT '',
+            created_by                INT          NULL,
+            created_at                TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_original (original_class_session_id, original_date),
+            INDEX idx_csr_class (class_id),
+            INDEX idx_csr_date (replacement_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+}
+
+/** The replacement scheduled for a cancelled session occurrence, or null. */
+function get_session_replacement(PDO $pdo, int $originalSessionId, string $originalDate): ?array
+{
+    $stmt = $pdo->prepare("
+        SELECT id, replacement_date, start_time, end_time, note
+        FROM class_session_replacements
+        WHERE original_class_session_id = :sid AND original_date = :d
+        LIMIT 1
+    ");
+    $stmt->execute(['sid' => $originalSessionId, 'd' => $originalDate]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}
+
 /** Absolute filesystem path to the payment proofs upload directory. */
 function payment_proof_upload_dir(): string
 {

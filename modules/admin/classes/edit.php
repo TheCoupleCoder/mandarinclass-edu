@@ -172,36 +172,66 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'id' => $id
             ]);
 
-            $deleteStmt = $pdo->prepare("
-                DELETE FROM class_sessions
+            // Diff sessions instead of wipe-and-recreate, so kept sessions retain
+            // their IDs (and their attendance stays attached). Dropped sessions are
+            // soft-deleted (status INACTIVE), never hard-deleted — their history
+            // and any "not held" flags survive.
+            $existingStmt = $pdo->prepare("
+                SELECT id, day_of_week, start_time, end_time
+                FROM class_sessions
                 WHERE class_id = :class_id
             ");
-            $deleteStmt->execute(['class_id' => $id]);
+            $existingStmt->execute(['class_id' => $id]);
 
-            $sessionStmt = $pdo->prepare("
-                INSERT INTO class_sessions (
-                    class_id,
-                    day_of_week,
-                    start_time,
-                    end_time,
-                    status
-                ) VALUES (
-                    :class_id,
-                    :day_of_week,
-                    :start_time,
-                    :end_time,
-                    'ACTIVE'
-                )
+            $sigToId = [];
+            foreach ($existingStmt->fetchAll() as $row) {
+                $sig = $row['day_of_week'] . '|' . substr($row['start_time'], 0, 5) . '|' . substr($row['end_time'], 0, 5);
+                if (!isset($sigToId[$sig])) {
+                    $sigToId[$sig] = (int)$row['id'];
+                }
+            }
+
+            $reuseStmt = $pdo->prepare("
+                UPDATE class_sessions
+                SET status = 'ACTIVE', day_of_week = :day_of_week, start_time = :start_time, end_time = :end_time
+                WHERE id = :id
+            ");
+            $insertSession = $pdo->prepare("
+                INSERT INTO class_sessions (class_id, day_of_week, start_time, end_time, status)
+                VALUES (:class_id, :day_of_week, :start_time, :end_time, 'ACTIVE')
             ");
 
+            $keepIds = [];
             foreach ($sessions as $session) {
-                $sessionStmt->execute([
-                    'class_id' => $id,
-                    'day_of_week' => $session['day_of_week'],
-                    'start_time' => $session['start_time'],
-                    'end_time' => $session['end_time']
-                ]);
+                $sig = $session['day_of_week'] . '|' . substr($session['start_time'], 0, 5) . '|' . substr($session['end_time'], 0, 5);
+                if (isset($sigToId[$sig])) {
+                    $reuseStmt->execute([
+                        'day_of_week' => $session['day_of_week'],
+                        'start_time'  => $session['start_time'],
+                        'end_time'    => $session['end_time'],
+                        'id'          => $sigToId[$sig],
+                    ]);
+                    $keepIds[] = $sigToId[$sig];
+                } else {
+                    $insertSession->execute([
+                        'class_id'    => $id,
+                        'day_of_week' => $session['day_of_week'],
+                        'start_time'  => $session['start_time'],
+                        'end_time'    => $session['end_time'],
+                    ]);
+                    $newId = (int)$pdo->lastInsertId();
+                    $keepIds[] = $newId;
+                    $sigToId[$sig] = $newId;
+                }
             }
+
+            $ph = implode(',', array_fill(0, count($keepIds), '?'));
+            $deactivateStmt = $pdo->prepare("
+                UPDATE class_sessions
+                SET status = 'INACTIVE'
+                WHERE class_id = ? AND status = 'ACTIVE' AND id NOT IN ($ph)
+            ");
+            $deactivateStmt->execute(array_merge([$id], $keepIds));
 
             $pdo->commit();
 

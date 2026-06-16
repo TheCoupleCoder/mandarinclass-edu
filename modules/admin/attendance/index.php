@@ -18,6 +18,9 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_class_session_cancellations_table($pdo);
+ensure_class_session_replacements_table($pdo);
+
 $isTeacher = current_user_role() === ROLE_TEACHER;
 $teacherId = null;
 
@@ -69,10 +72,13 @@ function attendanceBadge(array $session, array $attCounts): array
 }
 
 /** Renders one class card (shared by the today panel and the week accordion). */
-function renderClassCard(array $session, string $selectedDate, array $attCounts, bool $isSelectedToday, int $nowTs): void
+function renderClassCard(array $session, string $selectedDate, array $attCounts, bool $isSelectedToday, int $nowTs, array $cancelled = []): void
 {
     $color = classColor((int)$session['class_id']);
     $badge = attendanceBadge($session, $attCounts);
+    $inPeriod = (empty($session['start_date']) || $session['session_date'] >= $session['start_date'])
+             && (empty($session['end_date'])   || $session['session_date'] <= $session['end_date']);
+    $cancelReason = $cancelled[$session['class_session_id'] . '|' . $session['session_date']] ?? null;
 
     $isNow = false;
     if ($isSelectedToday && $session['session_date'] === date('Y-m-d')) {
@@ -106,14 +112,23 @@ function renderClassCard(array $session, string $selectedDate, array $attCounts,
 
         <div class="class-card-footer">
             <span class="student-pill"><?php echo (int)$session['student_count']; ?> students</span>
-            <span class="att-badge <?php echo $badge['class']; ?>"><?php echo e($badge['label']); ?></span>
+            <?php if ($cancelReason): ?>
+                <span class="att-badge att-badge-none">Not held · <?php echo e(session_cancellation_label($cancelReason)); ?></span>
+            <?php else: ?>
+                <span class="att-badge <?php echo $badge['class']; ?>"><?php echo e($badge['label']); ?></span>
+            <?php endif; ?>
         </div>
 
         <div class="card-actions">
-            <?php if (can('create', 'module_attendance')): ?>
-            <a href="<?php echo $takeUrl; ?>" class="att-take-btn">Take Attendance</a>
+            <?php if (!$inPeriod): ?>
+                <span class="att-view-link" style="color:var(--text-muted);font-weight:600;">Outside class period</span>
+                <a href="<?php echo $viewUrl; ?>" class="att-view-link">View</a>
+            <?php else: ?>
+                <?php if (can('create', 'module_attendance')): ?>
+                <a href="<?php echo $takeUrl; ?>" class="att-take-btn">Take Attendance</a>
+                <?php endif; ?>
+                <a href="<?php echo $viewUrl; ?>" class="att-view-link">View</a>
             <?php endif; ?>
-            <a href="<?php echo $viewUrl; ?>" class="att-view-link">View</a>
         </div>
     </div>
     <?php
@@ -170,7 +185,7 @@ if ($selectedBranch) {
     if ($isTeacher) {
         $stmt = $pdo->prepare("
             SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
-                   c.id AS class_id, c.class_code, c.class_name, b.branch_name, b.branch_code,
+                   c.id AS class_id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code,
                    u.full_name AS teacher_name, COUNT(sc.student_id) AS student_count
             FROM class_sessions cs
             INNER JOIN classes c ON cs.class_id = c.id
@@ -179,14 +194,14 @@ if ($selectedBranch) {
             LEFT JOIN users u ON t.user_id = u.id
             LEFT JOIN student_classes sc ON c.id = sc.class_id
             WHERE c.teacher_id = :teacher_id AND c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
-            GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, b.branch_name, b.branch_code, u.full_name
+            GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code, u.full_name
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
         ");
         $stmt->execute(['teacher_id' => $teacherId, 'branch_id' => $selectedBranchId]);
     } else {
         $stmt = $pdo->prepare("
             SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
-                   c.id AS class_id, c.class_code, c.class_name, b.branch_name, b.branch_code,
+                   c.id AS class_id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code,
                    u.full_name AS teacher_name, COUNT(sc.student_id) AS student_count
             FROM class_sessions cs
             INNER JOIN classes c ON cs.class_id = c.id
@@ -195,7 +210,7 @@ if ($selectedBranch) {
             LEFT JOIN users u ON t.user_id = u.id
             LEFT JOIN student_classes sc ON c.id = sc.class_id
             WHERE c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
-            GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, b.branch_name, b.branch_code, u.full_name
+            GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code, u.full_name
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
         ");
         $stmt->execute(['branch_id' => $selectedBranchId]);
@@ -226,6 +241,7 @@ foreach ($sessions as $session) {
 
 // Batched count of already-recorded attendance per (session, date).
 $attCounts = [];
+$cancelled = [];
 if (!empty($allSessionIds)) {
     $idPh   = implode(',', array_fill(0, count($allSessionIds), '?'));
     $datePh = implode(',', array_fill(0, count($allDates), '?'));
@@ -239,7 +255,41 @@ if (!empty($allSessionIds)) {
     foreach ($countStmt->fetchAll() as $r) {
         $attCounts[$r['class_session_id'] . '|' . $r['attendance_date']] = (int)$r['cnt'];
     }
+
+    // Sessions marked "not held" (cancelled / public holiday) for the shown dates.
+    $cancelStmt = $pdo->prepare("
+        SELECT class_session_id, session_date, reason
+        FROM class_session_cancellations
+        WHERE class_session_id IN ($idPh) AND session_date IN ($datePh)
+    ");
+    $cancelStmt->execute(array_merge($allSessionIds, array_keys($allDates)));
+    foreach ($cancelStmt->fetchAll() as $r) {
+        $cancelled[$r['class_session_id'] . '|' . $r['session_date']] = $r['reason'];
+    }
 }
+
+// Replacement / makeup classes scheduled within the selected week.
+$weekStart = getSessionDateForSelectedWeek($selectedDate, 'MONDAY');
+$weekEnd   = date('Y-m-d', strtotime($weekStart . ' +6 days'));
+
+$replParams = ['ws' => $weekStart, 'we' => $weekEnd, 'bid' => $selectedBranchId];
+$replSql = "
+    SELECT r.replacement_date, r.start_time, r.end_time, r.note,
+           r.original_class_session_id, r.original_date,
+           c.id AS class_id, c.class_code, c.class_name
+    FROM class_session_replacements r
+    INNER JOIN classes c ON r.class_id = c.id
+    WHERE r.replacement_date BETWEEN :ws AND :we
+      AND c.branch_id = :bid
+";
+if ($isTeacher) {
+    $replSql .= " AND c.teacher_id = :tid ";
+    $replParams['tid'] = $teacherId;
+}
+$replSql .= " ORDER BY r.replacement_date, r.start_time";
+$replStmt = $pdo->prepare($replSql);
+$replStmt->execute($replParams);
+$replacements = $replStmt->fetchAll();
 
 $selectedDayKey   = strtoupper(date('l', strtotime($selectedDate)));
 $panelSessions    = $sessionsByDay[$selectedDayKey] ?? [];
@@ -370,7 +420,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php else: ?>
                             <div class="class-list">
                                 <?php foreach ($panelSessions as $session): ?>
-                                    <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs); ?>
+                                    <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs, $cancelled); ?>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
@@ -392,9 +442,38 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <div class="day-content">
                                         <div class="class-list">
                                             <?php foreach ($daySessions as $session): ?>
-                                                <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs); ?>
+                                                <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs, $cancelled); ?>
                                             <?php endforeach; ?>
                                         </div>
+                                    </div>
+                                </div>
+                            <?php endforeach; ?>
+                        </div>
+                    <?php endif; ?>
+
+                    <?php if (!empty($replacements)): ?>
+                        <div class="att-section-title">Replacement classes this week</div>
+                        <p class="att-section-sub">One-off makeup sessions for <?php echo e(date('j M', strtotime($weekStart))); ?>–<?php echo e(date('j M', strtotime($weekEnd))); ?>.</p>
+                        <div class="class-list">
+                            <?php foreach ($replacements as $r): ?>
+                                <?php $rc = classColor((int)$r['class_id']); ?>
+                                <div class="class-card" style="border-color:<?php echo $rc['border']; ?>;">
+                                    <div class="class-card-title">
+                                        <?php echo e($r['class_name']); ?>
+                                        <span class="now-tag" style="background:#7c3aed;">Replacement</span>
+                                    </div>
+                                    <div class="class-card-code"><?php echo e($r['class_code']); ?></div>
+                                    <div class="class-detail"><span class="class-detail-label">Date</span><span><?php echo e(date('D, j M', strtotime($r['replacement_date']))); ?></span></div>
+                                    <div class="class-detail"><span class="class-detail-label">Time</span><span><?php echo e(substr($r['start_time'], 0, 5)); ?> – <?php echo e(substr($r['end_time'], 0, 5)); ?></span></div>
+                                    <div class="class-detail"><span class="class-detail-label">Makeup of</span><span><?php echo e(date('j M', strtotime($r['original_date']))); ?></span></div>
+                                    <?php if ($r['note'] !== ''): ?>
+                                    <div class="class-detail"><span class="class-detail-label">Note</span><span><?php echo e($r['note']); ?></span></div>
+                                    <?php endif; ?>
+                                    <div class="card-actions">
+                                        <?php if (can('create', 'module_attendance')): ?>
+                                        <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/take.php?class_session_id=<?php echo (int)$r['original_class_session_id']; ?>&makeup_date=<?php echo e($r['replacement_date']); ?>" class="att-take-btn">Take Attendance</a>
+                                        <?php endif; ?>
+                                        <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo (int)$r['original_class_session_id']; ?>&start_date=<?php echo e($r['replacement_date']); ?>&end_date=<?php echo e($r['replacement_date']); ?>" class="att-view-link">View</a>
                                     </div>
                                 </div>
                             <?php endforeach; ?>
