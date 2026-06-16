@@ -371,7 +371,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     Take replacement attendance
                                 </a>
                                 <form method="post" action="replacement.php"
-                                      onsubmit="return confirm('Remove the scheduled replacement class?');">
+                                      onsubmit="return confirm('Remove the scheduled replacement class? Any attendance recorded for the replacement date will be cleared.');">
                                     <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
                                     <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
                                     <input type="hidden" name="original_date" value="<?php echo e($attendanceDate); ?>">

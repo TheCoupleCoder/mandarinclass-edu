@@ -369,6 +369,21 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <a href="index.php" class="ml-10">Cancel</a>
             </form>
+
+            <?php if ($class['status'] === 'ACTIVE'): ?>
+            <hr style="margin:24px 0;border:none;border-top:1px solid var(--border-light);">
+            <h3>Finished with this class?</h3>
+            <p class="muted-text">
+                Closing archives the class: it's hidden from active use (attendance, scheduling, enrolment)
+                and its end date is set to today if one isn't set. All history is kept, and it can be reopened later.
+            </p>
+            <form method="post" action="close.php"
+                  onsubmit="return confirm('Close and archive this class now? It will be hidden from active use. History is kept.');">
+                <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                <input type="hidden" name="id" value="<?php echo e($class['id']); ?>">
+                <button type="submit" class="btn-dark">Close &amp; Archive Class</button>
+            </form>
+            <?php endif; ?>
         </div>
     </div>
 

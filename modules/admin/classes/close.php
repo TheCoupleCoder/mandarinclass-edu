@@ -1,0 +1,55 @@
+<?php
+
+require_once __DIR__ . '/../../../includes/auth.php';
+
+require_login();
+
+if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+    redirect('index.php');
+}
+require_feature('module_classes');
+require_permission('edit', 'module_classes');
+
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+    redirect('modules/admin/classes/index.php');
+}
+
+enforce_csrf_protection();
+
+require_once __DIR__ . '/../../../config/database.php';
+
+$id = (int)($_POST['id'] ?? 0);
+
+if ($id <= 0) {
+    redirect('modules/admin/classes/index.php');
+}
+
+$db  = new Database();
+$pdo = $db->connect();
+
+$stmt = $pdo->prepare("SELECT id, class_code, class_name, status, end_date FROM classes WHERE id = :id LIMIT 1");
+$stmt->execute(['id' => $id]);
+$class = $stmt->fetch();
+
+if (!$class) {
+    redirect('modules/admin/classes/index.php');
+}
+
+$today = date('Y-m-d');
+
+// Closing archives the class: stamp today as the end date if one isn't already
+// set, and deactivate it. History is preserved; it can be reopened via Activate.
+$endDate = (!empty($class['end_date']) && $class['end_date'] !== '0000-00-00')
+    ? $class['end_date']
+    : $today;
+
+$pdo->prepare("
+    UPDATE classes
+    SET status = 'INACTIVE', end_date = :end_date
+    WHERE id = :id
+")->execute(['end_date' => $endDate, 'id' => $id]);
+
+audit_log('CLOSE_CLASS', 'CLASSES',
+    'Closed class ID ' . $id . ' (' . $class['class_code'] . ' ' . $class['class_name'] . '), end date ' . $endDate);
+
+redirect('modules/admin/classes/index.php?closed=1');

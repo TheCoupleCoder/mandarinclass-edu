@@ -57,11 +57,15 @@ if ($hasAttendance->fetch()) {
 }
 
 ensure_enrollment_history_table($pdo);
+ensure_class_session_cancellations_table($pdo);
+ensure_class_session_replacements_table($pdo);
 
 try {
     $pdo->beginTransaction();
     $pdo->prepare("DELETE FROM class_sessions WHERE class_id = :id")->execute(['id' => $id]);
     $pdo->prepare("DELETE FROM student_enrollment_history WHERE class_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM class_session_cancellations WHERE class_id = :id")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM class_session_replacements WHERE class_id = :id")->execute(['id' => $id]);
     $pdo->prepare("DELETE FROM classes WHERE id = :id")->execute(['id' => $id]);
     $pdo->commit();
 } catch (PDOException $e) {

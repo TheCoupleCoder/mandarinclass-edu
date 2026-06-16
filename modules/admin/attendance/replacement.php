@@ -77,13 +77,46 @@ $backUrl     = 'modules/admin/attendance/take.php?class_session_id=' . $classSes
     . '&date=' . rawurlencode($originalDate);
 
 if ($action === 'remove') {
-    $pdo->prepare("
-        DELETE FROM class_session_replacements
+    // Look up the replacement's date so we can clear any attendance recorded for it.
+    $rowStmt = $pdo->prepare("
+        SELECT replacement_date
+        FROM class_session_replacements
         WHERE original_class_session_id = :sid AND original_date = :d
-    ")->execute(['sid' => $classSessionId, 'd' => $originalDate]);
+        LIMIT 1
+    ");
+    $rowStmt->execute(['sid' => $classSessionId, 'd' => $originalDate]);
+    $replacementDate = $rowStmt->fetchColumn();
+
+    $cleared = 0;
+
+    $pdo->beginTransaction();
+
+    try {
+        // The makeup's attendance is stored against the original session id on the
+        // replacement date — clear it so removing the replacement leaves no orphans.
+        if ($replacementDate !== false) {
+            $clearStmt = $pdo->prepare("
+                DELETE FROM attendance
+                WHERE class_session_id = :sid AND attendance_date = :d
+            ");
+            $clearStmt->execute(['sid' => $classSessionId, 'd' => $replacementDate]);
+            $cleared = $clearStmt->rowCount();
+        }
+
+        $pdo->prepare("
+            DELETE FROM class_session_replacements
+            WHERE original_class_session_id = :sid AND original_date = :d
+        ")->execute(['sid' => $classSessionId, 'd' => $originalDate]);
+
+        $pdo->commit();
+    } catch (PDOException $e) {
+        $pdo->rollBack();
+        die('Failed to remove replacement.');
+    }
 
     audit_log('REPLACEMENT_REMOVED', 'ATTENDANCE',
-        'Removed replacement for session ID ' . $classSessionId . ' (missed ' . $originalDate . ')');
+        'Removed replacement for session ID ' . $classSessionId . ' (missed ' . $originalDate . ')'
+        . '; cleared ' . $cleared . ' attendance record(s)');
 
     redirect($backUrl);
 }
