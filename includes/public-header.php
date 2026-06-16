@@ -100,7 +100,7 @@ $waUrl          = 'https://wa.me/60166228057';
         </div>
 
         <!-- 4. E-SHOP (Materials & Books) -->
-        <a href="https://mandarinclass.my/bookstorepagev2/" target="_blank" class="pub-nav-main">📚 E-Shop</a>
+        <a href="https://mandarinclass.my/v2/bookstorepagev2/" target="_blank" class="pub-nav-main">📚 E-Shop</a>
 
         <!-- 5. INTERNATIONAL STUDENT (Special Programs) -->
         <a href="https://mandarinclass.my/v2/internationalstudent/" target="_blank" class="pub-nav-main">🌍 International</a>
