@@ -61,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $yearsOfExperience = (int)($_POST['years_of_experience'] ?? 0);
     $qualifications    = trim($_POST['qualifications']     ?? '');
     $biography         = trim($_POST['biography']         ?? '');
-    $is_public         = trim($_POST['is_public']         ?? '');
+    $is_public         = isset($_POST['is_public']) ? 1 : 0;
 
     if ($fullName === '') {
         $error = 'Full name is required.';
