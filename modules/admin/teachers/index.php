@@ -76,15 +76,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="alert-error"><?php echo e($flashError); ?></div>
         <?php endif; ?>
         <div class="content-card">
-            <div class="filter-form">
-                <h2>Teachers</h2>
+            <div class="page-title-row">
+                <div>
+                    <h2>Teachers</h2>
+                </div>
                 <a href="<?php echo BASE_URL; ?>/modules/admin/users/create.php?role=TEACHER" class="primary-btn">
                     + Add Teacher
                 </a>
             </div>
 
             <form method="get">
-                <div class="search-bar">
+                <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search teacher..." value="<?php echo e($search); ?>">
                     <button type="submit">Search</button>
                 </div>

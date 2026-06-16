@@ -61,7 +61,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="alert-error"><?php echo e($flashError); ?></div>
         <?php endif; ?>
         <div class="content-card">
-            <div class="filter-form">
+            <div class="page-title-row">
                 <h2>Branches</h2>
                 <a href="create.php" class="primary-btn">
                     + Add Branch
@@ -69,7 +69,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <form method="get">
-                <div class="search-bar">
+                <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search by code, name, contact, email..." value="<?php echo e($search); ?>">
                     <button type="submit">Search</button>
                 </div>

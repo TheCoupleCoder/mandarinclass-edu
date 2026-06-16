@@ -95,15 +95,18 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="alert-error"><?php echo e($flashError); ?></div>
         <?php endif; ?>
         <div class="content-card">
-            <div class="filter-form">
-                <h2>Users</h2>
+            <div class="page-title-row">
+                <div>
+                    <h2>Users</h2>
+                </div>
+
                 <a href="create.php" class="primary-btn">
                     + Add User
                 </a>
             </div>
 
             <form method="get">
-                <div class="search-bar">
+                <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search by name, username, email, mobile..." value="<?php echo e($search); ?>">
                     <button type="submit">Search</button>
                 </div>

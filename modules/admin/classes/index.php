@@ -113,7 +113,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <form method="get">
-                <div class="search-bar">
+                <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search class, branch, teacher..." value="<?php echo e($search); ?>">
                     <button type="submit">Search</button>
                 </div>

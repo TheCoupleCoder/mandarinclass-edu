@@ -90,7 +90,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <form method="get">
-                <div class="search-bar">
+                <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search class, subject, teacher..." value="<?php echo e($search); ?>">
                     <select name="status" class="filter-input">
                         <option value="">All statuses</option>
