@@ -1978,7 +1978,7 @@ body.ui-contrast .muted-text { color: #333 !important; }
         content: ' ▼'; font-size: 11px; margin-left: 4px;
     }
     .pub-nav-submenu {
-        display: none; position: absolute; top: 100%; left: 0; background: #fff;
+        display: none; position: absolute; top: 100%; right: 0; left: auto; background: #fff;
         border: 1px solid var(--border-light); border-radius: 6px; box-shadow: 0 12px 32px rgba(44, 22, 13, 0.15);
         min-width: 280px; max-height: 500px; overflow-y: auto; z-index: 1000; padding: 8px 0;
     }

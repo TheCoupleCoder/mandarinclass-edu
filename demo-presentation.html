@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mandarin EDU Portal — Client Demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --cream:#f5eee4;
+  --cream-2:#f9f3ec;
+  --brown:#8b451e;
+  --brown-dark:#6e3415;
+  --ink:#2c160d;
+  --accent:#c47253;
+  --muted:#6d584a;
+  --line:#d8cabb;
+  --good:#2e7d52;
+}
+*{margin:0;padding:0;box-sizing:border-box;}
+html,body{height:100%;}
+body{
+  font-family:'Inter',sans-serif;
+  background:#2c160d;
+  color:var(--ink);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  min-height:100vh;
+  overflow:hidden;
+}
+
+/* DECK */
+.deck{width:100%;height:100vh;position:relative;}
+.slide{
+  position:absolute;inset:0;
+  display:none;
+  flex-direction:column;
+  padding:60px 80px;
+  background:var(--cream);
+  animation:fade .35s ease;
+}
+.slide.active{display:flex;}
+@keyframes fade{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:none;}}
+
+h1,h2,h3,.title{font-family:'Playfair Display',serif;color:var(--ink);}
+.eyebrow{color:var(--accent);font-size:14px;letter-spacing:3px;font-weight:700;text-transform:uppercase;margin-bottom:18px;}
+.slide h2{font-size:46px;line-height:1.1;margin-bottom:8px;}
+.slide .sub{color:var(--muted);font-size:18px;margin-bottom:34px;max-width:820px;}
+
+/* TITLE SLIDE */
+.cover{
+  background:
+    radial-gradient(circle at 78% 18%, rgba(196,114,83,.25), transparent 45%),
+    linear-gradient(135deg,#3a1d10,#1d0e07);
+  color:#fff;justify-content:center;
+}
+.cover .brand-cn{font-family:'Playfair Display',serif;font-size:22px;opacity:.8;letter-spacing:2px;margin-bottom:24px;}
+.cover h1{color:#fff;font-size:72px;line-height:1.05;font-weight:800;max-width:900px;}
+.cover .lead{color:#e9d8c8;font-size:22px;margin-top:24px;max-width:640px;line-height:1.5;}
+.cover .meta{margin-top:54px;display:flex;gap:46px;}
+.cover .meta div span{display:block;}
+.cover .meta .n{font-family:'Playfair Display',serif;font-size:40px;font-weight:700;}
+.cover .meta .l{font-size:12px;letter-spacing:1.5px;opacity:.7;text-transform:uppercase;margin-top:4px;}
+.cover .url{margin-top:40px;font-size:15px;color:var(--accent);letter-spacing:1px;}
+
+/* GRIDS / CARDS */
+.grid{display:grid;gap:20px;}
+.g2{grid-template-columns:1fr 1fr;}
+.g3{grid-template-columns:repeat(3,1fr);}
+.card{
+  background:var(--cream-2);
+  border:1px solid var(--line);
+  border-radius:16px;
+  padding:26px 28px;
+}
+.card h3{font-size:22px;margin-bottom:10px;display:flex;align-items:center;gap:12px;}
+.card p{color:var(--muted);font-size:15px;line-height:1.55;}
+.card ul{margin:10px 0 0 0;list-style:none;}
+.card ul li{font-size:15px;color:var(--ink);padding:6px 0 6px 22px;position:relative;}
+.card ul li::before{content:'';position:absolute;left:0;top:13px;width:7px;height:7px;border-radius:50%;background:var(--brown);}
+.ico{
+  width:42px;height:42px;border-radius:11px;background:var(--brown);
+  color:#fff;display:inline-flex;align-items:center;justify-content:center;
+  font-size:20px;flex:0 0 auto;
+}
+
+/* STEP / FLOW */
+.flow{display:flex;flex-direction:column;gap:14px;margin-top:6px;}
+.step{display:flex;align-items:center;gap:22px;background:var(--cream-2);border:1px solid var(--line);border-radius:14px;padding:18px 24px;}
+.step .num{width:44px;height:44px;border-radius:50%;background:var(--brown);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-family:'Playfair Display',serif;font-size:20px;flex:0 0 auto;}
+.step .txt strong{font-size:18px;}
+.step .txt p{color:var(--muted);font-size:14px;margin-top:2px;}
+
+/* TABLE */
+table{width:100%;border-collapse:collapse;font-size:16px;}
+th,td{text-align:left;padding:14px 16px;border-bottom:1px solid var(--line);}
+th{font-size:12px;letter-spacing:1.5px;text-transform:uppercase;color:var(--muted);}
+.pill{display:inline-block;padding:4px 12px;border-radius:999px;font-size:13px;font-weight:600;}
+.pill.live{background:#e0f0e6;color:var(--good);}
+.pill.role{background:#efe2d6;color:var(--brown);}
+
+.big-list{display:grid;grid-template-columns:1fr 1fr;gap:14px 50px;margin-top:10px;}
+.big-list .li{display:flex;gap:14px;align-items:flex-start;padding:8px 0;}
+.big-list .li .k{font-size:18px;}
+.big-list .li b{font-size:18px;}
+.big-list .li p{color:var(--muted);font-size:14px;margin-top:2px;}
+
+.tag{display:inline-block;background:#efe2d6;color:var(--brown);font-size:12px;font-weight:600;padding:4px 10px;border-radius:6px;margin-right:6px;}
+
+/* FOOTER / NAV */
+.foot{position:absolute;bottom:24px;left:80px;right:80px;display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--muted);}
+.cover .foot{color:#cab6a4;}
+.dots{display:flex;gap:7px;}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--line);}
+.dot.on{background:var(--brown);width:22px;border-radius:5px;}
+.nav{position:fixed;bottom:20px;right:24px;display:flex;gap:8px;z-index:50;}
+.nav button{width:40px;height:40px;border-radius:10px;border:none;background:rgba(255,255,255,.18);color:#fff;font-size:18px;cursor:pointer;backdrop-filter:blur(4px);}
+.nav button:hover{background:var(--brown);}
+.hint{position:fixed;top:18px;right:24px;font-size:12px;color:rgba(255,255,255,.5);z-index:50;}
+
+@media print{
+  body{overflow:visible;background:#fff;}
+  .deck,.slide{position:static;height:auto;}
+  .slide{display:flex!important;page-break-after:always;min-height:100vh;border-bottom:1px solid #ccc;}
+  .nav,.hint{display:none;}
+}
+</style>
+</head>
+<body>
+
+<div class="hint">← → to navigate · F11 fullscreen · Ctrl/Cmd+P → PDF</div>
+
+<div class="deck" id="deck">
+
+  <!-- 1. COVER -->
+  <section class="slide cover active">
+    <div class="brand-cn">EDU Mandarin (KL) · 吉隆坡卓越汉语</div>
+    <h1>School Management Portal</h1>
+    <div class="lead">A single platform to run branches, classes, teachers and online lessons — built for the way the school actually operates.</div>
+    <div class="meta">
+      <div><span class="n">5</span><span class="l">Live Modules</span></div>
+      <div><span class="n">5</span><span class="l">User Roles</span></div>
+      <div><span class="n">1</span><span class="l">Public Website</span></div>
+    </div>
+    <div class="url">https://mandarinclass.my/portal</div>
+    <div class="foot"><span>Client Demo</span><span>2026</span></div>
+  </section>
+
+  <!-- 2. WHAT IT IS -->
+  <section class="slide">
+    <div class="eyebrow">Overview</div>
+    <h2>One portal for the whole school</h2>
+    <div class="sub">Replacing spreadsheets and scattered messages with a secure, role-aware system that everyone logs into.</div>
+    <div class="grid g3">
+      <div class="card"><h3><span class="ico">🏫</span>Operations</h3><p>Branches, classes, schedules and teacher assignments managed in one place, with built-in conflict checks.</p></div>
+      <div class="card"><h3><span class="ico">👥</span>People</h3><p>Staff, teachers and accounts managed by role — each person sees exactly what they should.</p></div>
+      <div class="card"><h3><span class="ico">🌐</span>Public presence</h3><p>An opt-in public teacher directory that markets the school to prospective students.</p></div>
+    </div>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 3. ROLES / ACCESS -->
+  <section class="slide">
+    <div class="eyebrow">Access Model</div>
+    <h2>Everyone sees the right thing</h2>
+    <div class="sub">Access is driven by role. The same portal adapts its menus and permissions to who logs in — secure by design.</div>
+    <table>
+      <tr><th>Role</th><th>What they do</th><th>Today's demo</th></tr>
+      <tr><td><span class="pill role">Admin</span></td><td>Runs the school — manages users, teachers, branches, classes, online lessons</td><td><span class="pill live">Main login</span></td></tr>
+      <tr><td><span class="pill role">Teacher</span></td><td>Manages their own classes and online availability</td><td><span class="pill live">Shown</span></td></tr>
+      <tr><td><span class="pill role">Student / Parent</span></td><td>Views classes, books online lessons, tracks payments</td><td>Phase 2</td></tr>
+    </table>
+    <p style="margin-top:26px;color:var(--muted);font-size:15px;">🔒 Secure login with CSRF protection and brute-force lockout. The system is built in controlled phases — today we focus on the modules that are live now.</p>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 4. AGENDA -->
+  <section class="slide">
+    <div class="eyebrow">Agenda</div>
+    <h2>What we'll walk through</h2>
+    <div class="big-list">
+      <div class="li"><span class="k">🌐</span><div><b>Public Teacher Directory</b><p>The school's public-facing face</p></div></div>
+      <div class="li"><span class="k">🏢</span><div><b>Branches</b><p>School locations</p></div></div>
+      <div class="li"><span class="k">📚</span><div><b>Classes</b><p>Scheduling & enrolment</p></div></div>
+      <div class="li"><span class="k">🧑‍🏫</span><div><b>Teachers</b><p>Staff & public profiles</p></div></div>
+      <div class="li"><span class="k">💻</span><div><b>Online Classes</b><p>Bookable live lessons</p></div></div>
+      <div class="li"><span class="k">👤</span><div><b>Users & Teacher Portal</b><p>Accounts & the teacher view</p></div></div>
+    </div>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 5. PUBLIC DIRECTORY -->
+  <section class="slide">
+    <div class="eyebrow">Module 01 · Public</div>
+    <h2>Public Teacher Directory</h2>
+    <div class="sub">A polished, public-facing page that markets your teachers to prospective students — no login required.</div>
+    <div class="grid g2">
+      <div class="card"><h3><span class="ico">⭐</span>What visitors see</h3>
+        <ul><li>Browse the school's teachers</li><li>Open an individual teacher profile</li><li>Professional, on-brand presentation</li></ul></div>
+      <div class="card"><h3><span class="ico">🎚️</span>You stay in control</h3>
+        <ul><li>Teachers appear only when you opt them in</li><li>Toggle visibility per teacher in one click</li><li>New teachers are hidden by default</li></ul></div>
+    </div>
+    <p style="margin-top:22px;"><span class="tag">Demo</span> Open the public page, then show how an admin publishes / hides a teacher.</p>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 6. BRANCHES -->
+  <section class="slide">
+    <div class="eyebrow">Module 02 · Admin</div>
+    <h2>Branches</h2>
+    <div class="sub">Manage every school location from one screen — the foundation everything else is organised around.</div>
+    <div class="grid g3">
+      <div class="card"><h3><span class="ico">➕</span>Create & edit</h3><p>Add new branches and keep their details up to date.</p></div>
+      <div class="card"><h3><span class="ico">🔁</span>Activate / pause</h3><p>Toggle a branch's status without deleting any history.</p></div>
+      <div class="card"><h3><span class="ico">🔗</span>Connected</h3><p>Classes and teachers attach to branches, keeping reporting clean.</p></div>
+    </div>
+    <p style="margin-top:22px;"><span class="tag">Demo</span> Create a branch, then toggle its status to show it disappear/return from selection lists.</p>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 7. CLASSES -->
+  <section class="slide">
+    <div class="eyebrow">Module 03 · Admin</div>
+    <h2>Classes</h2>
+    <div class="sub">The heart of the portal — create classes, assign teachers and students, and let the system catch scheduling clashes for you.</div>
+    <div class="grid g2">
+      <div class="card"><h3><span class="ico">🗓️</span>Schedule with confidence</h3>
+        <ul><li>Create & edit classes with full details</li><li>Automatic conflict checks on timetable clashes</li><li>Assign students to a class roster</li></ul></div>
+      <div class="card"><h3><span class="ico">📂</span>Full lifecycle</h3>
+        <ul><li>Close a class when a term ends</li><li>Activate / deactivate as needed</li><li>Delete with related records handled safely</li></ul></div>
+    </div>
+    <p style="margin-top:22px;"><span class="tag">Demo</span> Create a class, add students, then try a clashing time to show the conflict warning.</p>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 8. TEACHERS -->
+  <section class="slide">
+    <div class="eyebrow">Module 04 · Admin</div>
+    <h2>Teachers</h2>
+    <div class="sub">Maintain your teaching staff and decide who appears on the public website — all from one record.</div>
+    <div class="grid g3">
+      <div class="card"><h3><span class="ico">✏️</span>Manage staff</h3><p>Edit teacher details and keep the roster current.</p></div>
+      <div class="card"><h3><span class="ico">🌐</span>Publish profiles</h3><p>"Show on public website" controls the public directory, per teacher.</p></div>
+      <div class="card"><h3><span class="ico">🔁</span>Status control</h3><p>Toggle active status as staff come and go.</p></div>
+    </div>
+    <p style="margin-top:22px;"><span class="tag">Demo</span> Edit a teacher → tick "Show on public website" → refresh the public page to show the link.</p>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 9. ONLINE CLASSES -->
+  <section class="slide">
+    <div class="eyebrow">Module 05 · Admin + Teacher</div>
+    <h2>Online Classes</h2>
+    <div class="sub">Teachers publish recurring live-lesson slots; admins oversee the whole schedule and can cancel when needed.</div>
+    <div class="grid g2">
+      <div class="card"><h3><span class="ico">📡</span>Admin oversight</h3>
+        <ul><li>View all published online class slots</li><li>Inspect any session's details</li><li>Cancel a session centrally</li></ul></div>
+      <div class="card"><h3><span class="ico">🧑‍🏫</span>Teacher-driven</h3>
+        <ul><li>Teachers set their own availability</li><li>Slots are ready for students to book (Phase 2)</li><li>Designed for recurring weekly lessons</li></ul></div>
+    </div>
+    <p style="margin-top:22px;"><span class="tag">Demo</span> Show the admin list of online classes, open one, and walk the cancel flow.</p>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 10. USERS + TEACHER PORTAL -->
+  <section class="slide">
+    <div class="eyebrow">Module 06 · Admin + Teacher Portal</div>
+    <h2>Users & the Teacher View</h2>
+    <div class="sub">Full account control for admins — and a focused, separate workspace for teachers.</div>
+    <div class="grid g2">
+      <div class="card"><h3><span class="ico">👤</span>User management</h3>
+        <ul><li>Create, edit and delete accounts</li><li>Reset passwords & toggle active status</li><li>View full account details</li></ul></div>
+      <div class="card"><h3><span class="ico">🧭</span>Teacher portal</h3>
+        <ul><li>Teachers log into their own dashboard</li><li>Manage their classes (create / edit / close)</li><li>Set online availability</li></ul></div>
+    </div>
+    <p style="margin-top:22px;"><span class="tag">Demo</span> Create a user, then log in as a teacher to show the same data from their side.</p>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 11. SUGGESTED FLOW -->
+  <section class="slide">
+    <div class="eyebrow">Live Walkthrough</div>
+    <h2>Suggested demo flow</h2>
+    <div class="flow">
+      <div class="step"><div class="num">1</div><div class="txt"><strong>Open the public directory</strong><p>A strong visual opener — no login needed</p></div></div>
+      <div class="step"><div class="num">2</div><div class="txt"><strong>Log in as Admin → dashboard</strong><p>Show the role-aware home screen</p></div></div>
+      <div class="step"><div class="num">3</div><div class="txt"><strong>Branches → Classes → Teachers → Users</strong><p>The core management story, end to end</p></div></div>
+      <div class="step"><div class="num">4</div><div class="txt"><strong>Online Classes</strong><p>The scheduling & live-lesson feature</p></div></div>
+      <div class="step"><div class="num">5</div><div class="txt"><strong>Log in as a Teacher</strong><p>Same data, focused teacher workspace</p></div></div>
+    </div>
+    <div class="foot"><span>Mandarin EDU Portal</span><div class="dots"></div></div>
+  </section>
+
+  <!-- 12. CLOSING -->
+  <section class="slide cover">
+    <div class="eyebrow" style="color:var(--accent)">What's next</div>
+    <h1 style="font-size:60px;">Built in phases,<br>ready to grow</h1>
+    <div class="lead">Live today: Branches, Classes, Teachers, Online Classes, Users & the Teacher portal. Coming next: the Student portal, Attendance, Billing and Reports.</div>
+    <div class="url" style="margin-top:46px;">Thank you · 谢谢 · Questions?</div>
+    <div class="foot"><span>Mandarin EDU Portal</span><span>mandarinclass.my/portal</span></div>
+  </section>
+
+</div>
+
+<div class="nav">
+  <button onclick="go(-1)">‹</button>
+  <button onclick="go(1)">›</button>
+</div>
+
+<script>
+const slides=[...document.querySelectorAll('.slide')];
+let i=0;
+function render(){
+  slides.forEach((s,n)=>s.classList.toggle('active',n===i));
+  document.querySelectorAll('.dots').forEach(d=>{
+    d.innerHTML=slides.map((_,n)=>`<span class="dot ${n===i?'on':''}"></span>`).join('');
+  });
+}
+function go(d){i=Math.min(slides.length-1,Math.max(0,i+d));render();}
+document.addEventListener('keydown',e=>{
+  if(e.key==='ArrowRight'||e.key===' '||e.key==='PageDown')go(1);
+  if(e.key==='ArrowLeft'||e.key==='PageUp')go(-1);
+  if(e.key==='Home'){i=0;render();}
+  if(e.key==='End'){i=slides.length-1;render();}
+});
+render();
+</script>
+</body>
+</html>
