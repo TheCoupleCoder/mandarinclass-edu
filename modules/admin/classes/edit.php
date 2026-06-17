@@ -273,7 +273,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                        class="form-control">
 
                 <label>Branch *</label>
-                <select name="branch_id" required class="form-control js-searchable">
+                <select name="branch_id" required class="form-control">
                     <?php foreach ($branches as $branch): ?>
                         <option value="<?php echo e($branch['id']); ?>" <?php echo $class['branch_id'] == $branch['id'] ? 'selected' : ''; ?>>
                             <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
@@ -282,7 +282,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
 
                 <label>Teacher</label>
-                <select name="teacher_id" class="form-control-lg js-searchable">
+                <select name="teacher_id" class="form-control-lg">
                     <option value="">-- No Teacher Assigned --</option>
                     <?php foreach ($teachers as $teacher): ?>
                         <option value="<?php echo e($teacher['id']); ?>" <?php echo $class['teacher_id'] == $teacher['id'] ? 'selected' : ''; ?>>
