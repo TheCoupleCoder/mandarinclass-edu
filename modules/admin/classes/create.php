@@ -19,6 +19,8 @@ ensure_online_class_columns($pdo); // DDL — outside any transaction
 
 $error = '';
 
+$onlineEnabled = is_feature_enabled('module_online_classes');
+
 $branches = $pdo->query("
     SELECT id, branch_code, branch_name
     FROM branches
@@ -69,6 +71,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $teacherId = $_POST['teacher_id'] !== '' ? (int)$_POST['teacher_id'] : null;
     $feeType = $_POST['fee_type'] ?? 'MONTHLY';
     $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
+
+    $isOnline  = ($onlineEnabled && ($_POST['class_mode'] ?? 'IN_PERSON') === 'ONLINE') ? 1 : 0;
+    $subject   = $isOnline ? trim($_POST['subject'] ?? '') : '';
+    $capacity  = $isOnline ? (int)($_POST['capacity'] ?? 0) : null;
+
     $startDate = trim($_POST['start_date'] ?? '');
     $endDate = trim($_POST['end_date'] ?? '');
 
@@ -84,6 +91,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Invalid fee type.';
     } elseif ($feeAmount < 0) {
         $error = 'Fee amount cannot be negative.';
+    } elseif ($isOnline && $capacity < 1) {
+        $error = 'Online classes need a capacity of at least 1 student.';
     } elseif (($dateError = class_dates_error($startDate, $endDate)) !== '') {
         $error = $dateError;
     } elseif (empty($sessions)) {
@@ -120,6 +129,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     teacher_id,
                     fee_type,
                     fee_amount,
+                    is_online,
+                    subject,
+                    capacity,
                     start_date,
                     end_date,
                     status
@@ -130,6 +142,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     :teacher_id,
                     :fee_type,
                     :fee_amount,
+                    :is_online,
+                    :subject,
+                    :capacity,
                     :start_date,
                     :end_date,
                     'ACTIVE'
@@ -143,6 +158,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'teacher_id' => $teacherId,
                 'fee_type' => $feeType,
                 'fee_amount' => $feeAmount,
+                'is_online' => $isOnline,
+                'subject' => ($isOnline && $subject !== '') ? $subject : null,
+                'capacity' => $isOnline ? $capacity : null,
                 'start_date' => $startDate !== '' ? $startDate : null,
                 'end_date' => $endDate !== '' ? $endDate : null
             ]);
@@ -176,15 +194,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
-            audit_log('CREATE_CLASS', 'CLASSES', 'Created class ' . $className . ' (ID ' . $classId . ')');
+            audit_log('CREATE_CLASS', 'CLASSES',
+                'Created ' . ($isOnline ? 'online ' : '') . 'class ' . $className . ' (ID ' . $classId . ')');
 
-            redirect('modules/admin/classes/index.php');
+            redirect($isOnline
+                ? 'modules/admin/online-classes/index.php'
+                : 'modules/admin/classes/index.php');
         } catch (PDOException $e) {
             $pdo->rollBack();
             $error = 'Failed to create class. Class code may already exist.';
         }
     }
 }
+
+$mode = $_POST['class_mode'] ?? 'IN_PERSON';
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -205,6 +228,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <h3>Class Information</h3>
 
+                <?php if ($onlineEnabled): ?>
+                <label>Class Type *</label>
+                <select name="class_mode" id="class_mode" required class="form-control" onchange="toggleOnlineFields()">
+                    <option value="IN_PERSON" <?php echo $mode !== 'ONLINE' ? 'selected' : ''; ?>>In-person class</option>
+                    <option value="ONLINE"    <?php echo $mode === 'ONLINE' ? 'selected' : ''; ?>>Online class</option>
+                </select>
+                <?php else: ?>
+                <input type="hidden" name="class_mode" value="IN_PERSON">
+                <?php endif; ?>
+
                 <label>Class Code *</label>
                 <input name="class_code" required placeholder="e.g. CLS001"
                        class="form-control">
@@ -212,6 +245,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Class Name *</label>
                 <input name="class_name" required placeholder="e.g. Beginner Mandarin A"
                        class="form-control">
+
+                <div id="online-fields" style="<?php echo $mode === 'ONLINE' ? '' : 'display:none;'; ?>">
+                    <label>Subject</label>
+                    <input name="subject" placeholder="e.g. HSK 1 Speaking (optional)"
+                           class="form-control"
+                           value="<?php echo e($_POST['subject'] ?? ''); ?>">
+
+                    <label>Capacity (max students) *</label>
+                    <input type="number" name="capacity" min="1" step="1"
+                           class="form-control"
+                           value="<?php echo e($_POST['capacity'] ?? '1'); ?>">
+                    <p class="muted-text">Students self-book online classes until capacity is reached. Set to 1 for private classes.</p>
+                </div>
 
                 <label>Branch *</label>
                 <select name="branch_id" required class="form-control">
@@ -245,6 +291,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <p class="muted-text">Leave the end date blank for an ongoing class.</p>
 
                 <h3>Weekly Sessions</h3>
+                <p class="muted-text" id="sessions-hint" style="<?php echo $mode === 'ONLINE' ? '' : 'display:none;'; ?>">
+                    Add every weekly session this online class runs. A student who books the class joins all of them.
+                </p>
 
                 <div id="session-wrapper">
                     <div class="session-row">
@@ -303,6 +352,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
 <script>
+    function toggleOnlineFields() {
+        var modeEl = document.getElementById('class_mode');
+        var isOnline = modeEl && modeEl.value === 'ONLINE';
+        var fields = document.getElementById('online-fields');
+        var hint   = document.getElementById('sessions-hint');
+        if (fields) fields.style.display = isOnline ? '' : 'none';
+        if (hint)   hint.style.display   = isOnline ? '' : 'none';
+        var cap = document.querySelector('#online-fields input[name="capacity"]');
+        if (cap) cap.required = isOnline;
+    }
+
     function addSessionRow() {
         const wrapper = document.getElementById('session-wrapper');
         const firstRow = wrapper.querySelector('.session-row');
@@ -326,6 +386,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
         button.closest('.session-row').remove();
     }
+
+    toggleOnlineFields();
 </script>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
