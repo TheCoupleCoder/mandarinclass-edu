@@ -12,6 +12,8 @@ require_once __DIR__ . '/../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_online_class_columns($pdo); // DDL — ensures is_online/subject/capacity exist
+
 $today = date('Y-m-d');
 $todayDay = strtoupper(date('l'));
 
@@ -89,6 +91,54 @@ $todaySessionsStmt->execute([
 ]);
 $todaySessions = $todaySessionsStmt->fetchAll();
 
+// All active class sessions scheduled this week, grouped by weekday.
+$weekDays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
+
+$weekSessionsStmt = $pdo->query("
+    SELECT
+        cs.id AS class_session_id,
+        cs.day_of_week,
+        cs.start_time,
+        cs.end_time,
+        c.id AS class_id,
+        c.class_name,
+        c.class_code,
+        c.is_online,
+        b.branch_name,
+        u.full_name AS teacher_name,
+        COUNT(sc.student_id) AS student_count
+    FROM class_sessions cs
+    INNER JOIN classes c ON cs.class_id = c.id
+    INNER JOIN branches b ON c.branch_id = b.id
+    LEFT JOIN teachers t ON c.teacher_id = t.id
+    LEFT JOIN users u ON t.user_id = u.id
+    LEFT JOIN student_classes sc ON c.id = sc.class_id
+    WHERE cs.status = 'ACTIVE'
+      AND c.status = 'ACTIVE'
+    GROUP BY
+        cs.id,
+        cs.day_of_week,
+        cs.start_time,
+        cs.end_time,
+        c.id,
+        c.class_name,
+        c.class_code,
+        c.is_online,
+        b.branch_name,
+        u.full_name
+    ORDER BY cs.start_time ASC
+");
+$weekRows = $weekSessionsStmt->fetchAll();
+
+$weekSessions = array_fill_keys($weekDays, []);
+foreach ($weekRows as $weekRow) {
+    if (isset($weekSessions[$weekRow['day_of_week']])) {
+        $weekSessions[$weekRow['day_of_week']][] = $weekRow;
+    }
+}
+$weekSessionCount = count($weekRows);
+$cardColors = ['#8b451e','#b36633','#c47253','#7a3a12','#a05228','#d4814a','#6e3415'];
+
 $recentPayments = [];
 if ($showBilling) {
     $recentPaymentsStmt = $pdo->query("
@@ -151,6 +201,60 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <?php endif; ?>
         </div>
 
+        <div class="content-card">
+            <div class="page-title-row">
+                <div>
+                    <h2>This Week's Classes</h2>
+                    <p class="muted-text">All active classes scheduled this week, grouped by day.</p>
+                </div>
+
+                <a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php" class="primary-btn">
+                    Manage Classes
+                </a>
+            </div>
+
+            <?php if ($weekSessionCount === 0): ?>
+                <div class="kanban-empty">No active classes scheduled this week.</div>
+            <?php else: ?>
+                <?php $activeWeekDays = array_filter($weekSessions, fn($s) => !empty($s)); ?>
+                <div class="kanban-board">
+                    <?php foreach ($activeWeekDays as $weekDay => $sessions): ?>
+                    <div class="kanban-col">
+                        <div class="kanban-col-header">
+                            <span class="kanban-col-title"><?php echo ucfirst(strtolower($weekDay)); ?></span>
+                            <span class="kanban-col-count"><?php echo count($sessions); ?></span>
+                        </div>
+
+                        <?php foreach ($sessions as $s): ?>
+                        <?php $accentColor = $cardColors[$s['class_id'] % count($cardColors)]; ?>
+                        <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">
+                            <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
+                            <div class="kanban-card-code">
+                                <?php echo e($s['class_code']); ?><?php echo !empty($s['is_online']) ? ' · Online' : ''; ?>
+                            </div>
+                            <div class="kanban-card-meta">
+                                <span style="color:<?php echo $accentColor; ?>;">&#9679;</span>
+                                <?php echo e($s['branch_name']); ?>
+                            </div>
+                            <div class="kanban-card-meta">
+                                <?php echo e($s['teacher_name'] ?? '—'); ?>
+                            </div>
+                            <div class="kanban-card-footer">
+                                <span class="kanban-card-time">
+                                    <?php echo e(substr($s['start_time'], 0, 5)); ?> – <?php echo e(substr($s['end_time'], 0, 5)); ?>
+                                </span>
+                                <span class="kanban-card-students">
+                                    <?php echo e($s['student_count']); ?> student<?php echo (int)$s['student_count'] !== 1 ? 's' : ''; ?>
+                                </span>
+                            </div>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
+        </div>
+
         <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
         <div class="content-card">
             <h2>Login as User</h2>
@@ -210,20 +314,20 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <?php foreach ($todaySessions as $session): ?>
                         <tr>
                             <td data-label="Time">
-                                <?php echo e(substr($session[‘start_time’], 0, 5)); ?>
+                                <?php echo e(substr($session['start_time'], 0, 5)); ?>
                                 -
-                                <?php echo e(substr($session[‘end_time’], 0, 5)); ?>
+                                <?php echo e(substr($session['end_time'], 0, 5)); ?>
                             </td>
                             <td data-label="Class">
-                                <?php echo e($session[‘class_name’]); ?><br>
-                                <small><?php echo e($session[‘class_code’]); ?></small>
+                                <?php echo e($session['class_name']); ?><br>
+                                <small><?php echo e($session['class_code']); ?></small>
                             </td>
-                            <td data-label="Branch"><?php echo e($session[‘branch_name’]); ?></td>
-                            <td data-label="Teacher"><?php echo e($session[‘teacher_name’] ?? ‘-’); ?></td>
-                            <td data-label="Students"><?php echo e($session[‘student_count’]); ?></td>
+                            <td data-label="Branch"><?php echo e($session['branch_name']); ?></td>
+                            <td data-label="Teacher"><?php echo e($session['teacher_name'] ?? '-'); ?></td>
+                            <td data-label="Students"><?php echo e($session['student_count']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
-                                    <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session[‘class_session_id’]); ?>&date=<?php echo e($today); ?>">View Attendance</a>
+                                    <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">View Attendance</a>
                                 </div>
                             </td>
                         </tr>
@@ -269,15 +373,15 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
                     <?php foreach ($recentPayments as $payment): ?>
                         <tr>
-                            <td data-label="Date"><?php echo e($payment[‘payment_date’]); ?></td>
+                            <td data-label="Date"><?php echo e($payment['payment_date']); ?></td>
                             <td data-label="Student">
-                                <?php echo e($payment[‘student_name’]); ?><br>
-                                <small><?php echo e($payment[‘student_code’]); ?></small>
+                                <?php echo e($payment['student_name']); ?><br>
+                                <small><?php echo e($payment['student_code']); ?></small>
                             </td>
-                            <td data-label="Class"><?php echo e($payment[‘class_name’]); ?></td>
-                            <td data-label="Amount">RM<?php echo number_format((float)$payment[‘amount’], 2); ?></td>
-                            <td data-label="Method"><?php echo e($payment[‘payment_method’]); ?></td>
-                            <td data-label="Reference"><?php echo e($payment[‘reference_no’]); ?></td>
+                            <td data-label="Class"><?php echo e($payment['class_name']); ?></td>
+                            <td data-label="Amount">RM<?php echo number_format((float)$payment['amount'], 2); ?></td>
+                            <td data-label="Method"><?php echo e($payment['payment_method']); ?></td>
+                            <td data-label="Reference"><?php echo e($payment['reference_no']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
