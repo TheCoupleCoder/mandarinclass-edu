@@ -1,0 +1,15 @@
+# Uploads are user-supplied content — never execute anything here.
+# Defense-in-depth: even if a malicious file slips past validation, the server
+# must serve it as inert data, never run it.
+
+# Disable PHP execution (covers mod_php, php-fpm handlers, LiteSpeed)
+<FilesMatch "(?i)\.(php\d?|phtml|phps|phar|pht|cgi|pl|py|asp|aspx|jsp|sh)$">
+    Require all denied
+</FilesMatch>
+
+php_flag engine off
+
+# No directory listings
+Options -Indexes -ExecCGI
+RemoveHandler .php .phtml .phar
+AddType text/plain .php .phtml .phar

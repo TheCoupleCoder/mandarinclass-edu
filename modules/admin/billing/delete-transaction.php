@@ -25,6 +25,8 @@ if ($txId <= 0 || $billingId <= 0) {
 $db  = new Database();
 $pdo = $db->connect();
 
+ensure_credits_schema($pdo); // DDL — credit_ledger may need clawback below
+
 $txStmt = $pdo->prepare("
     SELECT id, amount, student_class_payment_id
     FROM payment_transactions
@@ -38,7 +40,7 @@ if (!$tx) {
     redirect('modules/admin/billing/view.php?id=' . $billingId);
 }
 
-$billingStmt = $pdo->prepare("SELECT amount_due, amount_paid, payment_status FROM student_class_payments WHERE id = :id LIMIT 1");
+$billingStmt = $pdo->prepare("SELECT amount_due, amount_paid, payment_status, package_id FROM student_class_payments WHERE id = :id LIMIT 1");
 $billingStmt->execute(['id' => $billingId]);
 $billing = $billingStmt->fetch();
 
@@ -73,6 +75,16 @@ try {
         'payment_status' => $newStatus,
         'id'             => $billingId,
     ]);
+
+    // Clawback: if this was a package invoice that is no longer fully paid, remove
+    // the credits that were auto-granted on full payment. Deleting (not reversing)
+    // keeps the source-keyed idempotency intact so a later re-payment grants again.
+    if ($newStatus !== 'PAID' && !empty($billing['package_id'])) {
+        $pdo->prepare("
+            DELETE FROM credit_ledger
+            WHERE source_type = 'payment' AND source_id = :sid AND reason = 'PURCHASE'
+        ")->execute(['sid' => $billingId]);
+    }
 
     $pdo->commit();
 } catch (PDOException $e) {

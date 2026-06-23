@@ -15,6 +15,8 @@ $db = new Database();
 $pdo = $db->connect();
 
 ensure_online_class_columns($pdo); // DDL — outside any transaction
+ensure_packages_schema($pdo);      // DDL — levels/programmes for the Level column
+ensure_credits_schema($pdo);       // DDL — classes.level_id column
 
 $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
 $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
@@ -38,6 +40,8 @@ $classesStmt = $pdo->prepare("
         c.start_date,
         c.end_date,
         b.branch_name,
+        lv.name AS level_name,
+        pr.name AS programme_name,
         GROUP_CONCAT(
             CONCAT(cs.day_of_week, ' ', TIME_FORMAT(cs.start_time, '%H:%i'), '-', TIME_FORMAT(cs.end_time, '%H:%i'))
             ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
@@ -46,10 +50,12 @@ $classesStmt = $pdo->prepare("
         COUNT(DISTINCT sc.student_id) AS student_count
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
+    LEFT JOIN levels lv ON c.level_id = lv.id
+    LEFT JOIN programmes pr ON lv.programme_id = pr.id
     LEFT JOIN class_sessions cs ON c.id = cs.class_id AND cs.status = 'ACTIVE'
     LEFT JOIN student_classes sc ON c.id = sc.class_id
     WHERE c.teacher_id = :teacher_id
-    GROUP BY c.id, c.class_code, c.class_name, c.fee_type, c.fee_amount, c.status, b.branch_name
+    GROUP BY c.id, c.class_code, c.class_name, c.fee_type, c.fee_amount, c.status, b.branch_name, lv.name, pr.name
     ORDER BY c.id DESC
 ");
 $classesStmt->execute(['teacher_id' => $teacherId]);
@@ -85,7 +91,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <p class="muted-text">Classes you are assigned to or have created.</p>
                 </div>
                 <?php if (can('create', 'module_classes')): ?>
-                <a href="create.php" class="primary-btn">+ Create Class</a>
+                <a href="<?php echo BASE_URL; ?>/modules/admin/classes/create.php" class="primary-btn">+ Create Class</a>
                 <?php endif; ?>
             </div>
 
@@ -96,6 +102,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Code</th>
                         <th>Class Name</th>
                         <th>Branch</th>
+                        <th>Level</th>
                         <th>Sessions</th>
                         <th>Period</th>
                         <th>Fee</th>
@@ -107,7 +114,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($classes)): ?>
                         <tr>
-                            <td data-label="" colspan="9">No classes found. <a href="create.php">Create your first class.</a></td>
+                            <td data-label="" colspan="10">No classes found. <a href="<?php echo BASE_URL; ?>/modules/admin/classes/create.php">Create your first class.</a></td>
                         </tr>
                     <?php endif; ?>
 
@@ -121,6 +128,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <?php endif; ?>
                             </td>
                             <td data-label="Branch"><?php echo e($class['branch_name']); ?></td>
+                            <td data-label="Level">
+                                <?php if (!empty($class['level_name'])): ?>
+                                    <?php echo e($class['level_name']); ?>
+                                    <br><small class="muted-text"><?php echo e($class['programme_name']); ?></small>
+                                <?php else: ?>
+                                    <span class="muted-text">—</span>
+                                <?php endif; ?>
+                            </td>
                             <td data-label="Sessions" style="font-size:13px;">
                                 <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">—</span>'; ?>
                             </td>

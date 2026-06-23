@@ -7,6 +7,7 @@ if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADM
     redirect('index.php');
 }
 require_feature('module_teachers');
+require_permission('view', 'module_teachers');
 
 require_once __DIR__ . '/../../../config/database.php';
 

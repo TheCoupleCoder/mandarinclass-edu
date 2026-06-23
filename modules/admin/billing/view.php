@@ -7,34 +7,18 @@ if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADM
     redirect('index.php');
 }
 require_feature('module_billing');
+require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
 
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_package_billing_columns($pdo); // DDL — package invoice columns
+
 $id = (int)($_GET['id'] ?? 0);
 
-$stmt = $pdo->prepare("
-    SELECT 
-        scp.*,
-        s.student_code,
-        u.full_name AS student_name,
-        u.email,
-        u.mobile_number,
-        c.class_code,
-        c.class_name,
-        b.branch_name
-    FROM student_class_payments scp
-    INNER JOIN students s ON scp.student_id = s.id
-    INNER JOIN users u ON s.user_id = u.id
-    INNER JOIN classes c ON scp.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
-    WHERE scp.id = :id
-    LIMIT 1
-");
-$stmt->execute(['id' => $id]);
-$payment = $stmt->fetch();
+$payment = fetch_billing_payment($pdo, $id);
 
 if (!$payment) {
     redirect('modules/admin/billing/index.php');
@@ -97,8 +81,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <span class="detail-value"><?php echo e($payment['mobile_number']); ?></span>
                 </div>
                 <div class="detail-item">
-                    <span class="detail-label">Class</span>
-                    <span class="detail-value"><?php echo e($payment['class_name']); ?> (<?php echo e($payment['class_code']); ?>)</span>
+                    <span class="detail-label"><?php echo !empty($payment['package_id']) ? 'Package' : 'Class'; ?></span>
+                    <span class="detail-value">
+                        <?php echo e(billing_item_label($payment)); ?>
+                        <?php if (empty($payment['package_id']) && !empty($payment['class_code'])): ?>
+                            (<?php echo e($payment['class_code']); ?>)
+                        <?php endif; ?>
+                    </span>
                 </div>
                 <div class="detail-item">
                     <span class="detail-label">Branch</span>

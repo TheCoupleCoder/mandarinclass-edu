@@ -7,6 +7,7 @@ if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADM
     redirect('index.php');
 }
 require_feature('module_billing');
+require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -14,6 +15,7 @@ $db  = new Database();
 $pdo = $db->connect();
 
 ensure_payment_proofs_table($pdo);
+ensure_package_billing_columns($pdo); // DDL — package invoice columns
 
 $statusFilter = strtoupper(trim($_GET['status'] ?? 'PENDING'));
 if (!in_array($statusFilter, ['PENDING', 'APPROVED', 'REJECTED', ''])) {
@@ -45,9 +47,9 @@ $sql = "
         pp.reviewed_at,
         u.full_name  AS student_name,
         s.student_code,
-        c.class_name,
-        c.class_code,
-        b.branch_name,
+        scp.package_id,
+        scp.item_label,
+        " . billing_item_columns() . ",
         scp.amount_due,
         scp.amount_paid,
         scp.payment_status AS billing_status
@@ -55,8 +57,7 @@ $sql = "
     INNER JOIN students s              ON pp.student_id               = s.id
     INNER JOIN users u                 ON s.user_id                   = u.id
     INNER JOIN student_class_payments scp ON pp.student_class_payment_id = scp.id
-    INNER JOIN classes c               ON scp.class_id                = c.id
-    INNER JOIN branches b              ON c.branch_id                 = b.id
+    " . billing_item_joins() . "
     WHERE 1 = 1
 ";
 $params = [];
@@ -122,7 +123,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tr>
                         <th>Submitted</th>
                         <th>Student</th>
-                        <th>Class</th>
+                        <th>Billed Item</th>
                         <th>Amount Claimed</th>
                         <th>Billing Status</th>
                         <th>File</th>
@@ -140,8 +141,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <span style="font-weight:600;"><?php echo e($p['student_name']); ?></span><br>
                                 <small style="color:var(--text-muted);"><?php echo e($p['student_code']); ?></small>
                             </td>
-                            <td data-label="Class">
-                                <?php echo e($p['class_name']); ?><br>
+                            <td data-label="Billed Item">
+                                <?php echo e(billing_item_label($p)); ?><br>
                                 <small style="color:var(--text-muted);"><?php echo e($p['branch_name']); ?></small>
                             </td>
                             <td data-label="Amount Claimed" style="font-weight:700;">

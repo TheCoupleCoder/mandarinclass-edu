@@ -6,6 +6,8 @@ require_once __DIR__ . '/../../../includes/header.php';
 if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
     redirect('index.php');
 }
+require_feature('module_reports');
+require_permission('view', 'module_reports');
 
 require_once __DIR__ . '/../../../config/database.php';
 

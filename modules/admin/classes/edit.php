@@ -16,6 +16,8 @@ $pdo = $db->connect();
 
 ensure_fee_type_options($pdo);     // DDL — outside any transaction
 ensure_online_class_columns($pdo); // DDL — outside any transaction
+ensure_packages_schema($pdo);      // DDL — levels table for the level selector
+ensure_credits_schema($pdo);       // DDL — classes.level_id column
 
 $id = (int)($_GET['id'] ?? 0);
 
@@ -55,7 +57,7 @@ $branches = $pdo->query("
 ")->fetchAll();
 
 $teachers = $pdo->query("
-    SELECT 
+    SELECT
         t.id,
         t.employee_code,
         u.full_name
@@ -65,30 +67,17 @@ $teachers = $pdo->query("
     ORDER BY u.full_name
 ")->fetchAll();
 
+$levelOptions = $pdo->query("
+    SELECT l.id, l.name AS level_name, p.name AS programme_name
+    FROM levels l
+    INNER JOIN programmes p ON l.programme_id = p.id
+    WHERE l.status = 'ACTIVE' AND p.status = 'ACTIVE'
+    ORDER BY p.name, l.sort_order, l.name
+")->fetchAll();
+
 $days = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
 
-function normalizeSessions(array $days, array $starts, array $ends): array
-{
-    $sessions = [];
-
-    for ($i = 0; $i < count($days); $i++) {
-        $day = $days[$i] ?? '';
-        $start = $starts[$i] ?? '';
-        $end = $ends[$i] ?? '';
-
-        if ($day === '' && $start === '' && $end === '') {
-            continue;
-        }
-
-        $sessions[] = [
-            'day_of_week' => $day,
-            'start_time' => $start,
-            'end_time' => $end
-        ];
-    }
-
-    return $sessions;
-}
+// normalizeSessions() lives in includes/functions.php (shared by admin & teacher class forms).
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $classCode = strtoupper(trim($_POST['class_code'] ?? ''));
@@ -97,6 +86,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $teacherId = $_POST['teacher_id'] !== '' ? (int)$_POST['teacher_id'] : null;
     $feeType = $_POST['fee_type'] ?? 'MONTHLY';
     $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
+    $levelId = ($_POST['level_id'] ?? '') !== '' ? (int)$_POST['level_id'] : null;
+    $subject = trim($_POST['subject'] ?? '');
     $status = $_POST['status'] ?? 'ACTIVE';
     $startDate = trim($_POST['start_date'] ?? '');
     $endDate = trim($_POST['end_date'] ?? '');
@@ -150,7 +141,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     class_code = :class_code,
                     class_name = :class_name,
                     branch_id = :branch_id,
+                    level_id = :level_id,
                     teacher_id = :teacher_id,
+                    subject = :subject,
                     fee_type = :fee_type,
                     fee_amount = :fee_amount,
                     start_date = :start_date,
@@ -163,7 +156,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'class_code' => $classCode,
                 'class_name' => $className,
                 'branch_id' => $branchId,
+                'level_id' => $levelId,
                 'teacher_id' => $teacherId,
+                'subject' => $subject !== '' ? $subject : null,
                 'fee_type' => $feeType,
                 'fee_amount' => $feeAmount,
                 'start_date' => $startDate !== '' ? $startDate : null,
@@ -272,6 +267,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <input name="class_name" value="<?php echo e($class['class_name']); ?>" required
                        class="form-control">
 
+                <label>Subject</label>
+                <input name="subject" class="form-control" placeholder="optional"
+                       value="<?php echo e($class['subject'] ?? ''); ?>">
+
                 <label>Branch *</label>
                 <select name="branch_id" required class="form-control">
                     <?php foreach ($branches as $branch): ?>
@@ -280,6 +279,27 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </option>
                     <?php endforeach; ?>
                 </select>
+
+                <label>Level (for credits)</label>
+                <select name="level_id" class="form-control">
+                    <option value="">-- No level (attendance won't use credits) --</option>
+                    <?php
+                    $lvlGroup = null;
+                    foreach ($levelOptions as $lo):
+                        if ($lo['programme_name'] !== $lvlGroup):
+                            if ($lvlGroup !== null) echo '</optgroup>';
+                            $lvlGroup = $lo['programme_name'];
+                            echo '<optgroup label="' . e($lvlGroup) . '">';
+                        endif;
+                    ?>
+                        <option value="<?php echo e($lo['id']); ?>"
+                            <?php echo ((int)($class['level_id'] ?? 0) === (int)$lo['id']) ? 'selected' : ''; ?>>
+                            <?php echo e($lo['level_name']); ?>
+                        </option>
+                    <?php endforeach; ?>
+                    <?php if ($lvlGroup !== null) echo '</optgroup>'; ?>
+                </select>
+                <p class="muted-text">Map this class to a level so attendance deducts 1 credit per session attended.</p>
 
                 <label>Teacher</label>
                 <select name="teacher_id" class="form-control-lg">
@@ -304,41 +324,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <h3>Weekly Sessions</h3>
 
-                <div id="session-wrapper">
-                    <?php foreach ($classSessions as $session): ?>
-                        <div class="session-row">
-                            <div>
-                                <label>Day *</label>
-                                <select name="session_day_of_week[]" required class="form-control">
-                                    <option value="">-- Select Day --</option>
-                                    <?php foreach ($days as $day): ?>
-                                        <option value="<?php echo $day; ?>" <?php echo $session['day_of_week'] === $day ? 'selected' : ''; ?>>
-                                            <?php echo $day; ?>
-                                        </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </div>
-
-                            <div>
-                                <label>Start Time *</label>
-                                <input type="time" name="session_start_time[]" value="<?php echo e(substr($session['start_time'], 0, 5)); ?>" required class="form-control">
-                            </div>
-
-                            <div>
-                                <label>End Time *</label>
-                                <input type="time" name="session_end_time[]" value="<?php echo e(substr($session['end_time'], 0, 5)); ?>" required class="form-control">
-                            </div>
-
-                            <button type="button" onclick="removeSessionRow(this)" class="btn-danger">
-                                Remove
-                            </button>
-                        </div>
-                    <?php endforeach; ?>
-                </div>
-
-                <button type="button" onclick="addSessionRow()" class="btn-dark mb-20">
-                    + Add Session
-                </button>
+                <?php
+                $renderSessions = $classSessions;
+                require __DIR__ . '/../../../includes/partials/class-session-rows.php';
+                ?>
 
                 <h3>Tuition Fee</h3>
 
@@ -387,30 +376,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         </div>
     </div>
 
-<script>
-    function addSessionRow() {
-        const wrapper = document.getElementById('session-wrapper');
-        const firstRow = wrapper.querySelector('.session-row');
-        const newRow = firstRow.cloneNode(true);
-
-        newRow.querySelectorAll('select, input').forEach(function (field) {
-            field.value = '';
-        });
-
-        wrapper.appendChild(newRow);
-    }
-
-    function removeSessionRow(button) {
-        const wrapper = document.getElementById('session-wrapper');
-        const rows = wrapper.querySelectorAll('.session-row');
-
-        if (rows.length <= 1) {
-            alert('At least one session is required.');
-            return;
-        }
-
-        button.closest('.session-row').remove();
-    }
-</script>
+<script src="<?php echo BASE_URL; ?>/assets/js/class-form.js"></script>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

@@ -15,6 +15,8 @@ require_once __DIR__ . '/../../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
+ensure_package_billing_columns($pdo); // DDL — package invoice columns
+
 $studentStmt = $pdo->prepare("SELECT id FROM students WHERE user_id = :user_id LIMIT 1");
 $studentStmt->execute(['user_id' => $_SESSION['user_id']]);
 $student = $studentStmt->fetch();
@@ -50,12 +52,11 @@ $sql = "
         scp.amount_paid,
         scp.payment_status,
         scp.due_date,
-        c.class_code,
-        c.class_name,
-        b.branch_name
+        scp.package_id,
+        scp.item_label,
+        " . billing_item_columns() . "
     FROM student_class_payments scp
-    INNER JOIN classes c  ON scp.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
+    " . billing_item_joins() . "
     WHERE scp.student_id = :student_id
 ";
 $params = ['student_id' => $studentId];
@@ -132,7 +133,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <table>
                     <thead>
                     <tr>
-                        <th>Class</th>
+                        <th>Billed Item</th>
                         <th>Period</th>
                         <th>Due Date</th>
                         <th>Due</th>
@@ -152,9 +153,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php foreach ($payments as $p): ?>
                         <?php $balance = (float)$p['amount_due'] - (float)$p['amount_paid']; ?>
                         <tr>
-                            <td data-label="Class">
-                                <?php echo e($p['class_name']); ?><br>
-                                <small><?php echo e($p['class_code']); ?> · <?php echo e($p['branch_name']); ?></small>
+                            <td data-label="Billed Item">
+                                <?php echo e(billing_item_label($p)); ?><br>
+                                <small><?php echo !empty($p['package_id']) ? '' : e($p['class_code']) . ' · '; ?><?php echo e($p['branch_name']); ?></small>
                             </td>
                             <td data-label="Period" style="font-size:13px;">
                                 <?php echo e($p['billing_period_start']); ?><br>→ <?php echo e($p['billing_period_end']); ?>

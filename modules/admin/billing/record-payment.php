@@ -14,23 +14,12 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_credits_schema($pdo);          // DDL — outside any transaction
+ensure_package_billing_columns($pdo); // DDL
+
 $id = (int)($_GET['id'] ?? 0);
 
-$stmt = $pdo->prepare("
-    SELECT 
-        scp.*,
-        s.student_code,
-        u.full_name AS student_name,
-        c.class_name
-    FROM student_class_payments scp
-    INNER JOIN students s ON scp.student_id = s.id
-    INNER JOIN users u ON s.user_id = u.id
-    INNER JOIN classes c ON scp.class_id = c.id
-    WHERE scp.id = :id
-    LIMIT 1
-");
-$stmt->execute(['id' => $id]);
-$payment = $stmt->fetch();
+$payment = fetch_billing_payment($pdo, $id);
 
 if (!$payment) {
     redirect('modules/admin/billing/index.php');
@@ -102,13 +91,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'id' => $id
             ]);
 
+            // Package invoice paid in full → grant the package's credits, once.
+            $creditsGranted = false;
+            if ($newStatus === 'PAID' && !empty($payment['package_id'])) {
+                $check = $pdo->prepare("
+                    SELECT id FROM credit_ledger
+                    WHERE source_type = 'payment' AND source_id = :sid
+                    LIMIT 1
+                ");
+                $check->execute(['sid' => $id]);
+                if (!$check->fetch()) {
+                    credit_grant_from_package($pdo, (int)$payment['student_id'], (int)$payment['package_id'], [
+                        'source_type' => 'payment',
+                        'source_id'   => $id,
+                        'note'        => 'Auto-grant on full payment (' . $payment['billing_period_start'] . ')',
+                    ]);
+                    $creditsGranted = true;
+                }
+            }
+
             $pdo->commit();
 
             audit_log(
                 'RECORD_PAYMENT',
                 'BILLING',
                 'Recorded payment RM' . number_format($amount, 2) . ' for billing ID ' . $id
+                . ($creditsGranted ? ' (credits granted)' : '')
             );
+
+            // Best-effort notification to the student once the invoice is fully paid.
+            // send_email() never throws and no-ops when mail isn't configured.
+            if ($newStatus === 'PAID' && !empty($payment['email'])) {
+                $item = billing_item_label($payment);
+                $body = '<p>Hi ' . e($payment['student_name']) . ',</p>'
+                    . '<p>We have received your payment of <strong>RM' . number_format((float)$payment['amount_due'], 2)
+                    . '</strong> for <strong>' . e($item) . '</strong>. Your invoice is now fully paid.</p>'
+                    . ($creditsGranted
+                        ? '<p><strong>Your class credits have been added to your account.</strong> You can spend them by attending classes at this level.</p>'
+                        : '')
+                    . '<p>Thank you!</p>';
+                send_email(
+                    $payment['email'],
+                    $payment['student_name'],
+                    'Payment received — ' . $item,
+                    email_layout('Payment Received', $body),
+                    ['related_type' => 'payment', 'related_id' => $id]
+                );
+            }
 
             redirect('modules/admin/billing/view.php?id=' . $id);
         } catch (PDOException $e) {
@@ -135,7 +164,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
 
             <h2><?php echo e($payment['student_name']); ?></h2>
-            <p><strong>Class:</strong> <?php echo e($payment['class_name']); ?></p>
+            <p><strong><?php echo !empty($payment['package_id']) ? 'Package' : 'Class'; ?>:</strong> <?php echo e(billing_item_label($payment)); ?></p>
+            <?php if (!empty($payment['package_id'])): ?>
+            <p class="muted-text">Paying this in full grants the package's credits to the student.</p>
+            <?php endif; ?>
             <p><strong>Amount Due:</strong> RM<?php echo number_format((float)$payment['amount_due'], 2); ?></p>
             <p><strong>Amount Paid:</strong> RM<?php echo number_format((float)$payment['amount_paid'], 2); ?></p>
             <p><strong>Balance:</strong> RM<?php echo number_format($balance, 2); ?></p>

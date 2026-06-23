@@ -24,23 +24,12 @@ if (!$student) {
 }
 $studentId = $student['id'];
 
+ensure_package_billing_columns($pdo); // DDL — package invoice columns
+
 $id = (int)($_GET['id'] ?? 0);
 
-// Only the student's own billing record.
-$stmt = $pdo->prepare("
-    SELECT
-        scp.*,
-        c.class_code,
-        c.class_name,
-        b.branch_name
-    FROM student_class_payments scp
-    INNER JOIN classes c  ON scp.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
-    WHERE scp.id = :id AND scp.student_id = :student_id
-    LIMIT 1
-");
-$stmt->execute(['id' => $id, 'student_id' => $studentId]);
-$payment = $stmt->fetch();
+// Only the student's own billing record (scoped by student id).
+$payment = fetch_billing_payment($pdo, $id, $studentId);
 
 if (!$payment) {
     redirect('modules/student/payments/index.php');
@@ -100,8 +89,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <div class="page-title-row">
                 <div>
-                    <h2><?php echo e($payment['class_name']); ?></h2>
-                    <p class="muted-text"><?php echo e($payment['class_code']); ?> · <?php echo e($payment['branch_name']); ?></p>
+                    <h2><?php echo e(billing_item_label($payment)); ?></h2>
+                    <p class="muted-text"><?php echo !empty($payment['package_id']) ? '' : e($payment['class_code']) . ' · '; ?><?php echo e($payment['branch_name']); ?></p>
                 </div>
                 <span class="<?php
                     echo $payment['payment_status'] === 'PAID' ? 'pill pill-success'

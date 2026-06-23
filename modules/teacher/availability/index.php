@@ -74,7 +74,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <h2>My Online Classes</h2>
                     <p class="muted-text">
                         Online classes students can book. Create one from
-                        <a href="<?php echo BASE_URL; ?>/modules/teacher/classes/create.php">My Classes → Create Class</a>
+                        <a href="<?php echo BASE_URL; ?>/modules/admin/classes/create.php">My Classes → Create Class</a>
                         and choose "Online class".
                     </p>
                 </div>
@@ -99,7 +99,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr>
                             <td data-label="" colspan="8">
                                 No online classes yet.
-                                <a href="<?php echo BASE_URL; ?>/modules/teacher/classes/create.php">Create one.</a>
+                                <a href="<?php echo BASE_URL; ?>/modules/admin/classes/create.php">Create one.</a>
                             </td>
                         </tr>
                     <?php endif; ?>

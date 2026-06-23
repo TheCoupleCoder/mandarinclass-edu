@@ -1,0 +1,2 @@
+# Shared PHP includes — loaded via require, never hit directly over HTTP.
+Require all denied

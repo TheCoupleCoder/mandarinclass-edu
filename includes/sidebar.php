@@ -57,6 +57,11 @@ if (!function_exists('nav_active')) {
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/online-classes/index.php" class="<?php echo nav_active('/modules/admin/online-classes/'); ?>">Online Classes</a></li>
             <?php endif; ?>
 
+            <?php if (can('view', 'module_packages')): ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/packages/index.php" class="<?php echo nav_active('/modules/admin/packages/index.php') ?: nav_active('/modules/admin/packages/programmes.php') ?: nav_active('/modules/admin/packages/levels.php') ?: nav_active('/modules/admin/packages/create.php') ?: nav_active('/modules/admin/packages/edit.php'); ?>">Packages</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/packages/credits.php" class="<?php echo nav_active('/modules/admin/packages/credit'); ?>">Student Credits</a></li>
+            <?php endif; ?>
+
             <?php if (can('view', 'module_attendance')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="<?php echo nav_active('/modules/admin/attendance/'); ?>">Attendance</a></li>
             <?php endif; ?>
@@ -76,6 +81,7 @@ if (!function_exists('nav_active')) {
             <?php if ($currentRole === ROLE_SUPER_ADMIN): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/backup/index.php" class="<?php echo nav_active('/modules/admin/backup/'); ?>">Backup</a></li>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/features/index.php" class="<?php echo nav_active('/modules/admin/features/'); ?>">Feature Flags</a></li>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/email-test.php" class="<?php echo nav_active('/modules/admin/email-test.php'); ?>">Email Test</a></li>
             <?php endif; ?>
 
         <?php elseif ($currentRole === ROLE_TEACHER): ?>

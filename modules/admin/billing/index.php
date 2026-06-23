@@ -15,6 +15,7 @@ $db  = new Database();
 $pdo = $db->connect();
 
 ensure_payment_proofs_table($pdo);
+ensure_package_billing_columns($pdo); // DDL — package invoice columns on student_class_payments
 $pendingProofs = (int)$pdo->query("SELECT COUNT(*) FROM payment_proofs WHERE status = 'PENDING'")->fetchColumn();
 
 // ── Filters ──────────────────────────────────────────────────────────────────
@@ -46,16 +47,15 @@ $sql = "
         scp.amount_paid,
         scp.payment_status,
         scp.due_date,
+        scp.package_id,
+        scp.item_label,
         s.student_code,
         u.full_name AS student_name,
-        c.class_code,
-        c.class_name,
-        b.branch_name
+        " . billing_item_columns() . "
     FROM student_class_payments scp
-    INNER JOIN students s  ON scp.student_id = s.id
-    INNER JOIN users u     ON s.user_id      = u.id
-    INNER JOIN classes c   ON scp.class_id   = c.id
-    INNER JOIN branches b  ON c.branch_id    = b.id
+    INNER JOIN students s   ON scp.student_id = s.id
+    INNER JOIN users u      ON s.user_id      = u.id
+    " . billing_item_joins() . "
     WHERE 1 = 1
 ";
 
@@ -64,6 +64,7 @@ $params = [];
 if ($search !== '') {
     $sql .= " AND (u.full_name LIKE :search OR s.student_code LIKE :search
                    OR c.class_name LIKE :search OR c.class_code LIKE :search
+                   OR pk.label LIKE :search OR lv.name LIKE :search
                    OR b.branch_name LIKE :search) ";
     $params['search'] = '%' . $search . '%';
 }
@@ -208,7 +209,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
                 <div style="display:flex;gap:8px;align-items:center;">
                     <?php if (can('create', 'module_billing')): ?>
-                    <a href="generate.php" class="primary-btn">+ Generate Billing</a>
+                    <a href="generate-packages.php" class="primary-btn">+ Bill Packages</a>
+                    <a href="first-invoice.php" class="btn-dark">New Student Invoice</a>
+                    <a href="generate.php" class="btn-dark">Class Billing</a>
                     <?php endif; ?>
                     <a href="proofs.php" class="btn-dark" style="position:relative;">
                         Proof Submissions
@@ -323,7 +326,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <thead>
                     <tr>
                         <th>Student</th>
-                        <th>Class</th>
+                        <th>Billed Item</th>
                         <th>Period</th>
                         <th>Amount Due</th>
                         <th>Paid</th>
@@ -358,8 +361,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <small style="color:var(--text-muted);"><?php echo e($p['student_code']); ?></small>
                             </td>
 
-                            <td data-label="Class">
-                                <?php echo e($p['class_name']); ?><br>
+                            <td data-label="Billed Item">
+                                <?php echo e(billing_item_label($p)); ?>
+                                <?php if (!empty($p['package_id'])): ?>
+                                    <span class="pill pill-neutral" style="font-size:10px;">Package</span>
+                                <?php endif; ?>
+                                <br>
                                 <small style="color:var(--text-muted);"><?php echo e($p['branch_name']); ?></small>
                             </td>
 

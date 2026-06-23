@@ -1,0 +1,2 @@
+# config/ is included by PHP via filesystem paths — never served over HTTP.
+Require all denied

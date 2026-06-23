@@ -31,11 +31,11 @@ $defaults = [
     ['module_students',   'Student Management','View and manage student records.',                          'Admin Modules'],
     ['module_branches',   'Branch Management', 'Create and manage school branches.',                        'Admin Modules'],
     ['module_classes',    'Class Management',  'Create and manage classes and weekly sessions.',            'Admin Modules'],
+    ['module_packages',   'Packages & Credits','Set up packages by level, credits and price; manage student credit balances.', 'Admin Modules'],
     ['module_attendance', 'Attendance',        'Take and review attendance for class sessions.',            'Admin Modules'],
     ['module_billing',    'Billing',           'Generate invoices, record payments, and waive fees.',       'Admin Modules'],
     ['module_reports',    'Reports',           'View attendance, billing, and student reports.',            'Admin Modules'],
     ['module_audit',      'Audit Logs',        'View system activity and login audit trail.',               'Admin Modules'],
-    ['module_backup',     'Database Backup',   'Download a full database backup.',                         'Admin Modules'],
     ['portal_teacher',    'Teacher Portal',    'Allow teachers to log in and access their dashboard.',      'Portals'],
     ['portal_student',    'Student Portal',    'Allow students to log in and access their dashboard.',      'Portals'],
     ['module_online_classes', 'Online Classes', 'Teachers publish weekly availability; students book a recurring online slot.', 'Online Classes'],
@@ -53,6 +53,27 @@ foreach ($defaults as [$key, $label, $desc, $cat]) {
         'category'    => $cat,
     ]);
 }
+
+// Email notifications ship OFF by default — opt in only once SMTP is verified.
+$pdo->prepare("
+    INSERT IGNORE INTO feature_flags (flag_key, label, description, category, is_enabled)
+    VALUES ('feature_email_notifications', 'Email Notifications',
+            'Send automated emails (e.g. payment received) to students. The Super Admin Email Test tool stays available regardless.',
+            'Notifications', 0)
+")->execute();
+
+// Teacher intro videos ship OFF — release once teachers are briefed and the
+// uploads folder is confirmed writable in production.
+$pdo->prepare("
+    INSERT IGNORE INTO feature_flags (flag_key, label, description, category, is_enabled)
+    VALUES ('feature_teacher_videos', 'Teacher Intro Videos',
+            'Let teachers add a self-introduction video (embed link or upload) to their profile.',
+            'Portals', 0)
+")->execute();
+
+// Database Backup is a SUPER_ADMIN-only tool gated by role (not this flag), so its
+// flag is meaningless here — remove it from release control. Safe and idempotent.
+$pdo->prepare("DELETE FROM feature_flags WHERE flag_key = 'module_backup'")->execute();
 
 // Permission matrix: create + seed the role_permissions table on first run.
 ensure_role_permissions_table($pdo);
@@ -134,6 +155,14 @@ foreach ($flags as $flag) {
     $grouped[$flag['category']][] = $flag;
 }
 
+$releasedCount = 0;
+foreach ($flags as $flag) {
+    if ($flag['is_enabled']) {
+        $releasedCount++;
+    }
+}
+$totalCount = count($flags);
+
 // Saved permission matrix for rendering the editor (falls back to defaults).
 $permMap     = get_role_permissions();
 $permModules = permission_modules();
@@ -148,9 +177,22 @@ $roleLabels  = [
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
+<style>
+    .feature-row { display:flex; align-items:center; gap:14px; padding:13px 14px;
+                   border:1px solid var(--border-light); border-radius:10px; margin-bottom:8px;
+                   background:var(--card-bg); }
+    .feature-row .feature-meta { flex:1; min-width:0; }
+    .feature-row .feature-name { font-weight:600; }
+    .feature-row .feature-desc { color:var(--text-muted); font-size:13px; margin-top:2px; }
+    .feature-row.is-hidden { opacity:0.72; }
+    .perm-na { color:var(--text-muted); user-select:none; }
+    tr.perm-row-hidden { opacity:0.5; }
+    tr.perm-row-hidden td:first-child { font-style:italic; }
+</style>
+
 <main class="main-content">
     <div class="topbar">
-        <h1>Feature Flags</h1>
+        <h1>Feature Flags &amp; Permissions</h1>
         <div class="user-info">
             Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
             <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
@@ -167,67 +209,56 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="alert-success" style="margin-bottom:20px;"><?php echo e($success); ?></div>
         <?php endif; ?>
 
-        <div class="alert-notice">
-            <strong>Note:</strong> SUPER_ADMIN always has full access regardless of these settings.
-            Disabling a feature hides it from the sidebar and blocks direct URL access for Admin, Teacher, and Student roles.
+        <div class="content-card" style="margin-bottom:20px;">
+            <div class="page-title-row">
+                <div>
+                    <h2 style="margin:0 0 4px;">Release Control</h2>
+                    <p class="muted-text" style="margin:0;">
+                        Switch features on or off, then fine-tune what each role can do below.
+                        <strong><?php echo $releasedCount; ?> of <?php echo $totalCount; ?></strong> features released.
+                    </p>
+                </div>
+            </div>
+            <div class="alert-notice" style="margin-top:14px;margin-bottom:0;">
+                <strong>How it works:</strong>
+                <span class="pill pill-success">Released</span> = visible to Admin / Teacher / Student.
+                <span class="pill pill-danger">Hidden</span> = removed from their sidebar and blocked by direct URL.
+                <strong>SUPER_ADMIN always sees everything</strong>, regardless of these settings.
+            </div>
         </div>
 
         <?php foreach ($grouped as $category => $items): ?>
-        <div class="content-card" style="margin-bottom:24px;">
-            <h2 style="margin-bottom:4px;"><?php echo e($category); ?></h2>
-            <p class="muted-text" style="margin-bottom:20px;">
-                <?php
-                $categoryBlurbs = [
-                    'Admin Modules'  => 'Control which admin modules are accessible to ADMIN-role users.',
-                    'Portals'        => 'Control which user portals are open for login and access.',
-                    'Online Classes' => 'Control the online class booking feature for teachers and students.',
-                ];
-                echo $categoryBlurbs[$category] ?? '';
-                ?>
-            </p>
+        <?php
+        $categoryBlurbs = [
+            'Admin Modules'  => 'Control which admin modules are accessible to ADMIN-role users.',
+            'Portals'        => 'Control which user portals are open for login and access.',
+            'Online Classes' => 'Control the online class booking feature for teachers and students.',
+            'Notifications'  => 'Control automated email notifications (requires SMTP set up in config/mail.php).',
+        ];
+        ?>
+        <div class="content-card" style="margin-bottom:20px;">
+            <h2 style="margin-bottom:2px;"><?php echo e($category); ?></h2>
+            <p class="muted-text" style="margin:0 0 16px;"><?php echo e($categoryBlurbs[$category] ?? ''); ?></p>
 
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                    <tr>
-                        <th>Module / Feature</th>
-                        <th>Description</th>
-                        <th style="text-align:center;width:110px;">Status</th>
-                        <th style="text-align:center;width:120px;">Action</th>
-                    </tr>
-                    </thead>
-                    <tbody>
-                    <?php foreach ($items as $flag): ?>
-                        <tr>
-                            <td style="font-weight:600;"><?php echo e($flag['label']); ?></td>
-                            <td style="color:#555;"><?php echo e($flag['description']); ?></td>
-                            <td style="text-align:center;">
-                                <?php if ($flag['is_enabled']): ?>
-                                    <span class="pill pill-success">
-                                        Released
-                                    </span>
-                                <?php else: ?>
-                                    <span class="pill pill-danger">
-                                        Hidden
-                                    </span>
-                                <?php endif; ?>
-                            </td>
-                            <td style="text-align:center;">
-                                <form method="post" style="display:inline;">
-                                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
-                                    <input type="hidden" name="flag_key" value="<?php echo e($flag['flag_key']); ?>">
-                                    <input type="hidden" name="is_enabled" value="<?php echo $flag['is_enabled'] ? '0' : '1'; ?>">
-                                    <button type="submit"
-                                        class="<?php echo $flag['is_enabled'] ? 'btn-sm btn-sm-disable' : 'btn-sm btn-sm-enable'; ?>">
-                                        <?php echo $flag['is_enabled'] ? 'Disable' : 'Enable'; ?>
-                                    </button>
-                                </form>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
+            <?php foreach ($items as $flag): ?>
+                <div class="feature-row <?php echo $flag['is_enabled'] ? '' : 'is-hidden'; ?>">
+                    <div class="feature-meta">
+                        <div class="feature-name"><?php echo e($flag['label']); ?></div>
+                        <div class="feature-desc"><?php echo e($flag['description']); ?></div>
+                    </div>
+                    <span class="pill <?php echo $flag['is_enabled'] ? 'pill-success' : 'pill-danger'; ?>" style="white-space:nowrap;">
+                        <?php echo $flag['is_enabled'] ? 'Released' : 'Hidden'; ?>
+                    </span>
+                    <form method="post" style="margin:0;">
+                        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                        <input type="hidden" name="flag_key" value="<?php echo e($flag['flag_key']); ?>">
+                        <input type="hidden" name="is_enabled" value="<?php echo $flag['is_enabled'] ? '0' : '1'; ?>">
+                        <button type="submit" class="<?php echo $flag['is_enabled'] ? 'btn-sm btn-sm-disable' : 'btn-sm btn-sm-enable'; ?>">
+                            <?php echo $flag['is_enabled'] ? 'Hide' : 'Release'; ?>
+                        </button>
+                    </form>
+                </div>
+            <?php endforeach; ?>
         </div>
         <?php endforeach; ?>
 
@@ -237,7 +268,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <p class="muted-text" style="margin-bottom:16px;">
                 Fine-tune what each role can do inside every module: <strong>View</strong>,
                 <strong>Create</strong>, <strong>Edit</strong> and <strong>Delete</strong>.
-                A role only gets an action when its module above is also enabled.
+                A blank <span class="perm-na">—</span> means the action doesn't apply to that module.
+                A role only gets an action when its module is also <em>Released</em> above.
                 SUPER_ADMIN always has full access.
             </p>
 
@@ -266,8 +298,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <tr>
                                     <th>Module</th>
                                     <?php foreach ($permActions as $aKey => $aLabel): ?>
-                                        <th style="text-align:center;width:90px;"><?php echo e($aLabel); ?></th>
+                                        <th style="text-align:center;width:80px;"><?php echo e($aLabel); ?></th>
                                     <?php endforeach; ?>
+                                    <th style="text-align:center;width:70px;">All</th>
                                 </tr>
                                 </thead>
                                 <tbody>
@@ -276,13 +309,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     $bits      = $permMap[$role][$moduleKey] ?? default_role_permission($role, $moduleKey);
                                     $isEnabled = is_feature_enabled($moduleKey);
                                     ?>
-                                    <tr>
+                                    <tr class="<?php echo $isEnabled ? '' : 'perm-row-hidden'; ?>">
                                         <td style="font-weight:600;">
                                             <?php echo e($moduleLabel); ?>
-                                            <?php if ($isEnabled): ?>
-                                                <span class="pill pill-success" style="margin-left:6px;font-weight:600;">Released</span>
-                                            <?php else: ?>
-                                                <span class="pill pill-danger" style="margin-left:6px;font-weight:600;">Hidden</span>
+                                            <?php if (!$isEnabled): ?>
+                                                <span class="pill pill-danger" style="margin-left:6px;font-weight:600;"
+                                                      title="This module is Hidden, so these permissions are inactive until you Release it.">Hidden</span>
                                             <?php endif; ?>
                                         </td>
                                         <?php foreach ($permActions as $aKey => $aLabel): ?>
@@ -295,12 +327,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                                            <?php echo !empty($bits[$aKey]) ? 'checked' : ''; ?>
                                                            aria-label="<?php echo e($moduleLabel . ' — ' . $aLabel); ?>">
                                                 <?php else: ?>
-                                                    <input type="checkbox" disabled
-                                                           title="Not applicable to this module"
-                                                           aria-label="<?php echo e($moduleLabel . ' — ' . $aLabel . ' (not applicable)'); ?>">
+                                                    <span class="perm-na" title="Not applicable to this module">—</span>
                                                 <?php endif; ?>
                                             </td>
                                         <?php endforeach; ?>
+                                        <td style="text-align:center;">
+                                            <input type="checkbox" data-row-all
+                                                   title="Tick/untick all applicable actions in this row"
+                                                   aria-label="Toggle all actions for <?php echo e($moduleLabel); ?>">
+                                        </td>
                                     </tr>
                                 <?php endforeach; ?>
                                 </tbody>
@@ -320,22 +355,30 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <script>
 (function () {
+    // Role tab switching
     var tabs = document.querySelectorAll('.perm-tab');
     var panels = document.querySelectorAll('.perm-panel');
-
     tabs.forEach(function (tab) {
         tab.addEventListener('click', function () {
             var role = tab.getAttribute('data-role-tab');
-
             tabs.forEach(function (t) {
                 var on = t === tab;
                 t.classList.toggle('perm-tab-active', on);
                 t.style.background = on ? 'var(--text-body, #102a43)' : '';
                 t.style.color = on ? '#fff' : '';
             });
-
             panels.forEach(function (p) {
                 p.style.display = p.getAttribute('data-role-panel') === role ? '' : 'none';
+            });
+        });
+    });
+
+    // Per-row "All" toggle: tick/untick every applicable checkbox in that row
+    document.querySelectorAll('[data-row-all]').forEach(function (master) {
+        master.addEventListener('change', function () {
+            var row = master.closest('tr');
+            row.querySelectorAll('input[type=checkbox]:not([data-row-all]):not([disabled])').forEach(function (cb) {
+                cb.checked = master.checked;
             });
         });
     });

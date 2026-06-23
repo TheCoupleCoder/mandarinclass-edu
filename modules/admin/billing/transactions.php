@@ -7,24 +7,28 @@ if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADM
     redirect('index.php');
 }
 require_feature('module_billing');
+require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
 
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_package_billing_columns($pdo); // DDL — package invoice columns
+
 $stmt = $pdo->query("
-    SELECT 
+    SELECT
         pt.*,
         u.full_name AS student_name,
         s.student_code,
-        c.class_name,
-        c.class_code
+        scp.package_id,
+        scp.item_label,
+        " . billing_item_columns() . "
     FROM payment_transactions pt
     INNER JOIN student_class_payments scp ON pt.student_class_payment_id = scp.id
     INNER JOIN students s ON scp.student_id = s.id
     INNER JOIN users u ON s.user_id = u.id
-    INNER JOIN classes c ON scp.class_id = c.id
+    " . billing_item_joins() . "
     ORDER BY pt.payment_date DESC, pt.id DESC
 ");
 
@@ -51,7 +55,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tr>
                         <th>Date</th>
                         <th>Student</th>
-                        <th>Class</th>
+                        <th>Billed Item</th>
                         <th>Amount</th>
                         <th>Method</th>
                         <th>Reference</th>
@@ -73,9 +77,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <?php echo e($transaction['student_name']); ?><br>
                                 <small><?php echo e($transaction['student_code']); ?></small>
                             </td>
-                            <td data-label="Class">
-                                <?php echo e($transaction['class_name']); ?><br>
-                                <small><?php echo e($transaction['class_code']); ?></small>
+                            <td data-label="Billed Item">
+                                <?php echo e(billing_item_label($transaction)); ?>
+                                <?php if (empty($transaction['package_id']) && !empty($transaction['class_code'])): ?>
+                                    <br><small><?php echo e($transaction['class_code']); ?></small>
+                                <?php endif; ?>
                             </td>
                             <td data-label="Amount">RM<?php echo number_format((float)$transaction['amount'], 2); ?></td>
                             <td data-label="Method"><?php echo e($transaction['payment_method']); ?></td>

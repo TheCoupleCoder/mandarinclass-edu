@@ -19,38 +19,7 @@ $error = '';
 $allowedRoles = available_user_roles();
 
 /** Returns a clash description if any of the chosen classes overlap, else ''. */
-function hasClassSessionConflict(PDO $pdo, array $classIds): string
-{
-    if (empty($classIds)) {
-        return '';
-    }
-    $placeholders = implode(',', array_fill(0, count($classIds), '?'));
-    $stmt = $pdo->prepare("
-        SELECT c.id AS class_id, c.class_name, cs.day_of_week, cs.start_time, cs.end_time
-        FROM classes c
-        INNER JOIN class_sessions cs ON c.id = cs.class_id
-        WHERE c.id IN ($placeholders) AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
-        ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
-    ");
-    $stmt->execute(array_map('intval', $classIds));
-    $sessions = $stmt->fetchAll();
-
-    for ($i = 0; $i < count($sessions); $i++) {
-        for ($j = $i + 1; $j < count($sessions); $j++) {
-            $a = $sessions[$i];
-            $b = $sessions[$j];
-            if ((int)$a['class_id'] === (int)$b['class_id']) continue;
-            if ($a['day_of_week'] === $b['day_of_week']
-                && $a['start_time'] < $b['end_time'] && $a['end_time'] > $b['start_time']) {
-                return $a['class_name'] . ' conflicts with ' . $b['class_name'] .
-                    ' on ' . ucfirst(strtolower($a['day_of_week'])) .
-                    ' (' . substr($a['start_time'],0,5) . '-' . substr($a['end_time'],0,5) .
-                    ' overlaps ' . substr($b['start_time'],0,5) . '-' . substr($b['end_time'],0,5) . ')';
-            }
-        }
-    }
-    return '';
-}
+// hasClassSessionConflict() lives in includes/functions.php (shared by user/student class assignment).
 
 $branches = $pdo->query("
     SELECT id, branch_code, branch_name

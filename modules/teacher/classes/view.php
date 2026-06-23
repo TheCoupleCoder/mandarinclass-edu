@@ -15,6 +15,8 @@ $db = new Database();
 $pdo = $db->connect();
 
 ensure_online_class_columns($pdo); // DDL — outside any transaction
+ensure_packages_schema($pdo);      // DDL — levels/programmes for the Level display
+ensure_credits_schema($pdo);       // DDL — classes.level_id column
 
 $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
 $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
@@ -30,9 +32,12 @@ $classId = (int)($_GET['id'] ?? 0);
 
 // Verify this class belongs to the teacher
 $classStmt = $pdo->prepare("
-    SELECT c.*, b.branch_name, b.branch_code
+    SELECT c.*, b.branch_name, b.branch_code,
+           lv.name AS level_name, pr.name AS programme_name
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
+    LEFT  JOIN levels lv    ON c.level_id = lv.id
+    LEFT  JOIN programmes pr ON lv.programme_id = pr.id
     WHERE c.id = :id AND c.teacher_id = :teacher_id
     LIMIT 1
 ");
@@ -95,6 +100,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
             <div class="info-grid">
                 <div>
+                    <p><strong>Level (credits):</strong>
+                        <?php echo !empty($class['level_name'])
+                            ? e($class['programme_name'] . ' · ' . $class['level_name'])
+                            : '<span class="muted-text">Not set — attendance won\'t use credits</span>'; ?>
+                    </p>
                     <p><strong>Fee Type:</strong> <?php echo e(fee_type_label($class['fee_type'])); ?></p>
                     <p><strong>Fee Amount:</strong> RM<?php echo number_format((float)$class['fee_amount'], 2); ?></p>
                     <p><strong>Period:</strong> <?php echo e(class_period_label($class['start_date'] ?? null, $class['end_date'] ?? null)); ?></p>

@@ -1,0 +1,246 @@
+# Deployment Folder
+
+This folder holds everything needed to deploy that **git cannot carry on its own** —
+mainly database migrations that must be run against the production MySQL database.
+Application source code (PHP, CSS, JS) deploys normally via git pull.
+
+> Each release adds a dated section below. Run the SQL in the listed order, once,
+> against the production database. All scripts are **idempotent** (safe to re-run).
+
+---
+
+## 2026-06-19 — Packages, Levels & Credits (Phase 1: package setup)
+
+### What this release adds
+- New admin module **Packages** (`modules/admin/packages/`) to set up course
+  packages by **branch → programme → level → package**, where each package's class
+  count is the number of **credits** a student receives when they pay.
+- **Packages are branch-scoped** (`packages.branch_id`): each branch (e.g. PJ,
+  Kajang) sets its own offered packages and prices for the shared programmes/levels.
+- Three new tables: `programmes`, `levels`, `packages`.
+- A new feature flag `module_packages` (enabled by default) and its entry in the
+  role-permission matrix (ADMIN gets full CRUD; SUPER_ADMIN always).
+
+> **Branch upgrade note:** if you ran an earlier copy of `01_*.sql` (before packages
+> were branch-scoped), re-running it is safe — it adds `branch_id`, swaps the unique
+> key to `(branch_id, level_id, class_count)`, and backfills existing packages to the
+> first active branch. The runtime `ensure_packages_schema()` performs the same fix.
+
+### Deploy steps
+1. **Pull the source code** (git) to production as usual.
+2. **Run the schema migration** against the production database:
+   ```
+   mysql -u <user> -p <database> < sql/01_packages_levels_credits.sql
+   ```
+   > Not strictly required — the app self-creates these tables on first load via
+   > `ensure_packages_schema()` — but running it explicitly is the clean, auditable
+   > path and also registers the `module_packages` feature flag immediately.
+3. **(Optional) Seed the 2026 catalogue** from the marketing-kit PDF
+   (Great Wall Chinese + Odonata, 18 packages). The PDF prices cover "PJ & Kajang",
+   so the seed applies the catalogue to **every active branch** (cross join); prune
+   or re-price per branch afterwards in the UI. Skip if the client will enter
+   packages manually:
+   ```
+   mysql -u <user> -p <database> < sql/02_packages_seed_pdf_optional.sql
+   ```
+   > Requires at least one ACTIVE branch to exist, otherwise it seeds no packages.
+4. **Verify**: log in as admin → the **Packages** item appears in the sidebar →
+   open it and confirm the catalogue (if seeded) shows the correct monthly prices.
+
+### Rollback
+The change is additive. To fully reverse:
+```sql
+DROP TABLE IF EXISTS packages;
+DROP TABLE IF EXISTS levels;
+DROP TABLE IF EXISTS programmes;
+DELETE FROM feature_flags WHERE flag_key = 'module_packages';
+DELETE FROM role_permissions WHERE module_key = 'module_packages';
+```
+Then revert the source code commit. No existing tables are modified, so no data loss
+risk to current billing/attendance.
+
+### Files
+| File | Purpose | Required? |
+|------|---------|-----------|
+| `sql/01_packages_levels_credits.sql` | Creates the 3 tables + registers feature flag | Yes (or rely on runtime auto-create) |
+| `sql/02_packages_seed_pdf_optional.sql` | Loads the PDF catalogue (programmes/levels/18 packages) | Optional |
+
+### Not in this phase (planned next)
+- **Phase 4** — attendance deducts 1 credit per session; one-time fee catalog
+  (registration / materials / deposit / HSK) + new-student first-invoice builder.
+
+Confirmed business rules driving the later phases: credits **carry forward** (never
+expire), attendance at zero credits is **allowed and goes negative**, and the package
+model is a **full replacement** of flat per-class fees.
+
+---
+
+## 2026-06-19 — Package Billing (Phase 3)
+
+### What this release adds
+- `student_class_payments` can now carry **package invoices**: new nullable columns
+  `package_id`, `subscription_id`, `branch_id`, `level_id`, and **`class_id` is now
+  NULLable** (package invoices are not tied to a class). Legacy per-class billing is
+  untouched and keeps working.
+- New admin page **Bill Packages** (`billing/generate-packages.php`): pick a student,
+  a package, and a month → creates a `student_subscriptions` row + an UNPAID invoice
+  at `packages.monthly_price`.
+- **Recording a package invoice as PAID auto-grants the package's credits** (a
+  `credit_ledger` PURCHASE keyed to the payment, so it can't double-grant).
+- Billing list / view / edit / record-payment are now package-aware (a "Billed Item"
+  shows the class **or** the package/level).
+
+### Deploy steps
+1. Pull source (git).
+2. Run the migration (after `03_*.sql`):
+   ```
+   mysql -u <user> -p <database> < sql/04_package_billing.sql
+   ```
+   > Or rely on runtime `ensure_package_billing_columns()` (runs on the billing pages).
+3. Verify: Billing → **Bill Packages** → create an invoice → **Record** full payment →
+   confirm the student's credit balance increases on the Student Credits page.
+
+### Rollback
+Additive. To reverse (only if no package invoices exist yet):
+```sql
+ALTER TABLE student_class_payments
+    DROP COLUMN package_id, DROP COLUMN subscription_id,
+    DROP COLUMN branch_id,  DROP COLUMN level_id;
+-- class_id can be left NULLable harmlessly; re-tighten only if all rows have a class_id.
+```
+
+### Files
+| File | Purpose | Required? |
+|------|---------|-----------|
+| `sql/04_package_billing.sql` | Adds package columns to `student_class_payments`, makes `class_id` nullable | Yes (or rely on runtime auto-create) |
+
+### Follow-ups — now resolved (Phase 4 pass)
+All billing pages are package-aware: `transactions.php`, `proofs.php`,
+`proof-review.php` (now also grants credits on approval of a fully-paid package
+invoice), `delete-transaction.php` (claws back auto-granted credits if a paid
+package invoice reverts), and the **student portal** payment history & detail.
+
+---
+
+## 2026-06-19 — Attendance Credits, Fee Catalogue & First Invoice (Phase 4)
+
+### What this release adds
+- **Attendance deducts credits.** Classes can be mapped to a level (new selector in
+  class create/edit, using `classes.level_id`). Marking a student **PRESENT/LATE**
+  burns 1 credit for `(student, branch, level)`; changing the status returns it.
+  Keyed to the attendance row so it is idempotent and handles makeups correctly
+  (you only spend a credit for sessions actually attended). Classes with no level
+  are unaffected.
+- **One-time fee catalogue** (`fee_catalog`): registration, materials, deposit,
+  HSK/HSKK exam fees. Managed at **Packages → One-time Fees** (`packages/fees.php`).
+- **New Student Invoice** (`billing/first-invoice.php`): builds the marketing-kit
+  first payment — 1st-month package + selected one-time fees — as separate invoice
+  lines. One-time fees use a new `student_class_payments.item_label` column.
+
+### Deploy steps
+1. Pull source (git).
+2. Run the migration (after `04_*.sql`):
+   ```
+   mysql -u <user> -p <database> < sql/05_fee_catalog.sql
+   ```
+   > `classes.level_id` was already added by `03_credits_engine.sql`. Runtime
+   > `ensure_fee_catalog_schema()` / `ensure_package_billing_columns()` also self-heal.
+   > The migration seeds the PDF's known one-time fees (materials 124/70, HSK tiers);
+   > Registration and Deposit seed at RM0.00 for the admin to set.
+3. Verify: map a class to a level → take attendance (mark Present) → the student's
+   credit balance drops by 1. Then Billing → **New Student Invoice** → build a first
+   payment and confirm the lines + grand total.
+
+### Rollback
+Additive:
+```sql
+DROP TABLE IF EXISTS fee_catalog;
+ALTER TABLE student_class_payments DROP COLUMN item_label;
+-- classes.level_id belongs to Phase 2; leave it unless rolling that back too.
+```
+
+### Files
+| File | Purpose | Required? |
+|------|---------|-----------|
+| `sql/05_fee_catalog.sql` | Creates `fee_catalog`, adds `item_label`, seeds PDF fees | Yes (or rely on runtime auto-create) |
+
+---
+
+## 2026-06-21 — Email Notifications (Zoho SMTP)
+
+### What this release adds
+- A dependency-free SMTP mailer (`includes/mailer.php`) + `send_email()` helper — no
+  Composer/PHPMailer needed.
+- An `email_log` table (auto-created) recording every send (SENT/FAILED/SKIPPED).
+- **Super Admin → Email Test** (`modules/admin/email-test.php`) to verify SMTP and
+  view the log.
+- First notification wired: **payment received** (sent to the student when a package
+  invoice is recorded as fully PAID; mentions credits if granted).
+- A **release-control flag**: Feature Flags → **Email Notifications** (category
+  *Notifications*), **seeded OFF by default** — automated email is opt-in. `send_email()`
+  treats the flag as off unless explicitly enabled, so nothing sends until a super
+  admin turns it on (and SMTP is configured). The Email Test tool bypasses it (always
+  available to Super Admin for diagnosis).
+
+### ⚠️ Required manual step on production (git can't carry it)
+`config/mail.php` is **gitignored** — create it on the server from the template:
+```
+cp config/mail.sample.php config/mail.php
+```
+Then edit `config/mail.php`:
+- `password` → a **Zoho App Password** (mailbox `noreply@mandarinclass.my`).
+- `enabled` → `true`.
+
+Mail goes through **Zoho** (the domain's MX/SPF/DKIM are already on Zoho — do **not**
+send via the cPanel server, or it fails SPF/DMARC). Host `smtp.zoho.com:465` (SSL).
+While `enabled` is false or the file is missing, `send_email()` safely no-ops.
+
+### Verify
+Super Admin → **Email Test** → send to yourself → confirm delivery and a `SENT` row.
+Then record a package payment in full → the student gets a "Payment received" email.
+
+### Notes
+- Sending is synchronous (adds ~1–3s to the payment save). Fine at low volume; queue
+  later if needed.
+- No SQL migration needed — `email_log` self-creates. No rollback beyond removing
+  `config/mail.php` and reverting the source.
+
+---
+
+## 2026-06-19 — Credits Engine (Phase 2)
+
+### What this release adds
+- **`credit_ledger`** — append-only +/- movements. A student's balance for a
+  `(branch, level)` is `SUM(delta)`. Credits **carry forward** and may go **negative**.
+- **`student_subscriptions`** — which package a student is on for a given month
+  (`YYYY-MM`); one package per level per month. Drives Phase 3 billing.
+- **`classes.level_id`** — new nullable column mapping a class to the level whose
+  credits its attendance will consume (used in Phase 4).
+- Admin screens (under the existing `module_packages` flag): **Student Credits**
+  (`credits.php`) → per-student page (`credit-student.php`) showing balances + full
+  ledger history, with **Grant a Package** and **Manual Adjustment** actions.
+
+### Deploy steps
+1. Pull source (git) as usual.
+2. Run the migration (after `01_*.sql`):
+   ```
+   mysql -u <user> -p <database> < sql/03_credits_engine.sql
+   ```
+   > Or rely on runtime `ensure_credits_schema()`, which creates the same tables and
+   > adds `classes.level_id` on first load of any Packages/Credits page.
+3. Verify: admin → sidebar **Student Credits** → open a student → grant a package →
+   confirm the balance increases and a ledger row appears.
+
+### Rollback
+Additive only:
+```sql
+DROP TABLE IF EXISTS credit_ledger;
+DROP TABLE IF EXISTS student_subscriptions;
+ALTER TABLE classes DROP COLUMN level_id;   -- only if it was added by this release
+```
+`classes.level_id` is nullable and unused until Phase 4, so dropping it is safe.
+
+### Files
+| File | Purpose | Required? |
+|------|---------|-----------|
+| `sql/03_credits_engine.sql` | Creates `credit_ledger`, `student_subscriptions`, adds `classes.level_id` | Yes (or rely on runtime auto-create) |

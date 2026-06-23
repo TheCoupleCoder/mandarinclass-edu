@@ -14,6 +14,10 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_teacher_video_columns($pdo); // DDL — outside any transaction
+
+$videosEnabled = teacher_videos_enabled();
+
 $id = (int)($_GET['id'] ?? 0);
 
 $stmt = $pdo->prepare("
@@ -60,11 +64,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $isPublic = isset($_POST['is_public']) ? 1 : 0;
     $branchIds = $_POST['branch_ids'] ?? [];
 
+    // Intro video (hybrid: link OR upload). Resolved before the DB write so a
+    // failed upload aborts cleanly. Defaults keep the current value unchanged.
+    $newVideoUrl       = $teacher['intro_video_url'];
+    $newVideoFile      = $teacher['intro_video_file'];
+    $videoFileToDelete = null;
+
     if ($employeeCode === '') {
         $error = 'Employee code is required.';
     } elseif (empty($branchIds)) {
         $error = 'Please assign at least one branch.';
-    } else {
+    }
+
+    if ($error === '' && $videosEnabled) {
+        $submittedUrl = trim($_POST['intro_video_url'] ?? '');
+        $hasUpload    = isset($_FILES['intro_video_file'])
+            && (($_FILES['intro_video_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE);
+
+        if (isset($_POST['remove_video'])) {
+            $videoFileToDelete = $teacher['intro_video_file'];
+            $newVideoUrl  = null;
+            $newVideoFile = null;
+        } elseif ($hasUpload) {
+            try {
+                $newVideoFile      = save_teacher_video_upload($_FILES['intro_video_file'], $id);
+                $newVideoUrl       = null;
+                $videoFileToDelete = $teacher['intro_video_file']; // replaced by the new upload
+            } catch (RuntimeException $e) {
+                $error = $e->getMessage();
+            }
+        } elseif ($submittedUrl !== '') {
+            if (!teacher_video_url_is_valid($submittedUrl)) {
+                $error = 'Enter a valid YouTube or Vimeo link, or upload a file instead.';
+            } else {
+                $newVideoUrl       = $submittedUrl;
+                $newVideoFile      = null;
+                $videoFileToDelete = $teacher['intro_video_file']; // switched from upload to a link
+            }
+        }
+    }
+
+    if ($error === '') {
         try {
             $pdo->beginTransaction();
 
@@ -79,7 +119,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     hourly_rate = :hourly_rate,
                     join_date = :join_date,
                     status = :status,
-                    is_public = :is_public
+                    is_public = :is_public,
+                    intro_video_url = :intro_video_url,
+                    intro_video_file = :intro_video_file
                 WHERE id = :id
             ");
 
@@ -93,6 +135,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'join_date' => $joinDate,
                 'status' => $status,
                 'is_public' => $isPublic,
+                'intro_video_url' => $newVideoUrl,
+                'intro_video_file' => $newVideoFile,
                 'id' => $id
             ]);
 
@@ -115,6 +159,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $pdo->commit();
+
+            if ($videoFileToDelete && $videoFileToDelete !== $newVideoFile) {
+                delete_teacher_video_file($videoFileToDelete);
+            }
 
             audit_log('UPDATE_TEACHER', 'TEACHERS', 'Updated teacher ID ' . $id . ' (' . $teacher['full_name'] . ')');
 
@@ -148,7 +196,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 (<?php echo e($teacher['email']); ?>)
             </p>
 
-            <form method="post">
+            <form method="post" enctype="multipart/form-data">
                 <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
 
                 <label>Employee Code *</label>
@@ -206,6 +254,32 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Biography</label>
                 <textarea name="biography" rows="5"
                           class="form-control-lg"><?php echo e($teacher['biography']); ?></textarea>
+
+                <?php if ($videosEnabled): ?>
+                <label>Introduction Video</label>
+                <p class="muted-text" style="margin:0 0 10px;">
+                    Self-introduction video. Paste a YouTube or Vimeo link, or upload a file
+                    (MP4 / WebM, max 50&nbsp;MB). For longer videos, use a link.
+                </p>
+
+                <?php $currentVideo = render_teacher_video($teacher['intro_video_url'] ?? null, $teacher['intro_video_file'] ?? null); ?>
+                <?php if ($currentVideo !== ''): ?>
+                    <div style="max-width:480px;margin-bottom:12px;"><?php echo $currentVideo; ?></div>
+                    <label class="checkbox-item" style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
+                        <input type="checkbox" name="remove_video" value="1">
+                        Remove current video
+                    </label>
+                <?php endif; ?>
+
+                <input type="url" name="intro_video_url" class="form-control"
+                       placeholder="https://youtu.be/... (YouTube or Vimeo link)"
+                       value="<?php echo e($teacher['intro_video_url'] ?? ''); ?>">
+                <input type="file" name="intro_video_file" accept="video/mp4,video/webm"
+                       class="form-control" style="margin-top:10px;">
+                <p class="muted-text" style="margin-top:6px;font-size:13px;">
+                    Uploading a file replaces any existing video and clears the link.
+                </p>
+                <?php endif; ?>
 
                 <button type="submit" class="primary-btn">
                     Update Teacher

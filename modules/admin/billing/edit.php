@@ -14,26 +14,12 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
-ensure_fee_type_options($pdo); // DDL — outside any transaction
+ensure_fee_type_options($pdo);        // DDL — outside any transaction
+ensure_package_billing_columns($pdo); // DDL — package invoice columns
 
 $id = (int)($_GET['id'] ?? 0);
 
-$stmt = $pdo->prepare("
-    SELECT
-        scp.*,
-        s.student_code,
-        u.full_name AS student_name,
-        c.class_name,
-        c.class_code
-    FROM student_class_payments scp
-    INNER JOIN students s ON scp.student_id = s.id
-    INNER JOIN users u ON s.user_id = u.id
-    INNER JOIN classes c ON scp.class_id = c.id
-    WHERE scp.id = :id
-    LIMIT 1
-");
-$stmt->execute(['id' => $id]);
-$payment = $stmt->fetch();
+$payment = fetch_billing_payment($pdo, $id);
 
 if (!$payment) {
     redirect('modules/admin/billing/index.php');
@@ -124,7 +110,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
             <p>
                 <strong>Student Code:</strong> <?php echo e($payment['student_code']); ?><br>
-                <strong>Class:</strong> <?php echo e($payment['class_name']); ?> (<?php echo e($payment['class_code']); ?>)<br>
+                <strong><?php echo !empty($payment['package_id']) ? 'Package' : 'Class'; ?>:</strong> <?php echo e(billing_item_label($payment)); ?><br>
                 <strong>Amount Paid:</strong> RM<?php echo number_format((float)$payment['amount_paid'], 2); ?>
             </p>
 

@@ -1,0 +1,21 @@
+# ---------------------------------------------------------------------------
+# Mandarin EDU Portal — web-root security hardening
+# LiteSpeed honors Apache .htaccess syntax.
+# ---------------------------------------------------------------------------
+
+# 1) No directory listings (kills "Index of /portal/...")
+Options -Indexes
+
+# 2) Block direct download of sensitive file types anywhere under the root.
+#    PHP still executes normally; this only stops raw file fetches.
+<FilesMatch "(?i)(^error_log$|\.(?:log|sql|bak|old|orig|ini|env|sh|sample|sample\.php|dist|swp|md|sqlite|db)$)">
+    Require all denied
+</FilesMatch>
+
+# 3) Hide dotfiles (.git, .env, .htaccess itself, etc.)
+<FilesMatch "^\.">
+    Require all denied
+</FilesMatch>
+
+# 4) Defensive: don't leak server signature
+ServerSignature Off

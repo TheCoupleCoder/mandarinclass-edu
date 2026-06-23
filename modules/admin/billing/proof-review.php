@@ -7,6 +7,7 @@ if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADM
     redirect('index.php');
 }
 require_feature('module_billing');
+require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
 
@@ -14,6 +15,8 @@ $db  = new Database();
 $pdo = $db->connect();
 
 ensure_payment_proofs_table($pdo);
+ensure_credits_schema($pdo);          // DDL — credit_ledger for package grants
+ensure_package_billing_columns($pdo); // DDL — package invoice columns
 
 $proofId = (int)($_GET['id'] ?? 0);
 
@@ -22,9 +25,9 @@ $proofStmt = $pdo->prepare("
         pp.*,
         u.full_name  AS student_name,
         s.student_code,
-        c.class_name,
-        c.class_code,
-        b.branch_name,
+        scp.package_id,
+        scp.item_label,
+        " . billing_item_columns() . ",
         scp.amount_due,
         scp.amount_paid,
         scp.payment_status AS billing_status,
@@ -36,8 +39,7 @@ $proofStmt = $pdo->prepare("
     INNER JOIN students s                 ON pp.student_id               = s.id
     INNER JOIN users u                    ON s.user_id                   = u.id
     INNER JOIN student_class_payments scp ON pp.student_class_payment_id = scp.id
-    INNER JOIN classes c                  ON scp.class_id                = c.id
-    INNER JOIN branches b                 ON c.branch_id                 = b.id
+    " . billing_item_joins() . "
     WHERE pp.id = :id
     LIMIT 1
 ");
@@ -118,6 +120,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'reviewed_by' => $_SESSION['user_id'],
                         'id'          => $proofId,
                     ]);
+
+                    // Package invoice now fully paid → grant the package's credits, once.
+                    if ($newStatus === 'PAID' && !empty($proof['package_id'])) {
+                        $creditCheck = $pdo->prepare("
+                            SELECT id FROM credit_ledger
+                            WHERE source_type = 'payment' AND source_id = :sid
+                            LIMIT 1
+                        ");
+                        $creditCheck->execute(['sid' => $proof['student_class_payment_id']]);
+                        if (!$creditCheck->fetch()) {
+                            credit_grant_from_package($pdo, (int)$proof['student_id'], (int)$proof['package_id'], [
+                                'source_type' => 'payment',
+                                'source_id'   => (int)$proof['student_class_payment_id'],
+                                'note'        => 'Auto-grant on proof approval (' . $proof['billing_period_start'] . ')',
+                            ]);
+                        }
+                    }
 
                     // If the invoice is now fully paid, auto-cancel any other
                     // pending proofs for the same billing record so they don't
@@ -261,7 +280,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <p style="margin:0 0 4px;font-weight:700;"><?php echo e($proof['student_name']); ?>
                         <span style="font-weight:400;color:var(--text-muted);font-size:13px;">(<?php echo e($proof['student_code']); ?>)</span>
                     </p>
-                    <p style="margin:0 0 12px;font-size:13px;color:var(--text-muted);"><?php echo e($proof['class_name']); ?> · <?php echo e($proof['branch_name']); ?></p>
+                    <p style="margin:0 0 12px;font-size:13px;color:var(--text-muted);"><?php echo e(billing_item_label($proof)); ?> · <?php echo e($proof['branch_name']); ?></p>
 
                     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px;">
                         <div style="background:var(--input-bg);border-radius:8px;padding:10px;text-align:center;">

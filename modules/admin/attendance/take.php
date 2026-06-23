@@ -18,32 +18,14 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_credits_schema($pdo); // DDL — credit_ledger + classes.level_id for attendance deduction
+
 $classSessionId = (int)($_GET['class_session_id'] ?? 0);
 $attendanceDate = $_GET['date'] ?? date('Y-m-d');
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
 
-function getSessionDateForSelectedWeek(string $selectedDate, string $dayOfWeek): string
-{
-    $dayMap = [
-        'MONDAY' => 1,
-        'TUESDAY' => 2,
-        'WEDNESDAY' => 3,
-        'THURSDAY' => 4,
-        'FRIDAY' => 5,
-        'SATURDAY' => 6,
-        'SUNDAY' => 7
-    ];
-
-    $selectedTimestamp = strtotime($selectedDate);
-    $selectedDayNumber = (int)date('N', $selectedTimestamp);
-
-    $mondayTimestamp = strtotime('-' . ($selectedDayNumber - 1) . ' days', $selectedTimestamp);
-
-    $targetOffset = $dayMap[$dayOfWeek] - 1;
-
-    return date('Y-m-d', strtotime('+' . $targetOffset . ' days', $mondayTimestamp));
-}
+// getSessionDateForSelectedWeek() lives in includes/functions.php (shared by the attendance screens).
 
 if ($isTeacher) {
     $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
@@ -65,6 +47,8 @@ if ($isTeacher) {
             c.class_code,
             c.start_date,
             c.end_date,
+            c.level_id,
+            c.branch_id,
             b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
@@ -90,6 +74,8 @@ if ($isTeacher) {
             c.class_code,
             c.start_date,
             c.end_date,
+            c.level_id,
+            c.branch_id,
             b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
@@ -177,6 +163,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     updated_at = CURRENT_TIMESTAMP
             ");
 
+            // Credit deduction is only possible when the class is mapped to a level.
+            $creditLevel  = (int)($session['level_id'] ?? 0);
+            $creditBranch = (int)($session['branch_id'] ?? 0);
+            $canCredit    = ($creditLevel > 0 && $creditBranch > 0);
+
+            $attIdStmt = $pdo->prepare("
+                SELECT id FROM attendance
+                WHERE student_id = :s AND class_id = :c
+                  AND class_session_id = :cs AND attendance_date = :d
+                LIMIT 1
+            ");
+            $deductCheck = $pdo->prepare("
+                SELECT id FROM credit_ledger
+                WHERE source_type = 'attendance' AND source_id = :sid AND reason = 'ATTENDANCE'
+                LIMIT 1
+            ");
+            $deductDelete = $pdo->prepare("
+                DELETE FROM credit_ledger
+                WHERE source_type = 'attendance' AND source_id = :sid AND reason = 'ATTENDANCE'
+            ");
+
             foreach ($statuses as $studentId => $status) {
                 if (!in_array((int)$studentId, $validStudentIds, true)) {
                     continue;
@@ -192,6 +199,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'status' => $status,
                     'remarks' => trim($remarks[$studentId] ?? '')
                 ]);
+
+                // Reconcile the credit ledger for this attendance occurrence.
+                // Attending (PRESENT/LATE) burns one credit; any other status returns it.
+                // Keyed to the attendance row id so it is idempotent and reverses cleanly
+                // when a status is changed. Skipped entirely when the class has no level.
+                if ($canCredit) {
+                    $attIdStmt->execute([
+                        's'  => (int)$studentId,
+                        'c'  => $session['class_id'],
+                        'cs' => $classSessionId,
+                        'd'  => $attendanceDate,
+                    ]);
+                    $attId = (int)$attIdStmt->fetchColumn();
+
+                    if ($attId > 0) {
+                        $deductCheck->execute(['sid' => $attId]);
+                        $hasDeduction = (bool)$deductCheck->fetchColumn();
+                        $consumes     = in_array($status, ['PRESENT', 'LATE'], true);
+
+                        if ($consumes && !$hasDeduction) {
+                            credit_record($pdo, (int)$studentId, $creditBranch, $creditLevel, -1, 'ATTENDANCE', [
+                                'source_type' => 'attendance',
+                                'source_id'   => $attId,
+                                'note'        => 'Attended ' . $attendanceDate,
+                            ]);
+                        } elseif (!$consumes && $hasDeduction) {
+                            $deductDelete->execute(['sid' => $attId]);
+                        }
+                    }
+                }
             }
 
             $pdo->commit();

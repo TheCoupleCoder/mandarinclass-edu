@@ -14,12 +14,18 @@ require_once __DIR__ . '/../../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
+ensure_packages_schema($pdo); // DDL — levels/programmes for the Level display
+ensure_credits_schema($pdo);  // DDL — classes.level_id column
+
 $classId = (int)($_GET['id'] ?? 0);
 
 $classStmt = $pdo->prepare("
-    SELECT c.*, b.branch_name
+    SELECT c.*, b.branch_name,
+           lv.name AS level_name, pr.name AS programme_name
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
+    LEFT  JOIN levels lv    ON c.level_id = lv.id
+    LEFT  JOIN programmes pr ON lv.programme_id = pr.id
     WHERE c.id = :id
     LIMIT 1
 ");
@@ -35,50 +41,7 @@ ensure_enrollment_history_table($pdo); // DDL — outside any transaction
 $error   = '';
 $success = '';
 
-/**
- * Returns a clash description if enrolling $studentId into $classId would
- * overlap one of the student's other active class sessions, else ''.
- */
-function classScheduleConflict(PDO $pdo, int $studentId, int $classId): string
-{
-    $targetStmt = $pdo->prepare("
-        SELECT day_of_week, start_time, end_time
-        FROM class_sessions
-        WHERE class_id = :class_id AND status = 'ACTIVE'
-    ");
-    $targetStmt->execute(['class_id' => $classId]);
-    $targetSessions = $targetStmt->fetchAll();
-
-    if (empty($targetSessions)) {
-        return '';
-    }
-
-    $otherStmt = $pdo->prepare("
-        SELECT c.class_name, cs.day_of_week, cs.start_time, cs.end_time
-        FROM student_classes sc
-        INNER JOIN classes c        ON sc.class_id = c.id
-        INNER JOIN class_sessions cs ON c.id = cs.class_id
-        WHERE sc.student_id = :student_id
-          AND sc.class_id  <> :class_id
-          AND c.status  = 'ACTIVE'
-          AND cs.status = 'ACTIVE'
-    ");
-    $otherStmt->execute(['student_id' => $studentId, 'class_id' => $classId]);
-    $otherSessions = $otherStmt->fetchAll();
-
-    foreach ($targetSessions as $t) {
-        foreach ($otherSessions as $o) {
-            if ($t['day_of_week'] === $o['day_of_week']
-                && $t['start_time'] < $o['end_time']
-                && $t['end_time']  > $o['start_time']) {
-                return 'Clashes with ' . $o['class_name'] . ' on ' . $o['day_of_week'] .
-                       ' (' . substr($o['start_time'], 0, 5) . '-' . substr($o['end_time'], 0, 5) . ')';
-            }
-        }
-    }
-
-    return '';
-}
+// Schedule-conflict check lives in includes/functions.php as class_schedule_conflict().
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action    = $_POST['action'] ?? '';
@@ -96,7 +59,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($exists->fetch()) {
             $error = 'That student is already enrolled in this class.';
         } else {
-            $conflict = classScheduleConflict($pdo, $studentId, $classId);
+            $conflict = class_schedule_conflict($pdo, $studentId, $classId);
 
             if ($conflict !== '') {
                 $error = 'Schedule conflict: ' . $conflict;
@@ -195,6 +158,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <p class="muted-text">
                         <?php echo e($class['class_code']); ?>
                         &nbsp;·&nbsp; <?php echo e($class['branch_name']); ?>
+                        &nbsp;·&nbsp; <?php echo !empty($class['level_name'])
+                            ? e($class['programme_name'] . ' · ' . $class['level_name'])
+                            : 'No level'; ?>
                         &nbsp;·&nbsp; <?php echo count($enrolled); ?> enrolled
                     </p>
                 </div>

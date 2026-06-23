@@ -3,10 +3,11 @@
 require_once __DIR__ . '/../../../includes/auth.php';
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+// Full database backup is a SUPER_ADMIN-only tool (not a flag/permission-gated
+// module). Block everyone else, including ADMIN, at the page level.
+if (current_user_role() !== ROLE_SUPER_ADMIN) {
     redirect('index.php');
 }
-require_feature('module_backup');
 
 require_once __DIR__ . '/../../../config/database.php';
 

@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/mailer.php'; // SMTP mailer + send_email() helper
+
 function redirect(string $path): void
 {
     header('Location: ' . BASE_URL . '/' . ltrim($path, '/'));
@@ -151,6 +153,18 @@ function require_feature(string $key): void
     }
 }
 
+/**
+ * Teacher intro videos default OFF when the flag row is absent (e.g. a fresh
+ * deploy before Release Control has been opened) — the feature ships hidden.
+ * Mirrors email_notifications_enabled(); do NOT use is_feature_enabled() here,
+ * which would default a missing flag to ON.
+ */
+function teacher_videos_enabled(): bool
+{
+    $flags = get_feature_flags();
+    return !empty($flags['feature_teacher_videos']);
+}
+
 /* =========================
    Role-based permissions (per module × per role × CRUD)
    Layered on top of feature flags: a non-super role may perform an action only
@@ -168,11 +182,13 @@ function permission_modules(): array
         'module_branches'       => 'Branch Management',
         'module_classes'        => 'Class Management',
         'module_online_classes' => 'Online Classes',
+        'module_packages'       => 'Packages & Credits',
         'module_attendance'     => 'Attendance',
         'module_billing'        => 'Billing',
         'module_reports'        => 'Reports',
         'module_audit'          => 'Audit Logs',
-        'module_backup'         => 'Database Backup',
+        // module_backup is intentionally excluded: it is a SUPER_ADMIN-only tool,
+        // so neither feature flags nor role permissions apply to it.
     ];
 }
 
@@ -248,9 +264,12 @@ function permission_actions(): array
 function module_applicable_actions(string $moduleKey): array
 {
     $map = [
+        // Read-only modules.
         'module_reports'        => ['view'],
         'module_audit'          => ['view'],
-        'module_backup'         => ['view'],
+        // Attendance is marked (create) and cleared (delete); there is no separate
+        // "edit" action — re-marking simply re-creates the row.
+        'module_attendance'     => ['view', 'create', 'delete'],
         // Online classes are deactivated (edit), never hard-deleted from here —
         // deletion happens through the Classes module.
         'module_online_classes' => ['view', 'create', 'edit'],
@@ -581,6 +600,433 @@ function ensure_fee_type_options(PDO $pdo): void
 }
 
 /* =========================
+   Packages, Levels & Credits (Phase 1 — setup)
+   A programme has levels; each level is sold as monthly packages priced
+   `price_per_class * class_count`. The class_count is also the number of
+   credits a purchase grants (credit ledger arrives in Phase 2). Mirrors
+   database/migrations/2026-06-19_packages_levels_credits.sql.
+========================= */
+
+/** Creates the programmes / levels / packages tables if missing. Idempotent. */
+function ensure_packages_schema(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS programmes (
+            id            INT AUTO_INCREMENT PRIMARY KEY,
+            name          VARCHAR(120)  NOT NULL,
+            audience      ENUM('ADULTS','CHILDREN','GENERAL') NOT NULL DEFAULT 'GENERAL',
+            materials_fee DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+            status        ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+            created_at    TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_programme_name (name)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS levels (
+            id           INT AUTO_INCREMENT PRIMARY KEY,
+            programme_id INT          NOT NULL,
+            name         VARCHAR(120) NOT NULL,
+            sort_order   INT          NOT NULL DEFAULT 0,
+            status       ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+            created_at   TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_level (programme_id, name),
+            INDEX idx_levels_programme (programme_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    // Packages are scoped to a branch: each branch sets its own offered
+    // packages and prices for the shared programmes/levels.
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS packages (
+            id               INT AUTO_INCREMENT PRIMARY KEY,
+            branch_id        INT           NOT NULL,
+            level_id         INT           NOT NULL,
+            label            VARCHAR(120)  NOT NULL,
+            class_count      INT           NOT NULL,
+            price_per_class  DECIMAL(10,2) NOT NULL,
+            monthly_price    DECIMAL(10,2) NOT NULL,
+            requires_deposit TINYINT(1)    NOT NULL DEFAULT 1,
+            status           ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+            created_at       TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+            updated_at       TIMESTAMP     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_branch_level_classcount (branch_id, level_id, class_count),
+            INDEX idx_packages_branch (branch_id),
+            INDEX idx_packages_level (level_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    // Upgrade path: an earlier build created `packages` without branch_id. Add the
+    // column, swap the unique key, and backfill to the first active branch. Guarded
+    // so it runs only once. Idempotent.
+    $hasBranch = (int)$pdo->query("
+        SELECT COUNT(*) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'packages' AND COLUMN_NAME = 'branch_id'
+    ")->fetchColumn();
+
+    if ($hasBranch === 0) {
+        $pdo->exec("
+            ALTER TABLE packages
+                ADD COLUMN branch_id INT NOT NULL DEFAULT 0 AFTER id,
+                DROP INDEX uniq_level_classcount,
+                ADD UNIQUE KEY uniq_branch_level_classcount (branch_id, level_id, class_count),
+                ADD INDEX idx_packages_branch (branch_id)
+        ");
+        $firstBranch = (int)$pdo->query("
+            SELECT id FROM branches WHERE status = 'ACTIVE' ORDER BY id LIMIT 1
+        ")->fetchColumn();
+        if ($firstBranch > 0) {
+            $pdo->exec("UPDATE packages SET branch_id = $firstBranch WHERE branch_id = 0");
+        }
+    }
+}
+
+/** Programme audience values as value => display label. */
+function programme_audience_options(): array
+{
+    return [
+        'ADULTS'   => 'Adults',
+        'CHILDREN' => 'Children',
+        'GENERAL'  => 'General',
+    ];
+}
+
+/* =========================
+   Credits Engine (Phase 2)
+   A student's balance for a (branch, level) is SUM(credit_ledger.delta). Credits
+   carry forward (never expire) and may go negative. PURCHASE grants come from a
+   package's class_count; ATTENDANCE burns one credit. Mirrors
+   database/migrations/2026-06-19_credits_engine.sql.
+========================= */
+
+/** Creates the credit_ledger / student_subscriptions tables and classes.level_id. Idempotent. */
+function ensure_credits_schema(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS credit_ledger (
+            id          INT AUTO_INCREMENT PRIMARY KEY,
+            student_id  INT          NOT NULL,
+            branch_id   INT          NOT NULL,
+            level_id    INT          NOT NULL,
+            delta       INT          NOT NULL,
+            reason      ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND') NOT NULL DEFAULT 'ADJUSTMENT',
+            package_id  INT          NULL,
+            source_type VARCHAR(40)  NOT NULL DEFAULT 'manual',
+            source_id   INT          NULL,
+            note        VARCHAR(255) NOT NULL DEFAULT '',
+            created_by  INT          NULL,
+            created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_cl_balance (student_id, branch_id, level_id),
+            INDEX idx_cl_student (student_id),
+            INDEX idx_cl_source  (source_type, source_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS student_subscriptions (
+            id          INT AUTO_INCREMENT PRIMARY KEY,
+            student_id  INT          NOT NULL,
+            package_id  INT          NOT NULL,
+            branch_id   INT          NOT NULL,
+            level_id    INT          NOT NULL,
+            period      CHAR(7)      NOT NULL,
+            status      ENUM('ACTIVE','CANCELLED') NOT NULL DEFAULT 'ACTIVE',
+            created_by  INT          NULL,
+            created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_student_level_period (student_id, level_id, period),
+            INDEX idx_subs_student (student_id),
+            INDEX idx_subs_branch  (branch_id),
+            INDEX idx_subs_package (package_id)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    // Map a class to the level whose credits its attendance consumes (Phase 4).
+    $hasLevel = (int)$pdo->query("
+        SELECT COUNT(*) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'level_id'
+    ")->fetchColumn();
+    if ($hasLevel === 0) {
+        $pdo->exec("ALTER TABLE classes ADD COLUMN level_id INT NULL AFTER branch_id, ADD INDEX idx_classes_level (level_id)");
+    }
+}
+
+/** Credit reason values as value => display label. */
+function credit_reason_options(): array
+{
+    return [
+        'PURCHASE'   => 'Purchase',
+        'ATTENDANCE' => 'Attendance',
+        'ADJUSTMENT' => 'Adjustment',
+        'REFUND'     => 'Refund',
+    ];
+}
+
+/**
+ * Appends one movement to the credit ledger. $delta is signed (+grant, -spend).
+ * $opts: package_id, source_type, source_id, note, created_by.
+ */
+function credit_record(PDO $pdo, int $studentId, int $branchId, int $levelId, int $delta, string $reason = 'ADJUSTMENT', array $opts = []): void
+{
+    $stmt = $pdo->prepare("
+        INSERT INTO credit_ledger
+            (student_id, branch_id, level_id, delta, reason, package_id, source_type, source_id, note, created_by)
+        VALUES
+            (:student_id, :branch_id, :level_id, :delta, :reason, :package_id, :source_type, :source_id, :note, :created_by)
+    ");
+    $stmt->execute([
+        'student_id'  => $studentId,
+        'branch_id'   => $branchId,
+        'level_id'    => $levelId,
+        'delta'       => $delta,
+        'reason'      => array_key_exists($reason, credit_reason_options()) ? $reason : 'ADJUSTMENT',
+        'package_id'  => $opts['package_id']  ?? null,
+        'source_type' => $opts['source_type'] ?? 'manual',
+        'source_id'   => $opts['source_id']   ?? null,
+        'note'        => $opts['note']        ?? '',
+        'created_by'  => $opts['created_by']  ?? ($_SESSION['user_id'] ?? null),
+    ]);
+}
+
+/**
+ * Grants a package's worth of credits (class_count) to a student as a PURCHASE.
+ * Reads branch/level/class_count from the package. Returns false if not found.
+ */
+function credit_grant_from_package(PDO $pdo, int $studentId, int $packageId, array $opts = []): bool
+{
+    $stmt = $pdo->prepare("SELECT branch_id, level_id, class_count FROM packages WHERE id = :id LIMIT 1");
+    $stmt->execute(['id' => $packageId]);
+    $pkg = $stmt->fetch();
+    if (!$pkg) {
+        return false;
+    }
+    credit_record(
+        $pdo,
+        $studentId,
+        (int)$pkg['branch_id'],
+        (int)$pkg['level_id'],
+        (int)$pkg['class_count'],
+        'PURCHASE',
+        array_merge(['package_id' => $packageId], $opts)
+    );
+    return true;
+}
+
+/** Current credit balance for a (student, branch, level). Can be negative. */
+function credit_balance(PDO $pdo, int $studentId, int $branchId, int $levelId): int
+{
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(SUM(delta), 0)
+        FROM credit_ledger
+        WHERE student_id = :s AND branch_id = :b AND level_id = :l
+    ");
+    $stmt->execute(['s' => $studentId, 'b' => $branchId, 'l' => $levelId]);
+    return (int)$stmt->fetchColumn();
+}
+
+/** All non-zero-history credit balances for a student, with branch/level/programme names. */
+function credit_balances_for_student(PDO $pdo, int $studentId): array
+{
+    $stmt = $pdo->prepare("
+        SELECT cl.branch_id, cl.level_id,
+               b.branch_name,
+               l.name AS level_name,
+               p.name AS programme_name,
+               SUM(cl.delta) AS balance
+        FROM credit_ledger cl
+        INNER JOIN branches   b ON cl.branch_id = b.id
+        INNER JOIN levels     l ON cl.level_id  = l.id
+        INNER JOIN programmes p ON l.programme_id = p.id
+        WHERE cl.student_id = :s
+        GROUP BY cl.branch_id, cl.level_id, b.branch_name, l.name, p.name
+        ORDER BY b.branch_name, p.name, l.name
+    ");
+    $stmt->execute(['s' => $studentId]);
+    return $stmt->fetchAll();
+}
+
+/* =========================
+   Package billing (Phase 3)
+   Package invoices reuse `student_class_payments` with class_id NULL and a
+   package_id/level_id/branch_id set. Paying a package invoice in full grants the
+   package's credits (see modules/admin/billing/record-payment.php).
+========================= */
+
+/**
+ * Widens `student_class_payments` to carry package invoices: adds
+ * package_id / subscription_id / branch_id / level_id and makes class_id NULLable.
+ * Idempotent and portable.
+ */
+function ensure_package_billing_columns(PDO $pdo): void
+{
+    $cols = $pdo->query("
+        SELECT LOWER(COLUMN_NAME) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments'
+    ")->fetchAll(PDO::FETCH_COLUMN);
+
+    $add = [];
+    if (!in_array('package_id', $cols, true))      $add[] = "ADD COLUMN package_id INT NULL AFTER class_id";
+    if (!in_array('subscription_id', $cols, true)) $add[] = "ADD COLUMN subscription_id INT NULL AFTER package_id";
+    if (!in_array('branch_id', $cols, true))       $add[] = "ADD COLUMN branch_id INT NULL AFTER subscription_id";
+    if (!in_array('level_id', $cols, true))        $add[] = "ADD COLUMN level_id INT NULL AFTER branch_id";
+    if ($add) {
+        $pdo->exec("ALTER TABLE student_class_payments " . implode(', ', $add)
+            . ", ADD INDEX idx_scp_package (package_id), ADD INDEX idx_scp_level (level_id)");
+    }
+
+    // Free-text label for one-time fees (registration / materials / deposit / exam)
+    // that have neither a class nor a package. Added separately so it back-fills onto
+    // installs that ran the Phase 3 version before the fee catalogue existed.
+    if (!in_array('item_label', $cols, true)) {
+        $pdo->exec("ALTER TABLE student_class_payments ADD COLUMN item_label VARCHAR(160) NULL AFTER level_id");
+    }
+
+    // Allow class_id to be NULL — package invoices are not tied to a class.
+    $classIdNullable = $pdo->query("
+        SELECT IS_NULLABLE FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME = 'student_class_payments' AND COLUMN_NAME = 'class_id'
+    ")->fetchColumn();
+    if ($classIdNullable === 'NO') {
+        $pdo->exec("ALTER TABLE student_class_payments MODIFY class_id INT NULL");
+    }
+}
+
+/**
+ * Human label for what a billing row charges for: the class name (legacy class
+ * billing) or the package/level (package billing). Expects the package columns
+ * to be aliased as package_label / bill_programme_name / bill_level_name /
+ * bill_branch_name when present.
+ */
+function billing_item_label(array $row): string
+{
+    if (!empty($row['class_name'])) {
+        return $row['class_name'];
+    }
+
+    $parts = array_filter([
+        $row['bill_programme_name'] ?? '',
+        $row['bill_level_name'] ?? '',
+        $row['package_label'] ?? '',
+    ], static fn($v) => $v !== '' && $v !== null);
+
+    $label = implode(' · ', $parts);
+    if ($label !== '' && !empty($row['bill_branch_name'])) {
+        $label .= ' (' . $row['bill_branch_name'] . ')';
+    }
+
+    // One-time fees (registration / materials / deposit / exam) carry a free-text label.
+    if ($label === '' && !empty($row['item_label'])) {
+        return $row['item_label'];
+    }
+
+    return $label !== '' ? $label : '—';
+}
+
+/**
+ * SQL fragment: the LEFT JOINs that attach class / package / level / programme /
+ * branch context to a `student_class_payments scp` query. The branch is resolved
+ * from the class (legacy billing) OR the package invoice via COALESCE. Pair with
+ * billing_item_columns(). Aliases: c, pk, lv, pr, b.
+ */
+function billing_item_joins(): string
+{
+    return "
+        LEFT JOIN classes    c  ON scp.class_id   = c.id
+        LEFT JOIN packages   pk ON scp.package_id = pk.id
+        LEFT JOIN levels     lv ON scp.level_id   = lv.id
+        LEFT JOIN programmes pr ON lv.programme_id = pr.id
+        LEFT JOIN branches   b  ON b.id = COALESCE(c.branch_id, scp.branch_id)
+    ";
+}
+
+/**
+ * SQL fragment: the SELECT columns billing_item_label() needs (plus class/branch
+ * display fields). Use with billing_item_joins(). No surrounding commas — the
+ * caller puts a comma before it (after its own last column) and FROM after it.
+ */
+function billing_item_columns(): string
+{
+    return "
+        c.class_code,
+        c.class_name,
+        b.branch_name,
+        pk.label AS package_label,
+        pr.name  AS bill_programme_name,
+        lv.name  AS bill_level_name,
+        b.branch_name AS bill_branch_name
+    ";
+}
+
+/**
+ * Loads one billing row with full student + item context (class / package / level /
+ * branch), ready for billing_item_label(). Pass $studentId to scope to a single
+ * student (student portal). Returns the row array, or false if not found.
+ */
+function fetch_billing_payment(PDO $pdo, int $id, ?int $studentId = null)
+{
+    $sql = "
+        SELECT
+            scp.*,
+            s.student_code,
+            u.full_name AS student_name,
+            u.email,
+            u.mobile_number,
+            " . billing_item_columns() . "
+        FROM student_class_payments scp
+        INNER JOIN students s ON scp.student_id = s.id
+        INNER JOIN users    u ON s.user_id      = u.id
+        " . billing_item_joins() . "
+        WHERE scp.id = :id
+    ";
+    $params = ['id' => $id];
+    if ($studentId !== null) {
+        $sql .= " AND scp.student_id = :sid";
+        $params['sid'] = $studentId;
+    }
+    $sql .= " LIMIT 1";
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    return $stmt->fetch();
+}
+
+/* =========================
+   One-time fee catalogue (Phase 4)
+   Reusable one-time charges (registration, per-level materials, deposit, HSK exam
+   fees). Charged to a student as a ONE_TIME student_class_payments row with an
+   item_label. Mirrors database/migrations/2026-06-19_fee_catalog.sql.
+========================= */
+
+/** Fee categories as value => display label. */
+function fee_category_options(): array
+{
+    return [
+        'REGISTRATION' => 'Registration',
+        'MATERIALS'    => 'Materials',
+        'DEPOSIT'      => 'Deposit (refundable)',
+        'EXAM'         => 'Exam (HSK / HSKK)',
+        'OTHER'        => 'Other',
+    ];
+}
+
+/** Creates the fee_catalog table if missing. Idempotent. */
+function ensure_fee_catalog_schema(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS fee_catalog (
+            id         INT AUTO_INCREMENT PRIMARY KEY,
+            name       VARCHAR(120)  NOT NULL,
+            category   ENUM('REGISTRATION','MATERIALS','DEPOSIT','EXAM','OTHER') NOT NULL DEFAULT 'OTHER',
+            amount     DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+            refundable TINYINT(1)    NOT NULL DEFAULT 0,
+            status     ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+            created_at TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_fee_name (name)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+}
+
+/* =========================
    Profile picture (avatar) helpers
 ========================= */
 
@@ -648,6 +1094,163 @@ function render_avatar(?string $filename, ?string $fullName, string $extraClass 
     }
 
     return '<div class="' . e($cls) . ' avatar-placeholder">' . e(user_initials($fullName)) . '</div>';
+}
+
+/* =========================
+   Teacher intro video
+   A self-introduction video on the teacher's profile. Hybrid storage: either an
+   external embed link (YouTube / Vimeo) OR a file uploaded to disk. Only one is
+   set at a time. Gated by the `feature_teacher_videos` flag (Release Control)
+   and the teacher's own `is_public` consent.
+========================= */
+
+function ensure_teacher_video_columns(PDO $pdo): void
+{
+    $cols = $pdo->query("
+        SELECT LOWER(COLUMN_NAME) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teachers'
+    ")->fetchAll(PDO::FETCH_COLUMN);
+
+    $add = [];
+    if (!in_array('intro_video_url', $cols, true))  $add[] = "ADD COLUMN intro_video_url VARCHAR(500) NULL";
+    if (!in_array('intro_video_file', $cols, true)) $add[] = "ADD COLUMN intro_video_file VARCHAR(255) NULL";
+    if ($add) {
+        $pdo->exec("ALTER TABLE teachers " . implode(', ', $add));
+    }
+}
+
+/** Absolute filesystem path to the teacher intro-video upload directory. */
+function teacher_video_fs_dir(): string
+{
+    return dirname(__DIR__) . '/uploads/teacher_videos';
+}
+
+/** Public URL for an uploaded intro video, or null. */
+function teacher_video_url(?string $filename): ?string
+{
+    if (empty($filename)) {
+        return null;
+    }
+    return BASE_URL . '/uploads/teacher_videos/' . rawurlencode($filename);
+}
+
+/** Accepted upload MIME types => file extension. */
+function teacher_video_allowed_types(): array
+{
+    return [
+        'video/mp4'  => 'mp4',
+        'video/webm' => 'webm',
+    ];
+}
+
+/**
+ * Parses a YouTube or Vimeo watch/share URL into a canonical, privacy-friendly
+ * embed URL. Returns null for anything not recognised — this whitelist is what
+ * keeps arbitrary <iframe> sources (and the XSS they bring) out of the page.
+ */
+function teacher_video_embed_src(?string $url): ?string
+{
+    $url = trim((string)$url);
+    if ($url === '') {
+        return null;
+    }
+
+    // YouTube: youtu.be/ID, youtube.com/watch?v=ID, /embed/ID, /shorts/ID
+    if (preg_match('~(?:youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/)|youtu\.be/)([A-Za-z0-9_-]{11})~', $url, $m)) {
+        return 'https://www.youtube-nocookie.com/embed/' . $m[1];
+    }
+
+    // Vimeo: vimeo.com/ID or player.vimeo.com/video/ID
+    if (preg_match('~vimeo\.com/(?:video/)?(\d+)~', $url, $m)) {
+        return 'https://player.vimeo.com/video/' . $m[1];
+    }
+
+    return null;
+}
+
+/** True if the URL is a YouTube/Vimeo link we can embed. */
+function teacher_video_url_is_valid(?string $url): bool
+{
+    return teacher_video_embed_src($url) !== null;
+}
+
+/**
+ * Validates and moves an uploaded intro-video file. Returns the stored filename,
+ * or throws RuntimeException. Mirrors save_payment_proof_upload().
+ */
+function save_teacher_video_upload(array $file, int $teacherId): string
+{
+    if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK) {
+        $msgs = [
+            UPLOAD_ERR_INI_SIZE  => 'Video exceeds the server upload limit. Use the link option for large videos.',
+            UPLOAD_ERR_FORM_SIZE => 'Video exceeds the form size limit.',
+            UPLOAD_ERR_NO_FILE   => 'No file was uploaded.',
+            UPLOAD_ERR_PARTIAL   => 'File was only partially uploaded.',
+        ];
+        throw new RuntimeException($msgs[$file['error']] ?? 'Upload failed.');
+    }
+
+    $maxBytes = 50 * 1024 * 1024; // 50 MB (still bounded by PHP upload_max_filesize)
+    if ($file['size'] > $maxBytes) {
+        throw new RuntimeException('Video is too large. Maximum size is 50 MB — use the link option for longer videos.');
+    }
+
+    $finfo    = new finfo(FILEINFO_MIME_TYPE);
+    $mimeType = $finfo->file($file['tmp_name']);
+    $allowed  = teacher_video_allowed_types();
+
+    if (!isset($allowed[$mimeType])) {
+        throw new RuntimeException('Only MP4 and WebM video files are accepted.');
+    }
+
+    $ext      = $allowed[$mimeType];
+    $filename = 'teacher_' . $teacherId . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
+    $destDir  = teacher_video_fs_dir();
+
+    if (!is_dir($destDir) && !mkdir($destDir, 0755, true)) {
+        throw new RuntimeException('Could not create upload directory.');
+    }
+
+    if (!move_uploaded_file($file['tmp_name'], $destDir . '/' . $filename)) {
+        throw new RuntimeException('Could not save uploaded file.');
+    }
+
+    return $filename;
+}
+
+/** Deletes an uploaded intro-video file from disk (no-op if absent). */
+function delete_teacher_video_file(?string $filename): void
+{
+    if (empty($filename)) {
+        return;
+    }
+    $path = teacher_video_fs_dir() . '/' . basename($filename);
+    if (is_file($path)) {
+        @unlink($path);
+    }
+}
+
+/**
+ * Renders the intro video: an embedded iframe for a link, a <video> tag for an
+ * uploaded file, or '' when neither is set.
+ */
+function render_teacher_video(?string $url, ?string $file): string
+{
+    $embed = teacher_video_embed_src($url);
+    if ($embed) {
+        return '<div class="video-embed" style="position:relative;padding-bottom:56.25%;height:0;overflow:hidden;border-radius:8px;">'
+            . '<iframe src="' . e($embed) . '" style="position:absolute;top:0;left:0;width:100%;height:100%;border:0;" '
+            . 'allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" '
+            . 'allowfullscreen loading="lazy"></iframe></div>';
+    }
+
+    $src = teacher_video_url($file);
+    if ($src) {
+        return '<video controls preload="metadata" style="width:100%;max-height:420px;border-radius:8px;background:#000;">'
+            . '<source src="' . e($src) . '">Your browser does not support the video tag.</video>';
+    }
+
+    return '';
 }
 
 /* =========================
@@ -903,6 +1506,82 @@ function class_schedule_conflict(PDO $pdo, int $studentId, int $classId): string
         }
     }
 
+    return '';
+}
+
+/**
+ * Builds a clean weekly-session list from the parallel day/start/end POST arrays,
+ * dropping fully-empty rows. Shared by the admin and teacher class create/edit forms.
+ */
+function normalizeSessions(array $days, array $starts, array $ends): array
+{
+    $sessions = [];
+    for ($i = 0; $i < count($days); $i++) {
+        $day   = $days[$i]   ?? '';
+        $start = $starts[$i] ?? '';
+        $end   = $ends[$i]   ?? '';
+        if ($day === '' && $start === '' && $end === '') {
+            continue;
+        }
+        $sessions[] = ['day_of_week' => $day, 'start_time' => $start, 'end_time' => $end];
+    }
+    return $sessions;
+}
+
+/**
+ * Snaps a selected date to the date of $dayOfWeek within that same (Monday-anchored)
+ * week. Shared by the attendance screens.
+ */
+function getSessionDateForSelectedWeek(string $selectedDate, string $dayOfWeek): string
+{
+    $dayMap = [
+        'MONDAY' => 1, 'TUESDAY' => 2, 'WEDNESDAY' => 3, 'THURSDAY' => 4,
+        'FRIDAY' => 5, 'SATURDAY' => 6, 'SUNDAY' => 7,
+    ];
+    $selectedTimestamp = strtotime($selectedDate);
+    $selectedDayNumber = (int)date('N', $selectedTimestamp);
+    $mondayTimestamp   = strtotime('-' . ($selectedDayNumber - 1) . ' days', $selectedTimestamp);
+    $targetOffset      = ($dayMap[$dayOfWeek] ?? 1) - 1;
+    return date('Y-m-d', strtotime('+' . $targetOffset . ' days', $mondayTimestamp));
+}
+
+/**
+ * Returns a clash description if any two of the given classes have overlapping
+ * weekly sessions, else ''. Used when assigning a SET of classes to a student
+ * (distinct from class_schedule_conflict(), which checks one student into one class).
+ */
+function hasClassSessionConflict(PDO $pdo, array $classIds): string
+{
+    if (empty($classIds)) {
+        return '';
+    }
+    $placeholders = implode(',', array_fill(0, count($classIds), '?'));
+    $stmt = $pdo->prepare("
+        SELECT c.id AS class_id, c.class_name, cs.day_of_week, cs.start_time, cs.end_time
+        FROM classes c
+        INNER JOIN class_sessions cs ON c.id = cs.class_id
+        WHERE c.id IN ($placeholders) AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
+        ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
+    ");
+    $stmt->execute(array_map('intval', $classIds));
+    $sessions = $stmt->fetchAll();
+
+    for ($i = 0; $i < count($sessions); $i++) {
+        for ($j = $i + 1; $j < count($sessions); $j++) {
+            $a = $sessions[$i];
+            $b = $sessions[$j];
+            if ((int)$a['class_id'] === (int)$b['class_id']) {
+                continue;
+            }
+            if ($a['day_of_week'] === $b['day_of_week']
+                && $a['start_time'] < $b['end_time'] && $a['end_time'] > $b['start_time']) {
+                return $a['class_name'] . ' conflicts with ' . $b['class_name'] .
+                    ' on ' . ucfirst(strtolower($a['day_of_week'])) .
+                    ' (' . substr($a['start_time'], 0, 5) . '-' . substr($a['end_time'], 0, 5) .
+                    ' overlaps ' . substr($b['start_time'], 0, 5) . '-' . substr($b['end_time'], 0, 5) . ')';
+            }
+        }
+    }
     return '';
 }
 

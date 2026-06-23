@@ -13,6 +13,10 @@ require_once __DIR__ . '/../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
+ensure_teacher_video_columns($pdo); // DDL — outside any transaction
+
+$videosEnabled = teacher_videos_enabled();
+
 $userId = $_SESSION['user_id'] ?? 0;
 
 $userStmt = $pdo->prepare("
@@ -30,7 +34,8 @@ if (!$user) {
 }
 
 $teacherStmt = $pdo->prepare("
-    SELECT id, specialization, years_of_experience, qualifications, biography, is_public
+    SELECT id, specialization, years_of_experience, qualifications, biography, is_public,
+           intro_video_url, intro_video_file
     FROM teachers
     WHERE user_id = :user_id
     LIMIT 1
@@ -67,7 +72,43 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Full name is required.';
     } elseif (!in_array($gender, ['', 'MALE', 'FEMALE', 'OTHER'], true)) {
         $error = 'Invalid gender selection.';
-    } else {
+    }
+
+    // Intro video (hybrid: link OR upload). Resolved before the DB write so a
+    // failed upload aborts cleanly. Defaults keep the current value unchanged.
+    $newVideoUrl       = $teacher['intro_video_url'];
+    $newVideoFile      = $teacher['intro_video_file'];
+    $videoFileToDelete = null;
+
+    if ($error === '' && $videosEnabled) {
+        $submittedUrl = trim($_POST['intro_video_url'] ?? '');
+        $hasUpload    = isset($_FILES['intro_video_file'])
+            && (($_FILES['intro_video_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE);
+
+        if (isset($_POST['remove_video'])) {
+            $videoFileToDelete = $teacher['intro_video_file'];
+            $newVideoUrl  = null;
+            $newVideoFile = null;
+        } elseif ($hasUpload) {
+            try {
+                $newVideoFile      = save_teacher_video_upload($_FILES['intro_video_file'], (int)$teacher['id']);
+                $newVideoUrl       = null;
+                $videoFileToDelete = $teacher['intro_video_file']; // replaced by the new upload
+            } catch (RuntimeException $e) {
+                $error = $e->getMessage();
+            }
+        } elseif ($submittedUrl !== '') {
+            if (!teacher_video_url_is_valid($submittedUrl)) {
+                $error = 'Enter a valid YouTube or Vimeo link, or upload a file instead.';
+            } else {
+                $newVideoUrl       = $submittedUrl;
+                $newVideoFile      = null;
+                $videoFileToDelete = $teacher['intro_video_file']; // switched from upload to a link
+            }
+        }
+    }
+
+    if ($error === '') {
         try {
             $pdo->beginTransaction();
 
@@ -106,7 +147,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     years_of_experience = :years_of_experience,
                     qualifications     = :qualifications,
                     biography          = :biography,
-                    is_public          = :is_public
+                    is_public          = :is_public,
+                    intro_video_url    = :intro_video_url,
+                    intro_video_file   = :intro_video_file
                 WHERE user_id = :user_id
             ")->execute([
                 'specialization'     => $specialization,
@@ -114,10 +157,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'qualifications'     => $qualifications,
                 'biography'          => $biography,
                 'is_public'          => $is_public,
+                'intro_video_url'    => $newVideoUrl,
+                'intro_video_file'   => $newVideoFile,
                 'user_id'            => $userId,
             ]);
 
             $pdo->commit();
+
+            if ($videoFileToDelete && $videoFileToDelete !== $newVideoFile) {
+                delete_teacher_video_file($videoFileToDelete);
+            }
 
             $_SESSION['full_name'] = $fullName;
 
@@ -160,7 +209,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <div class="alert-success"><?php echo e($success); ?></div>
         <?php endif; ?>
 
-        <form method="post">
+        <form method="post" enctype="multipart/form-data">
             <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
 
             <!-- Personal Information -->
@@ -290,6 +339,36 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <label>Biography</label>
                         <textarea name="biography" rows="5" class="form-control"><?php echo e($teacher['biography']); ?></textarea>
                     </div>
+
+                    <?php if ($videosEnabled): ?>
+                    <div class="detail-item full-width">
+                        <label>Introduction Video</label>
+                        <p class="muted-text" style="margin:0 0 10px;">
+                            A short self-introduction. Paste a YouTube or Vimeo link, or upload a video file
+                            (MP4 / WebM, max 50&nbsp;MB). For longer videos, use a link.
+                        </p>
+
+                        <?php $currentVideo = render_teacher_video($teacher['intro_video_url'] ?? null, $teacher['intro_video_file'] ?? null); ?>
+                        <?php if ($currentVideo !== ''): ?>
+                            <div style="max-width:480px;margin-bottom:12px;"><?php echo $currentVideo; ?></div>
+                            <label class="checkbox-item" style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
+                                <input type="checkbox" name="remove_video" value="1">
+                                Remove current video
+                            </label>
+                        <?php endif; ?>
+
+                        <label>Video link (YouTube or Vimeo)</label>
+                        <input type="url" name="intro_video_url" class="form-control"
+                               placeholder="https://youtu.be/..."
+                               value="<?php echo e($teacher['intro_video_url'] ?? ''); ?>">
+
+                        <label style="margin-top:12px;">…or upload a file</label>
+                        <input type="file" name="intro_video_file" accept="video/mp4,video/webm" class="form-control">
+                        <p class="muted-text" style="margin-top:6px;font-size:13px;">
+                            Uploading a file replaces any existing video and clears the link.
+                        </p>
+                    </div>
+                    <?php endif; ?>
                 </div>
 
                 <div style="margin-top:24px;display:flex;gap:10px;">
