@@ -78,8 +78,9 @@ if (!function_exists('nav_active')) {
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/audit/index.php" class="<?php echo nav_active('/modules/admin/audit/'); ?>">Audit Logs</a></li>
             <?php endif; ?>
 
-            <?php if ($currentRole === ROLE_SUPER_ADMIN): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/security/index.php" class="<?php echo nav_active('/modules/admin/security/'); ?>">Security</a></li>
+
+            <?php if ($currentRole === ROLE_SUPER_ADMIN): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/backup/index.php" class="<?php echo nav_active('/modules/admin/backup/'); ?>">Backup</a></li>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/features/index.php" class="<?php echo nav_active('/modules/admin/features/'); ?>">Feature Flags</a></li>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/email-test.php" class="<?php echo nav_active('/modules/admin/email-test.php'); ?>">Email Test</a></li>

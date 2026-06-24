@@ -2,9 +2,9 @@
 /**
  * Admin → Security (File Integrity Monitor dashboard).
  *
- * SUPER_ADMIN only (mirrors Backup). Shows the current integrity state — webshell
+ * ADMIN + SUPER_ADMIN. Shows the current integrity state — webshell
  * canary, modified/new/missing files vs the baseline — plus the recent scan log,
- * and lets a super admin re-baseline after a legitimate deploy.
+ * and lets an admin re-baseline after a legitimate deploy.
  *
  * The authoritative, alerting scan still runs from cron (security/fim-scan.php);
  * this page is a live read-only view + the re-baseline control.
@@ -14,7 +14,7 @@ $pageTitle = 'Security';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN) {
+if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
     redirect('index.php');
 }
 
