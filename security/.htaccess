@@ -1,0 +1,2 @@
+# Security tooling — never served over HTTP (CLI/cron only).
+Require all denied

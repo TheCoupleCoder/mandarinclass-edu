@@ -163,6 +163,8 @@ class SmtpMailer
     private string $user;
     private string $pass;
     private int $timeout;
+    private bool $verifyPeer;
+    private bool $allowSelfSigned;
     public string $error = '';
 
     public function __construct(array $cfg)
@@ -173,18 +175,30 @@ class SmtpMailer
         $this->user    = $cfg['username'];
         $this->pass    = $cfg['password'];
         $this->timeout = (int)($cfg['timeout'] ?? 20);
+        // Relax cert checks for same-server relays (e.g. cPanel localhost / a mail
+        // host whose TLS cert name doesn't match). Defaults stay strict.
+        $this->verifyPeer      = (bool)($cfg['verify_peer'] ?? true);
+        $this->allowSelfSigned = (bool)($cfg['allow_self_signed'] ?? !$this->verifyPeer);
     }
 
     public function send(string $fromEmail, string $fromName, string $toEmail, string $toName, string $subject, string $htmlBody, string $textBody = '', string $replyTo = ''): bool
     {
         $transport = ($this->secure === 'ssl') ? 'ssl://' : 'tcp://';
-        $ctx = stream_context_create(['ssl' => ['verify_peer' => true, 'verify_peer_name' => true]]);
+        $ctx = stream_context_create(['ssl' => [
+            'verify_peer'       => $this->verifyPeer,
+            'verify_peer_name'  => $this->verifyPeer,
+            'allow_self_signed' => $this->allowSelfSigned,
+        ]]);
         $conn = @stream_socket_client(
             $transport . $this->host . ':' . $this->port,
             $errno, $errstr, $this->timeout, STREAM_CLIENT_CONNECT, $ctx
         );
         if (!$conn) {
-            $this->error = "Connection failed: $errstr ($errno)";
+            // errno 0 / empty errstr usually means a TLS handshake/cert failure —
+            // surface the real OpenSSL message PHP raised as a warning.
+            $last = error_get_last();
+            $detail = ($errstr !== '' ? $errstr : ($last['message'] ?? 'unknown'));
+            $this->error = "Connection failed: $detail ($errno)";
             return false;
         }
         stream_set_timeout($conn, $this->timeout);
