@@ -4,8 +4,8 @@ class Database
 {
 	private string $host = 'localhost';
 	private string $dbName = 'mandari1_portal';
-	private string $username = 'root';
-	private string $password = '';
+	private string $username = 'mandari1_portaluser';
+	private string $password = 'mandarinclasspassw0rd';
 
 	public function connect(): PDO
 	{
