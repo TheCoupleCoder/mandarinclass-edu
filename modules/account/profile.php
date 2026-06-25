@@ -105,6 +105,9 @@ $enrollmentHistory = [];
 
 /* ---------------- Teacher data ---------------- */
 if ($role === ROLE_TEACHER) {
+    if (teacher_videos_enabled()) {
+        ensure_teacher_video_columns($pdo); // DDL — so intro_video_* are present in t.*
+    }
     $tStmt = $pdo->prepare("
         SELECT t.*, GROUP_CONCAT(DISTINCT b.branch_name SEPARATOR ', ') AS branches
         FROM teachers t
@@ -183,6 +186,17 @@ if ($role === ROLE_STUDENT) {
 
 $avatarFile   = get_user_avatar($pdo, $targetUserId);
 $flashSuccess = ($isSelf && isset($_GET['uploaded'])) ? 'Profile picture updated successfully.' : '';
+
+// Teacher intro video (feature-gated). render_teacher_video() returns a sandboxed
+// iframe for a YouTube/Vimeo link, a <video> tag for an uploaded file, or ''.
+$videoFeatureOn   = teacher_videos_enabled();
+$teacherIsPublic  = $teacherProfile ? ((int)($teacherProfile['is_public'] ?? 0) === 1) : false;
+$teacherVideoHtml = ($teacherProfile && $videoFeatureOn)
+    ? render_teacher_video($teacherProfile['intro_video_url'] ?? null, $teacherProfile['intro_video_file'] ?? null)
+    : '';
+// Show the section when there's a video to play, or (for a teacher viewing their
+// own profile) a prompt to add one. Hidden entirely when the feature is off.
+$showVideoSection = $teacherProfile && $videoFeatureOn && ($teacherVideoHtml !== '' || $isSelf);
 
 $pageTitle = $isSelf ? 'My Profile' : ($role === ROLE_TEACHER ? 'View Teacher' : ($role === ROLE_STUDENT ? 'View Student' : 'View Profile'));
 
@@ -368,6 +382,34 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 </div>
                 <?php endif; ?>
             </div>
+        </div>
+        <?php endif; ?>
+
+        <?php if ($showVideoSection): ?>
+        <div class="content-card">
+            <div class="page-title-row">
+                <div>
+                    <h2>Intro Video</h2>
+                    <p class="muted-text" style="margin:0;">A short self-introduction video.</p>
+                </div>
+            </div>
+
+            <?php if ($teacherVideoHtml !== ''): ?>
+                <div style="max-width:760px;margin-top:6px;">
+                    <?php echo $teacherVideoHtml; ?>
+                </div>
+                <?php if ($isSelf && !$teacherIsPublic): ?>
+                    <p class="muted-text" style="margin-top:12px;">
+                        This video appears on your public profile only when “Show on public directory” is enabled.
+                        <a href="<?php echo BASE_URL; ?>/modules/account/edit-profile.php">Edit profile</a>
+                    </p>
+                <?php endif; ?>
+            <?php else: ?>
+                <p class="muted-text">
+                    You haven't added an intro video yet.
+                    <a href="<?php echo BASE_URL; ?>/modules/account/edit-profile.php">Add one in Edit Profile</a>.
+                </p>
+            <?php endif; ?>
         </div>
         <?php endif; ?>
 
