@@ -44,54 +44,84 @@ $success = '';
 // Schedule-conflict check lives in includes/functions.php as class_schedule_conflict().
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $action    = $_POST['action'] ?? '';
-    $studentId = (int)($_POST['student_id'] ?? 0);
+    $action = $_POST['action'] ?? '';
 
-    if ($studentId <= 0) {
-        $error = 'Please select a valid student.';
-    } elseif ($action === 'add') {
-        // Must exist and not already be enrolled
-        $exists = $pdo->prepare("
-            SELECT 1 FROM student_classes WHERE student_id = :s AND class_id = :c LIMIT 1
-        ");
-        $exists->execute(['s' => $studentId, 'c' => $classId]);
+    if ($action === 'add') {
+        // Bulk enroll: accept one or many students, check each individually so a
+        // single conflict/duplicate doesn't block the rest, and report the outcome.
+        $ids = array_map('intval', (array)($_POST['student_ids'] ?? []));
+        $ids = array_values(array_unique(array_filter($ids, fn($v) => $v > 0)));
 
-        if ($exists->fetch()) {
-            $error = 'That student is already enrolled in this class.';
+        if (empty($ids)) {
+            $error = 'Please select at least one student to enroll.';
         } else {
-            $conflict = class_schedule_conflict($pdo, $studentId, $classId);
+            // Names up front, for human-readable result messages.
+            $nameMap = [];
+            $ph = implode(',', array_fill(0, count($ids), '?'));
+            $ns = $pdo->prepare("
+                SELECT s.id, u.full_name, s.student_code
+                FROM students s INNER JOIN users u ON s.user_id = u.id
+                WHERE s.id IN ($ph)
+            ");
+            $ns->execute($ids);
+            foreach ($ns->fetchAll() as $r) {
+                $nameMap[(int)$r['id']] = $r['full_name'] . ' (' . $r['student_code'] . ')';
+            }
+            $nameOf = fn($sid) => $nameMap[$sid] ?? ('Student #' . $sid);
 
-            if ($conflict !== '') {
-                $error = 'Schedule conflict: ' . $conflict;
-            } else {
+            $okCount = 0;
+            $skipped = [];
+            $dupStmt = $pdo->prepare("SELECT 1 FROM student_classes WHERE student_id = :s AND class_id = :c LIMIT 1");
+            $insStmt = $pdo->prepare("INSERT INTO student_classes (student_id, class_id) VALUES (:s, :c)");
+
+            foreach ($ids as $sid) {
+                $dupStmt->execute(['s' => $sid, 'c' => $classId]);
+                if ($dupStmt->fetch()) {
+                    $skipped[] = $nameOf($sid) . ' — already enrolled';
+                    continue;
+                }
+                if (class_schedule_conflict($pdo, $sid, $classId) !== '') {
+                    $skipped[] = $nameOf($sid) . ' — schedule conflict';
+                    continue;
+                }
                 try {
                     $pdo->beginTransaction();
-                    $pdo->prepare("INSERT INTO student_classes (student_id, class_id) VALUES (:s, :c)")
-                        ->execute(['s' => $studentId, 'c' => $classId]);
-                    open_enrollment_period($pdo, $studentId, $classId, date('Y-m-d'));
+                    $insStmt->execute(['s' => $sid, 'c' => $classId]);
+                    open_enrollment_period($pdo, $sid, $classId, date('Y-m-d'));
                     $pdo->commit();
-
-                    audit_log('ENROLL_STUDENT', 'CLASSES', 'Enrolled student ID ' . $studentId . ' into class ID ' . $classId);
-                    $success = 'Student enrolled successfully.';
+                    audit_log('ENROLL_STUDENT', 'CLASSES', 'Enrolled student ID ' . $sid . ' into class ID ' . $classId);
+                    $okCount++;
                 } catch (PDOException $e) {
                     $pdo->rollBack();
-                    $error = 'Failed to enroll student. Please try again.';
+                    $skipped[] = $nameOf($sid) . ' — error, please retry';
                 }
+            }
+
+            if ($okCount > 0) {
+                $success = $okCount . ' student' . ($okCount === 1 ? '' : 's') . ' enrolled.';
+            }
+            if ($skipped) {
+                $error = 'Not enrolled: ' . implode('; ', $skipped) . '.';
             }
         }
     } elseif ($action === 'remove') {
-        try {
-            $pdo->beginTransaction();
-            $pdo->prepare("DELETE FROM student_classes WHERE student_id = :s AND class_id = :c")
-                ->execute(['s' => $studentId, 'c' => $classId]);
-            close_enrollment_period($pdo, $studentId, $classId, date('Y-m-d'));
-            $pdo->commit();
+        $studentId = (int)($_POST['student_id'] ?? 0);
+        if ($studentId <= 0) {
+            $error = 'Please select a valid student.';
+        } else {
+            try {
+                $pdo->beginTransaction();
+                $pdo->prepare("DELETE FROM student_classes WHERE student_id = :s AND class_id = :c")
+                    ->execute(['s' => $studentId, 'c' => $classId]);
+                close_enrollment_period($pdo, $studentId, $classId, date('Y-m-d'));
+                $pdo->commit();
 
-            audit_log('UNENROLL_STUDENT', 'CLASSES', 'Removed student ID ' . $studentId . ' from class ID ' . $classId);
-            $success = 'Student removed from class. Their enrollment period has been closed.';
-        } catch (PDOException $e) {
-            $pdo->rollBack();
-            $error = 'Failed to remove student. Please try again.';
+                audit_log('UNENROLL_STUDENT', 'CLASSES', 'Removed student ID ' . $studentId . ' from class ID ' . $classId);
+                $success = 'Student removed from class. Their enrollment period has been closed.';
+            } catch (PDOException $e) {
+                $pdo->rollBack();
+                $error = 'Failed to remove student. Please try again.';
+            }
         }
     }
 }
@@ -119,17 +149,46 @@ $enrolledStmt->execute([
 ]);
 $enrolled = $enrolledStmt->fetchAll();
 
-// Active students not currently enrolled in this class
-$availableStmt = $pdo->prepare("
+$classBranchId = (int)$class['branch_id'];
+$classLevelId  = (int)($class['level_id'] ?? 0);
+
+// By default only offer students who belong to this class's branch; the admin can
+// opt into the full cross-branch list with ?all_branches=1.
+$showAllBranches = isset($_GET['all_branches']);
+
+// Active students not currently enrolled in this class.
+$availSql = "
     SELECT s.id, s.student_code, u.full_name
     FROM students s
     INNER JOIN users u ON s.user_id = u.id
     WHERE s.status = 'ACTIVE'
       AND s.id NOT IN (SELECT student_id FROM student_classes WHERE class_id = :class_id)
-    ORDER BY u.full_name ASC
-");
-$availableStmt->execute(['class_id' => $classId]);
+";
+$availParams = ['class_id' => $classId];
+if (!$showAllBranches) {
+    $availSql .= " AND s.id IN (SELECT student_id FROM student_branches WHERE branch_id = :branch_id)";
+    $availParams['branch_id'] = $classBranchId;
+}
+$availSql .= " ORDER BY u.full_name ASC";
+$availableStmt = $pdo->prepare($availSql);
+$availableStmt->execute($availParams);
 $available = $availableStmt->fetchAll();
+
+// Credit balance per student for THIS class's branch+level, so enrollment shows
+// whether a student can actually pay for the class. Only meaningful with a level.
+$creditByStudent = [];
+if ($classLevelId > 0) {
+    $cb = $pdo->prepare("
+        SELECT student_id, COALESCE(SUM(delta), 0) AS bal
+        FROM credit_ledger
+        WHERE branch_id = :b AND level_id = :l
+        GROUP BY student_id
+    ");
+    $cb->execute(['b' => $classBranchId, 'l' => $classLevelId]);
+    foreach ($cb->fetchAll() as $r) {
+        $creditByStudent[(int)$r['student_id']] = (int)$r['bal'];
+    }
+}
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -167,23 +226,54 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <a href="edit.php?id=<?php echo e($class['id']); ?>" class="btn-dark">Edit Class</a>
             </div>
 
-            <h3>Add a Student</h3>
+            <h3>Add Students</h3>
+            <p class="muted-text" style="margin-top:0;">
+                Showing <?php echo $showAllBranches
+                    ? 'students from <strong>all branches</strong>'
+                    : 'students at <strong>' . e($class['branch_name']) . '</strong>'; ?>.
+                <a href="students.php?id=<?php echo $classId; ?><?php echo $showAllBranches ? '' : '&all_branches=1'; ?>">
+                    <?php echo $showAllBranches ? 'Show only this branch' : 'Show students from all branches'; ?>
+                </a>
+                <?php if ($classLevelId > 0): ?>
+                    · Credits shown are for <strong><?php echo e($class['programme_name'] . ' · ' . $class['level_name']); ?></strong>.
+                <?php else: ?>
+                    · <span class="action-danger">This class has no level set</span>, so credit balances can't be shown.
+                <?php endif; ?>
+            </p>
+
             <?php if (empty($available)): ?>
-                <p class="muted-text">All active students are already enrolled in this class.</p>
+                <p class="muted-text">No students available to add<?php echo $showAllBranches ? '' : ' at this branch'; ?>. They may all be enrolled already<?php echo $showAllBranches ? '' : ', or based at another branch'; ?>.</p>
             <?php else: ?>
-                <form method="post" style="max-width:480px;">
+                <form method="post">
                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                     <input type="hidden" name="action" value="add">
-                    <label>Student</label>
-                    <select name="student_id" required class="form-control js-searchable">
-                        <option value="">-- Select a student --</option>
-                        <?php foreach ($available as $a): ?>
-                            <option value="<?php echo e($a['id']); ?>">
-                                <?php echo e($a['full_name']); ?> (<?php echo e($a['student_code']); ?>)
-                            </option>
+
+                    <input type="text" id="studentFilter" class="form-control"
+                           placeholder="Filter by name or code…" style="max-width:360px;"
+                           autocomplete="off">
+
+                    <div class="enroll-picklist" id="enrollPicklist">
+                        <?php foreach ($available as $a):
+                            $bal = $creditByStudent[$a['id']] ?? 0; ?>
+                        <label class="enroll-pick" data-name="<?php echo e(strtolower($a['full_name'] . ' ' . $a['student_code'])); ?>">
+                            <input type="checkbox" name="student_ids[]" value="<?php echo e($a['id']); ?>">
+                            <span class="enroll-pick-name"><?php echo e($a['full_name']); ?>
+                                <span class="muted-text">(<?php echo e($a['student_code']); ?>)</span></span>
+                            <?php if ($classLevelId > 0): ?>
+                                <span class="credit-badge <?php echo $bal <= 0 ? 'credit-badge-zero' : ''; ?>"
+                                      title="Credit balance for this level">
+                                    <?php echo $bal; ?> credit<?php echo $bal === 1 ? '' : 's'; ?>
+                                </span>
+                            <?php endif; ?>
+                        </label>
                         <?php endforeach; ?>
-                    </select>
-                    <button type="submit" class="primary-btn">+ Enroll Student</button>
+                    </div>
+                    <p class="muted-text" id="enrollNoMatch" hidden>No students match that filter.</p>
+
+                    <div style="margin-top:12px; display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
+                        <button type="submit" class="primary-btn">+ Enroll selected</button>
+                        <span class="muted-text" id="pickCount"></span>
+                    </div>
                 </form>
             <?php endif; ?>
         </div>
@@ -202,6 +292,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <th>Name</th>
                             <th>Email</th>
                             <th>Enrolled Since</th>
+                            <th>Credits</th>
                             <th>Action</th>
                         </tr>
                         </thead>
@@ -212,6 +303,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <td data-label="Name"><?php echo e($student['full_name']); ?></td>
                                 <td data-label="Email"><?php echo e($student['email']); ?></td>
                                 <td data-label="Enrolled Since"><?php echo e($student['joined_date'] ?: '—'); ?></td>
+                                <td data-label="Credits">
+                                    <?php if ($classLevelId > 0):
+                                        $bal = $creditByStudent[$student['id']] ?? 0; ?>
+                                        <span class="credit-badge <?php echo $bal <= 0 ? 'credit-badge-zero' : ''; ?>"><?php echo $bal; ?></span>
+                                        <?php if ($bal <= 0): ?>
+                                            <a href="<?php echo BASE_URL; ?>/modules/admin/packages/credit-student.php?student_id=<?php echo e($student['id']); ?>">add</a>
+                                        <?php endif; ?>
+                                    <?php else: ?>
+                                        <span class="muted-text">—</span>
+                                    <?php endif; ?>
+                                </td>
                                 <td data-label="">
                                     <div class="table-actions">
                                         <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?student_id=<?php echo e($student['id']); ?>">View</a>
@@ -231,5 +333,55 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
         </div>
     </div>
+
+<style>
+.enroll-picklist {
+    max-height:340px; overflow:auto; border:1px solid #e3d3c2; border-radius:10px;
+    margin-top:10px; background:#fff;
+}
+.enroll-pick {
+    display:flex; align-items:center; gap:10px; padding:9px 14px;
+    border-bottom:1px solid #f0e6da; cursor:pointer;
+}
+.enroll-pick:last-child { border-bottom:none; }
+.enroll-pick:hover { background:#fbf4ec; }
+.enroll-pick-name { flex:1; }
+.credit-badge {
+    font-size:12px; font-weight:600; color:#1c7a3d; background:#e3f5e8;
+    padding:2px 9px; border-radius:999px; white-space:nowrap;
+}
+.credit-badge-zero { color:#b00020; background:#ffe4e4; }
+</style>
+
+<script>
+(function () {
+    // Filter the pick list by name / code.
+    var filter   = document.getElementById('studentFilter');
+    var picks     = Array.prototype.slice.call(document.querySelectorAll('.enroll-pick'));
+    var noMatch   = document.getElementById('enrollNoMatch');
+    if (filter) {
+        filter.addEventListener('input', function () {
+            var q = filter.value.trim().toLowerCase();
+            var shown = 0;
+            picks.forEach(function (p) {
+                var hit = q === '' || p.getAttribute('data-name').indexOf(q) !== -1;
+                p.hidden = !hit;
+                if (hit) shown++;
+            });
+            if (noMatch) noMatch.hidden = shown !== 0;
+        });
+    }
+
+    // Live "N selected" counter.
+    var countEl = document.getElementById('pickCount');
+    function updateCount() {
+        var n = document.querySelectorAll('.enroll-pick input:checked').length;
+        if (countEl) countEl.textContent = n ? (n + ' selected') : '';
+    }
+    document.querySelectorAll('.enroll-pick input').forEach(function (c) {
+        c.addEventListener('change', updateCount);
+    });
+})();
+</script>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
