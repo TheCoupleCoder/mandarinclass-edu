@@ -62,11 +62,15 @@ $sql = "
 $params = [];
 
 if ($search !== '') {
-    $sql .= " AND (u.full_name LIKE :search OR s.student_code LIKE :search
-                   OR c.class_name LIKE :search OR c.class_code LIKE :search
-                   OR pk.label LIKE :search OR lv.name LIKE :search
-                   OR b.branch_name LIKE :search) ";
-    $params['search'] = '%' . $search . '%';
+    $sql .= " AND (u.full_name LIKE :s1 OR s.student_code LIKE :s2
+                   OR c.class_name LIKE :s3 OR c.class_code LIKE :s4
+                   OR pk.label LIKE :s5 OR lv.name LIKE :s6
+                   OR b.branch_name LIKE :s7) ";
+    // Distinct placeholders — :search can't be reused with EMULATE_PREPARES=false.
+    $like = '%' . $search . '%';
+    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like;
+    $params['s4'] = $like; $params['s5'] = $like; $params['s6'] = $like;
+    $params['s7'] = $like;
 }
 
 if ($status === 'OVERDUE') {

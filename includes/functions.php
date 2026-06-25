@@ -1546,6 +1546,18 @@ function generate_sequential_code(PDO $pdo, string $table, string $column, strin
 }
 
 /**
+ * Branch-derived prefix for a student code, e.g. branch_code "KL" -> "KL001".
+ * Letters only + uppercased so it slots cleanly in front of the numeric suffix
+ * generate_sequential_code() appends (digits/symbols in the prefix would corrupt
+ * the per-branch sequence). Falls back to 'S' when the branch has no letters.
+ */
+function student_code_prefix_for_branch(?string $branchCode): string
+{
+    $prefix = strtoupper(preg_replace('/[^A-Za-z]/', '', (string)$branchCode));
+    return $prefix !== '' ? $prefix : 'S';
+}
+
+/**
  * Returns a clash description if enrolling the student into $classId would
  * overlap one of their other active class sessions (in-person OR online —
  * both live in class_sessions), else ''. Mirrors the admin enrollment check.

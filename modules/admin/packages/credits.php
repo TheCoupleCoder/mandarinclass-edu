@@ -50,6 +50,55 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $students = $stmt->fetchAll();
 
+// Money owed for negative credits, valued PER BUCKET (branch+level) at that
+// bucket's LOWEST active package price, then summed per student. credit_ledger
+// stores no money amount, so this is an estimate at today's prices. A negative
+// bucket whose branch+level has no active package can't be valued ("unpriced").
+$owedByStudent = [];
+$owedSql = "
+    SELECT t.student_id,
+           SUM(-t.bucket_balance)                           AS owed_credits,
+           SUM(-t.bucket_balance * COALESCE(t.price, 0))     AS owed_rm,
+           SUM(CASE WHEN t.price IS NULL THEN 1 ELSE 0 END)  AS unpriced_buckets
+    FROM (
+        SELECT cl.student_id, cl.branch_id, cl.level_id,
+               SUM(cl.delta) AS bucket_balance,
+               pkp.price_per_class AS price
+        FROM credit_ledger cl
+        LEFT JOIN (
+            SELECT branch_id, level_id, MIN(price_per_class) AS price_per_class
+            FROM packages
+            WHERE status = 'ACTIVE'
+            GROUP BY branch_id, level_id
+        ) pkp ON pkp.branch_id = cl.branch_id AND pkp.level_id = cl.level_id
+        GROUP BY cl.student_id, cl.branch_id, cl.level_id
+        HAVING bucket_balance < 0
+    ) t
+    GROUP BY t.student_id
+";
+foreach ($pdo->query($owedSql) as $r) {
+    $owedByStudent[(int)$r['student_id']] = [
+        'credits'  => (int)$r['owed_credits'],
+        'owed'     => (float)$r['owed_rm'],
+        'unpriced' => (int)$r['unpriced_buckets'],
+    ];
+}
+
+// Owed totals for the summary cards — summed over the (possibly filtered) list.
+$totalOwed        = 0.0;
+$totalOwedCredits = 0;
+$studentsOwing    = 0;
+$unpricedTotal    = 0;
+foreach ($students as $st) {
+    $o = $owedByStudent[(int)$st['id']] ?? null;
+    if ($o && $o['credits'] > 0) {
+        $studentsOwing++;
+        $totalOwed        += $o['owed'];
+        $totalOwedCredits += $o['credits'];
+        $unpricedTotal    += $o['unpriced'];
+    }
+}
+
 // Split into negative vs non-negative (positive + zero), preserving the
 // alphabetical order from the query, and tally the summary counts.
 $negative    = [];
@@ -69,19 +118,15 @@ usort($nonNegative, fn($a, $b) => (int)$b['net_credits'] <=> (int)$a['net_credit
 $negCount  = count($negative);
 $posCount  = 0;
 $zeroCount = 0;
-$deficit   = 0; // sum of negative balances (a negative number)
 foreach ($nonNegative as $st) {
     if ((int)$st['net_credits'] > 0) { $posCount++; } else { $zeroCount++; }
-}
-foreach ($negative as $st) {
-    $deficit += (int)$st['net_credits'];
 }
 
 /**
  * Render one credits table inside a content card. $danger tints the heading red
  * (used for the negative-credits group).
  */
-function render_credit_table(string $title, string $subtitle, array $rows, string $emptyMsg, bool $danger): void
+function render_credit_table(string $title, string $subtitle, array $rows, string $emptyMsg, bool $danger, array $owed): void
 {
     ?>
     <div class="content-card">
@@ -106,11 +151,14 @@ function render_credit_table(string $title, string $subtitle, array $rows, strin
                     <th>Email</th>
                     <th>Credit Buckets</th>
                     <th>Net Credits</th>
+                    <th>Owed (RM)</th>
                     <th>Action</th>
                 </tr>
                 </thead>
                 <tbody>
-                <?php foreach ($rows as $st): ?>
+                <?php foreach ($rows as $st):
+                    $o = $owed[(int)$st['id']] ?? null;
+                ?>
                     <tr>
                         <td data-label="Code"><?php echo e($st['student_code']); ?></td>
                         <td data-label="Name"><?php echo e($st['full_name']); ?></td>
@@ -120,6 +168,14 @@ function render_credit_table(string $title, string $subtitle, array $rows, strin
                             <strong style="color:<?php echo (int)$st['net_credits'] < 0 ? '#b00020' : 'inherit'; ?>">
                                 <?php echo (int)$st['net_credits']; ?>
                             </strong>
+                        </td>
+                        <td data-label="Owed (RM)">
+                            <?php if ($o && $o['credits'] > 0): ?>
+                                <strong style="color:#b00020;">RM<?php echo number_format((float)$o['owed'], 2); ?></strong>
+                                <?php if ($o['unpriced'] > 0): ?><span title="Some negative credits have no active package price and are excluded">*</span><?php endif; ?>
+                            <?php else: ?>
+                                <span class="muted-text">—</span>
+                            <?php endif; ?>
                         </td>
                         <td data-label="">
                             <div class="table-actions">
@@ -156,24 +212,31 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="dashboard-card" style="<?php echo $negCount > 0 ? 'border-left:3px solid #b00020;' : ''; ?>">
                 <h3>Negative credits</h3>
                 <div class="number" style="<?php echo $negCount > 0 ? 'color:#b00020;' : ''; ?>"><?php echo $negCount; ?></div>
-                <div style="font-size:12px;color:#7a6657;margin-top:4px;">students who owe credits</div>
+                <div style="font-size:12px;color:#7a6657;margin-top:4px;">students with net below zero</div>
+            </div>
+            <div class="dashboard-card" style="<?php echo $totalOwed > 0 ? 'border-left:3px solid #b00020;' : ''; ?>">
+                <h3>Owed (RM)</h3>
+                <div class="number" style="<?php echo $totalOwed > 0 ? 'color:#b00020;' : ''; ?>">RM<?php echo number_format($totalOwed, 2); ?></div>
+                <div style="font-size:12px;color:#7a6657;margin-top:4px;">
+                    <?php echo $totalOwedCredits; ?> credit<?php echo $totalOwedCredits === 1 ? '' : 's'; ?> · <?php echo $studentsOwing; ?> student<?php echo $studentsOwing === 1 ? '' : 's'; ?> owing
+                </div>
             </div>
             <div class="dashboard-card">
                 <h3>In credit</h3>
                 <div class="number"><?php echo $posCount; ?></div>
-                <div style="font-size:12px;color:#7a6657;margin-top:4px;">positive balance</div>
+                <div style="font-size:12px;color:#7a6657;margin-top:4px;">positive net balance</div>
             </div>
             <div class="dashboard-card">
                 <h3>Balanced</h3>
                 <div class="number"><?php echo $zeroCount; ?></div>
                 <div style="font-size:12px;color:#7a6657;margin-top:4px;">zero net credits</div>
             </div>
-            <div class="dashboard-card">
-                <h3>Total deficit</h3>
-                <div class="number" style="<?php echo $deficit < 0 ? 'color:#b00020;' : ''; ?>"><?php echo $deficit; ?></div>
-                <div style="font-size:12px;color:#7a6657;margin-top:4px;">sum of negative balances</div>
-            </div>
         </div>
+        <?php if ($unpricedTotal > 0): ?>
+            <p class="muted-text" style="margin:-6px 0 0;font-size:12px;">
+                * Some negative credits are at a branch/level with no active package price, so they can't be valued and are excluded from the amount owed.
+            </p>
+        <?php endif; ?>
 
         <div class="content-card">
             <div class="page-title-row">
@@ -181,7 +244,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <h2>Credits by Student</h2>
                     <p class="muted-text">
                         Net credits = total purchased minus attended. Negative means the student
-                        attended more classes than they paid credits for.
+                        attended more classes than they paid credits for. <strong>Owed (RM)</strong> values
+                        each negative branch/level balance at that level's lowest active package price.
                     </p>
                 </div>
             </div>
@@ -203,15 +267,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             'Attended more classes than credits paid — these students owe credits.',
             $negative,
             $search !== '' ? 'No matching students have negative credits.' : 'No students currently have negative credits.',
-            true
+            true,
+            $owedByStudent
         );
 
         render_credit_table(
             'Positive & Balanced Credits (' . count($nonNegative) . ')',
-            'Students with remaining credits or a zero balance.',
+            'Students with remaining credits or a zero balance. A net-positive student can still owe in one level — see Owed (RM).',
             $nonNegative,
             'No students found.',
-            false
+            false,
+            $owedByStudent
         );
         ?>
     </div>

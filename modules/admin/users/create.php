@@ -156,7 +156,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $tb->execute(['t' => $teacherId, 'b' => (int)$bid]);
                 }
             } elseif ($isStudent) {
-                $studentCode = generate_sequential_code($pdo, 'students', 'student_code', 'S');
+                // Student code is prefixed with the (first selected) branch code,
+                // e.g. branch "KL" -> KL001, KL002 (sequence is per branch prefix).
+                $primaryBranchCode = '';
+                $primaryBranchId   = (int)($branchIds[0] ?? 0);
+                foreach ($branches as $br) {
+                    if ((int)$br['id'] === $primaryBranchId) {
+                        $primaryBranchCode = $br['branch_code'];
+                        break;
+                    }
+                }
+                $studentCode = generate_sequential_code(
+                    $pdo, 'students', 'student_code',
+                    student_code_prefix_for_branch($primaryBranchCode)
+                );
                 $pdo->prepare("
                     INSERT INTO students (user_id, student_code, enrollment_date, remarks, status)
                     VALUES (:user_id, :student_code, :enrollment_date, :remarks, 'ACTIVE')

@@ -47,13 +47,12 @@ $classesStmt = $pdo->prepare("
             ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
             SEPARATOR '\n'
         ) AS session_summary,
-        COUNT(DISTINCT sc.student_id) AS student_count
+        (SELECT COUNT(*) FROM student_classes sc WHERE sc.class_id = c.id) AS student_count
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT JOIN levels lv ON c.level_id = lv.id
     LEFT JOIN programmes pr ON lv.programme_id = pr.id
     LEFT JOIN class_sessions cs ON c.id = cs.class_id AND cs.status = 'ACTIVE'
-    LEFT JOIN student_classes sc ON c.id = sc.class_id
     WHERE c.teacher_id = :teacher_id
     GROUP BY c.id, c.class_code, c.class_name, c.fee_type, c.fee_amount, c.status, b.branch_name, lv.name, pr.name
     ORDER BY c.id DESC

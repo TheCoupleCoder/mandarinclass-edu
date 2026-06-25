@@ -20,14 +20,16 @@ if ($search !== '') {
     $stmt = $pdo->prepare("
         SELECT *
         FROM branches
-        WHERE branch_code LIKE :search
-           OR branch_name LIKE :search
-           OR contact_number LIKE :search
-           OR email LIKE :search
+        WHERE branch_code LIKE :s1
+           OR branch_name LIKE :s2
+           OR contact_number LIKE :s3
+           OR email LIKE :s4
         ORDER BY id DESC
     ");
+    // Distinct placeholders — :search can't be reused with EMULATE_PREPARES=false.
+    $like = '%' . $search . '%';
     $stmt->execute([
-        'search' => '%' . $search . '%'
+        's1' => $like, 's2' => $like, 's3' => $like, 's4' => $like,
     ]);
 } else {
     $stmt = $pdo->query("

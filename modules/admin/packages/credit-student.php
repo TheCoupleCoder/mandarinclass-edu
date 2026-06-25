@@ -116,6 +116,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $balances = credit_balances_for_student($pdo, $studentId);
 
+// Lowest active package price per (branch, level), to value negative balances as
+// money owed — same basis as the Student Credits list.
+$priceByBucket = [];
+foreach ($pdo->query("
+    SELECT branch_id, level_id, MIN(price_per_class) AS price
+    FROM packages WHERE status = 'ACTIVE'
+    GROUP BY branch_id, level_id
+") as $r) {
+    $priceByBucket[(int)$r['branch_id'] . '-' . (int)$r['level_id']] = (float)$r['price'];
+}
+
+// Per-student owed total: each negative bucket × its lowest active price. Buckets
+// with no active package price can't be valued and are tracked separately.
+$studentOwed         = 0.0;
+$studentOwedUnpriced = 0;
+foreach ($balances as $bal) {
+    $b = (int)$bal['balance'];
+    if ($b < 0) {
+        $bkey = (int)$bal['branch_id'] . '-' . (int)$bal['level_id'];
+        if (isset($priceByBucket[$bkey])) {
+            $studentOwed += (-$b) * $priceByBucket[$bkey];
+        } else {
+            $studentOwedUnpriced += (-$b);
+        }
+    }
+}
+
 $branches = $pdo->query("
     SELECT id, branch_code, branch_name FROM branches WHERE status = 'ACTIVE' ORDER BY branch_name
 ")->fetchAll();
@@ -211,6 +238,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php if ($canEditCredits && !empty($balances)): ?>
                 <p class="muted-text">Click a balance to set a new value — you'll be asked for a reason and an optional note.</p>
             <?php endif; ?>
+            <?php if ($studentOwed > 0 || $studentOwedUnpriced > 0): ?>
+                <p style="margin:4px 0 14px;font-size:14px;">
+                    <strong style="color:#b00020;">Owes RM<?php echo number_format($studentOwed, 2); ?></strong>
+                    <span class="muted-text">for negative credits<?php echo $studentOwedUnpriced > 0
+                        ? ' (excludes ' . $studentOwedUnpriced . ' credit' . ($studentOwedUnpriced === 1 ? '' : 's') . ' with no active package price)'
+                        : ''; ?>.</span>
+                </p>
+            <?php endif; ?>
             <?php if (empty($balances)): ?>
                 <p class="muted-text">No credit history yet. Add credits below to get started.</p>
             <?php else: ?>
@@ -222,12 +257,18 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Programme</th>
                         <th>Level</th>
                         <th>Balance</th>
+                        <th>Owed (RM)</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php foreach ($balances as $i => $bal):
                         $balVal = (int)$bal['balance'];
                         $editId = 'credit-edit-' . $i;
+                        $rowOwed = null;
+                        if ($balVal < 0) {
+                            $bkey = (int)$bal['branch_id'] . '-' . (int)$bal['level_id'];
+                            $rowOwed = isset($priceByBucket[$bkey]) ? (-$balVal) * $priceByBucket[$bkey] : null;
+                        }
                     ?>
                         <tr>
                             <td data-label="Branch"><?php echo e($bal['branch_name']); ?></td>
@@ -245,10 +286,21 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <strong style="color:<?php echo $balVal < 0 ? '#b00020' : 'inherit'; ?>"><?php echo $balVal; ?></strong>
                                 <?php endif; ?>
                             </td>
+                            <td data-label="Owed (RM)">
+                                <?php if ($balVal < 0): ?>
+                                    <?php if ($rowOwed !== null): ?>
+                                        <strong style="color:#b00020;">RM<?php echo number_format($rowOwed, 2); ?></strong>
+                                    <?php else: ?>
+                                        <span class="muted-text" title="No active package price for this branch/level">no price</span>
+                                    <?php endif; ?>
+                                <?php else: ?>
+                                    <span class="muted-text">—</span>
+                                <?php endif; ?>
+                            </td>
                         </tr>
                         <?php if ($canEditCredits): ?>
                         <tr class="credit-edit-row" id="<?php echo $editId; ?>" hidden>
-                            <td data-label="" colspan="4">
+                            <td data-label="" colspan="5">
                                 <form method="post" class="credit-edit-form">
                                     <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
                                     <input type="hidden" name="action" value="set_balance">

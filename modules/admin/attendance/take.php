@@ -279,6 +279,25 @@ $studentStmt->execute([
 
 $students = $studentStmt->fetchAll();
 
+// Credit balance per student for THIS class's branch+level. Attendance spends a
+// credit, so showing it flags who is low / already negative before you mark them
+// present. Only meaningful when the class has a level set.
+$creditByStudent = [];
+$classLevelId  = (int)($session['level_id'] ?? 0);
+$classBranchId = (int)($session['branch_id'] ?? 0);
+if ($classLevelId > 0) {
+    $cb = $pdo->prepare("
+        SELECT student_id, COALESCE(SUM(delta), 0) AS bal
+        FROM credit_ledger
+        WHERE branch_id = :b AND level_id = :l
+        GROUP BY student_id
+    ");
+    $cb->execute(['b' => $classBranchId, 'l' => $classLevelId]);
+    foreach ($cb->fetchAll() as $r) {
+        $creditByStudent[(int)$r['student_id']] = (int)$r['bal'];
+    }
+}
+
 $statusList = [
     'UNMARKED' => 'Unmarked',
     'PRESENT'  => 'Present',
@@ -302,6 +321,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     .att-student { display:flex; align-items:center; gap:12px; min-width:200px; flex:1; }
     .att-name { font-weight:700; font-size:16px; color:var(--text-main); }
     .att-code { font-size:12px; color:var(--text-muted); }
+    .att-credit { display:inline-block; margin-top:3px; font-size:11px; font-weight:600;
+                  color:#1c7a3d; background:#e3f5e8; padding:1px 8px; border-radius:999px; }
+    .att-credit-low { color:#b00020; background:#ffe4e4; }
 
     .att-options { display:flex; gap:6px; flex-wrap:wrap; }
     .att-opt { position:relative; cursor:pointer; margin:0; }
@@ -459,6 +481,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <div>
                                         <div class="att-name"><?php echo e($student['full_name']); ?></div>
                                         <div class="att-code"><?php echo e($student['student_code']); ?></div>
+                                        <?php if ($classLevelId > 0):
+                                            $bal = $creditByStudent[$sid] ?? 0; ?>
+                                            <span class="att-credit <?php echo $bal <= 0 ? 'att-credit-low' : ''; ?>"
+                                                  title="Credit balance for this class's level">
+                                                <?php echo $bal; ?> credit<?php echo $bal === 1 ? '' : 's'; ?>
+                                            </span>
+                                        <?php endif; ?>
                                     </div>
                                 </div>
 

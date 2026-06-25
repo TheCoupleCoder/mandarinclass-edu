@@ -35,13 +35,19 @@ $sql = "
 $params = [];
 
 if ($search !== '') {
+    // Distinct placeholders: with PDO::ATTR_EMULATE_PREPARES=false, a named
+    // placeholder cannot be reused across multiple tokens (throws HY093).
     $sql .= "
-        WHERE u.full_name LIKE :search
-           OR u.email LIKE :search
-           OR s.student_code LIKE :search
-           OR u.mobile_number LIKE :search
+        WHERE u.full_name LIKE :s1
+           OR u.email LIKE :s2
+           OR s.student_code LIKE :s3
+           OR u.mobile_number LIKE :s4
     ";
-    $params['search'] = '%' . $search . '%';
+    $like = '%' . $search . '%';
+    $params['s1'] = $like;
+    $params['s2'] = $like;
+    $params['s3'] = $like;
+    $params['s4'] = $like;
 }
 
 $sql .= " GROUP BY s.id ORDER BY s.id DESC";

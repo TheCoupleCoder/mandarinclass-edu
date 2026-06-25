@@ -33,13 +33,18 @@ $params = [];
 if ($search !== '') {
     $sql .= "
         AND (
-            al.action LIKE :search
-            OR al.description LIKE :search
-            OR u.full_name LIKE :search
-            OR u.username LIKE :search
+            al.action LIKE :s1
+            OR al.description LIKE :s2
+            OR u.full_name LIKE :s3
+            OR u.username LIKE :s4
         )
     ";
-    $params['search'] = '%' . $search . '%';
+    // Distinct placeholders — :search can't be reused with EMULATE_PREPARES=false.
+    $like = '%' . $search . '%';
+    $params['s1'] = $like;
+    $params['s2'] = $like;
+    $params['s3'] = $like;
+    $params['s4'] = $like;
 }
 
 if ($module !== '') {
