@@ -61,6 +61,11 @@ foreach ($students as $st) {
         $nonNegative[] = $st;
     }
 }
+// Negative table: most negative first. Positive/balanced table: most positive
+// first. Equal balances keep the query's alphabetical order (stable sort, PHP 8).
+usort($negative,    fn($a, $b) => (int)$a['net_credits'] <=> (int)$b['net_credits']);
+usort($nonNegative, fn($a, $b) => (int)$b['net_credits'] <=> (int)$a['net_credits']);
+
 $negCount  = count($negative);
 $posCount  = 0;
 $zeroCount = 0;
