@@ -58,6 +58,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             $error = 'That package no longer exists.';
         }
+    } elseif ($action === 'set_balance') {
+        // Inline edit: the admin types the TARGET balance; we store the delta
+        // needed to reach it, computed against a FRESH balance so a concurrent
+        // change can't make the arithmetic wrong (ledger stores deltas, not totals).
+        require_permission('edit', 'module_packages');
+        $branchId  = (int)($_POST['branch_id'] ?? 0);
+        $levelId   = (int)($_POST['level_id'] ?? 0);
+        $rawTarget = $_POST['target'] ?? '';
+        $reason    = $_POST['reason'] ?? 'ADJUSTMENT';
+        $note      = trim($_POST['note'] ?? '');
+
+        if (!in_array($reason, ['ADJUSTMENT', 'REFUND'], true)) {
+            $reason = 'ADJUSTMENT';
+        }
+        if ($branchId <= 0 || $levelId <= 0) {
+            $error = 'Missing branch or level for that balance.';
+        } elseif (!is_numeric($rawTarget)) {
+            $error = 'Enter a whole number for the new balance.';
+        } else {
+            $target  = (int)$rawTarget;
+            $current = credit_balance($pdo, $studentId, $branchId, $levelId);
+            $delta   = $target - $current;
+            if ($delta === 0) {
+                redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId . '&nochange=1');
+            }
+            credit_record($pdo, $studentId, $branchId, $levelId, $delta, $reason, ['note' => $note]);
+            audit_log('ADJUST_CREDITS', 'PACKAGES',
+                'Set balance to ' . $target . ' (delta ' . ($delta > 0 ? '+' : '') . $delta . ', ' . $reason
+                . ') for student ID ' . $studentId . ' branch ' . $branchId . ' level ' . $levelId);
+            redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId . '&saved=1');
+        }
     } elseif ($action === 'adjust') {
         require_permission('edit', 'module_packages');
         $branchId = (int)($_POST['branch_id'] ?? 0);
@@ -126,7 +157,30 @@ $ledger = $pdo->prepare("
 $ledger->execute(['s' => $studentId]);
 $ledgerRows = $ledger->fetchAll();
 
-$saved = isset($_GET['saved']);
+$saved    = isset($_GET['saved']);
+$nochange = isset($_GET['nochange']);
+
+$canEditCredits  = can('edit', 'module_packages');
+$canGrantPackage = can('create', 'module_packages');
+$canManualAdjust = $canEditCredits;
+$canAddCredits   = $canGrantPackage || $canManualAdjust;
+$showMethodTabs  = $canGrantPackage && $canManualAdjust;
+
+// Which "Add credits" method shows on load. Re-activate whichever one errored so
+// the admin's input context isn't lost; otherwise prefer a package when available.
+// (Inline set_balance errors are surfaced in the banner at the top instead.)
+$lastAction = $_POST['action'] ?? '';
+if ($error !== '' && $lastAction === 'grant_package') {
+    $activeMethod = 'package';
+} elseif ($error !== '' && $lastAction === 'adjust') {
+    $activeMethod = 'manual';
+} elseif ($canGrantPackage && !empty($packages)) {
+    $activeMethod = 'package';
+} else {
+    $activeMethod = 'manual';
+}
+if (!$canGrantPackage) { $activeMethod = 'manual'; }
+if (!$canManualAdjust) { $activeMethod = 'package'; }
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -142,6 +196,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <?php if ($saved): ?>
             <div class="alert-success">Credits updated.</div>
         <?php endif; ?>
+        <?php if ($nochange): ?>
+            <div class="alert-success">No change — the balance was already at that value.</div>
+        <?php endif; ?>
         <?php if ($error): ?>
             <div class="alert-error"><?php echo e($error); ?></div>
         <?php endif; ?>
@@ -151,8 +208,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <span class="muted-text">(<?php echo e($student['student_code']); ?>)</span></h2>
 
             <h3>Current Balances</h3>
+            <?php if ($canEditCredits && !empty($balances)): ?>
+                <p class="muted-text">Click a balance to set a new value — you'll be asked for a reason and an optional note.</p>
+            <?php endif; ?>
             <?php if (empty($balances)): ?>
-                <p class="muted-text">No credit history yet. Grant a package or make an adjustment below.</p>
+                <p class="muted-text">No credit history yet. Add credits below to get started.</p>
             <?php else: ?>
             <div class="table-scroll">
                 <table>
@@ -165,17 +225,60 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tr>
                     </thead>
                     <tbody>
-                    <?php foreach ($balances as $bal): ?>
+                    <?php foreach ($balances as $i => $bal):
+                        $balVal = (int)$bal['balance'];
+                        $editId = 'credit-edit-' . $i;
+                    ?>
                         <tr>
                             <td data-label="Branch"><?php echo e($bal['branch_name']); ?></td>
                             <td data-label="Programme"><?php echo e($bal['programme_name']); ?></td>
                             <td data-label="Level"><?php echo e($bal['level_name']); ?></td>
                             <td data-label="Balance">
-                                <strong style="color:<?php echo (int)$bal['balance'] < 0 ? '#b00020' : 'inherit'; ?>">
-                                    <?php echo (int)$bal['balance']; ?>
-                                </strong>
+                                <?php if ($canEditCredits): ?>
+                                    <button type="button" class="credit-edit-toggle"
+                                            aria-expanded="false" aria-controls="<?php echo $editId; ?>"
+                                            title="Click to edit this balance">
+                                        <strong style="color:<?php echo $balVal < 0 ? '#b00020' : 'inherit'; ?>"><?php echo $balVal; ?></strong>
+                                        <span class="credit-edit-pencil" aria-hidden="true">&#9998;</span>
+                                    </button>
+                                <?php else: ?>
+                                    <strong style="color:<?php echo $balVal < 0 ? '#b00020' : 'inherit'; ?>"><?php echo $balVal; ?></strong>
+                                <?php endif; ?>
                             </td>
                         </tr>
+                        <?php if ($canEditCredits): ?>
+                        <tr class="credit-edit-row" id="<?php echo $editId; ?>" hidden>
+                            <td data-label="" colspan="4">
+                                <form method="post" class="credit-edit-form">
+                                    <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                                    <input type="hidden" name="action" value="set_balance">
+                                    <input type="hidden" name="student_id" value="<?php echo e($studentId); ?>">
+                                    <input type="hidden" name="branch_id" value="<?php echo e($bal['branch_id']); ?>">
+                                    <input type="hidden" name="level_id" value="<?php echo e($bal['level_id']); ?>">
+
+                                    <div class="credit-edit-fields">
+                                        <label>New balance
+                                            <input type="number" name="target" step="1" required
+                                                   class="form-control" value="<?php echo $balVal; ?>">
+                                        </label>
+                                        <label>Reason
+                                            <select name="reason" class="form-control">
+                                                <option value="ADJUSTMENT">Adjustment</option>
+                                                <option value="REFUND">Refund</option>
+                                            </select>
+                                        </label>
+                                        <label>Note
+                                            <input name="note" class="form-control" placeholder="Why this change was made">
+                                        </label>
+                                    </div>
+                                    <div class="credit-edit-actions">
+                                        <button type="submit" class="primary-btn">Save balance</button>
+                                        <button type="button" class="credit-edit-cancel">Cancel</button>
+                                    </div>
+                                </form>
+                            </td>
+                        </tr>
+                        <?php endif; ?>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
@@ -183,95 +286,112 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
         </div>
 
-        <?php if (can('create', 'module_packages')): ?>
+        <?php if ($canAddCredits): ?>
         <div class="content-card">
-            <h3>Grant a Package</h3>
-            <p class="muted-text">Adds the package's class count as credits (a PURCHASE). In Phase 3 this happens automatically when a payment is recorded.</p>
-            <?php if (empty($packages)): ?>
-                <p class="muted-text">No active packages. <a href="index.php">Set up packages</a> first.</p>
-            <?php else: ?>
-            <form method="post">
-                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
-                <input type="hidden" name="action" value="grant_package">
-                <input type="hidden" name="student_id" value="<?php echo e($studentId); ?>">
+            <h3>Add Credits</h3>
+            <p class="muted-text">Grant a package (a purchase) or enter a manual amount (a correction). To change an existing balance, click its value above instead.</p>
 
-                <label>Package *</label>
-                <select name="package_id" required class="form-control">
-                    <option value="">-- Select Package --</option>
-                    <?php
-                    $currentGroup = null;
-                    foreach ($packages as $pk):
-                        $group = $pk['branch_name'] . ' · ' . $pk['programme_name'] . ' · ' . $pk['level_name'];
-                        if ($group !== $currentGroup):
-                            if ($currentGroup !== null) echo '</optgroup>';
-                            $currentGroup = $group;
-                            echo '<optgroup label="' . e($group) . '">';
-                        endif;
-                    ?>
-                        <option value="<?php echo e($pk['id']); ?>">
-                            <?php echo e($pk['label']); ?> — <?php echo (int)$pk['class_count']; ?> credits (RM<?php echo number_format((float)$pk['monthly_price'], 2); ?>)
-                        </option>
-                    <?php endforeach; ?>
-                    <?php if ($currentGroup !== null) echo '</optgroup>'; ?>
-                </select>
-
-                <label>Note</label>
-                <input name="note" class="form-control" placeholder="Optional reference (e.g. June payment)">
-
-                <button type="submit" class="primary-btn">Grant Credits</button>
-            </form>
+            <?php if ($showMethodTabs): ?>
+            <div class="credit-method" role="radiogroup" aria-label="How to add credits">
+                <label class="credit-method-opt">
+                    <span class="credit-method-head"><input type="radio" name="credit_method" value="package" <?php echo $activeMethod === 'package' ? 'checked' : ''; ?>> From a package</span>
+                    <small>Fixed class count, logged as a purchase</small>
+                </label>
+                <label class="credit-method-opt">
+                    <span class="credit-method-head"><input type="radio" name="credit_method" value="manual" <?php echo $activeMethod === 'manual' ? 'checked' : ''; ?>> Manual amount</span>
+                    <small>Any amount, logged as an adjustment / refund</small>
+                </label>
+            </div>
             <?php endif; ?>
-        </div>
-        <?php endif; ?>
 
-        <?php if (can('edit', 'module_packages')): ?>
-        <div class="content-card">
-            <h3>Manual Adjustment</h3>
-            <p class="muted-text">Add or remove credits directly. Use a negative amount to deduct (e.g. a correction or refund).</p>
-            <form method="post">
-                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
-                <input type="hidden" name="action" value="adjust">
-                <input type="hidden" name="student_id" value="<?php echo e($studentId); ?>">
+            <?php if ($canGrantPackage): ?>
+            <div class="credit-method-panel" data-method="package"<?php echo $activeMethod === 'package' ? '' : ' hidden'; ?>>
+                <?php if (empty($packages)): ?>
+                    <p class="muted-text">No active packages. <a href="index.php">Set up packages</a> first<?php echo $canManualAdjust ? ', or choose &ldquo;Manual amount&rdquo; above' : ''; ?>.</p>
+                <?php else: ?>
+                <form method="post">
+                    <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                    <input type="hidden" name="action" value="grant_package">
+                    <input type="hidden" name="student_id" value="<?php echo e($studentId); ?>">
 
-                <label>Branch *</label>
-                <select name="branch_id" required class="form-control">
-                    <option value="">-- Select Branch --</option>
-                    <?php foreach ($branches as $br): ?>
-                        <option value="<?php echo e($br['id']); ?>"><?php echo e($br['branch_name']); ?> (<?php echo e($br['branch_code']); ?>)</option>
-                    <?php endforeach; ?>
-                </select>
+                    <label>Package *</label>
+                    <select name="package_id" required class="form-control">
+                        <option value="">-- Select Package --</option>
+                        <?php
+                        $currentGroup = null;
+                        foreach ($packages as $pk):
+                            $group = $pk['branch_name'] . ' · ' . $pk['programme_name'] . ' · ' . $pk['level_name'];
+                            if ($group !== $currentGroup):
+                                if ($currentGroup !== null) echo '</optgroup>';
+                                $currentGroup = $group;
+                                echo '<optgroup label="' . e($group) . '">';
+                            endif;
+                        ?>
+                            <option value="<?php echo e($pk['id']); ?>">
+                                <?php echo e($pk['label']); ?> — <?php echo (int)$pk['class_count']; ?> credits (RM<?php echo number_format((float)$pk['monthly_price'], 2); ?>)
+                            </option>
+                        <?php endforeach; ?>
+                        <?php if ($currentGroup !== null) echo '</optgroup>'; ?>
+                    </select>
+                    <p class="muted-text" style="margin-top:6px;">The package sets the branch, level and credit amount. In Phase 3 this happens automatically when a payment is recorded.</p>
 
-                <label>Level *</label>
-                <select name="level_id" required class="form-control">
-                    <option value="">-- Select Level --</option>
-                    <?php
-                    $currentProgramme = null;
-                    foreach ($levels as $l):
-                        if ($l['programme_name'] !== $currentProgramme):
-                            if ($currentProgramme !== null) echo '</optgroup>';
-                            $currentProgramme = $l['programme_name'];
-                            echo '<optgroup label="' . e($currentProgramme) . '">';
-                        endif;
-                    ?>
-                        <option value="<?php echo e($l['id']); ?>"><?php echo e($l['level_name']); ?></option>
-                    <?php endforeach; ?>
-                    <?php if ($currentProgramme !== null) echo '</optgroup>'; ?>
-                </select>
+                    <label>Note</label>
+                    <input name="note" class="form-control" placeholder="Optional reference (e.g. June payment)">
 
-                <label>Credit Amount * <span class="muted-text">(negative to deduct)</span></label>
-                <input type="number" name="delta" step="1" required class="form-control" placeholder="e.g. 4 or -1">
+                    <button type="submit" class="primary-btn">Grant package credits</button>
+                </form>
+                <?php endif; ?>
+            </div>
+            <?php endif; ?>
 
-                <label>Reason *</label>
-                <select name="reason" required class="form-control">
-                    <option value="ADJUSTMENT">Adjustment</option>
-                    <option value="REFUND">Refund</option>
-                </select>
+            <?php if ($canManualAdjust): ?>
+            <div class="credit-method-panel" data-method="manual"<?php echo $activeMethod === 'manual' ? '' : ' hidden'; ?>>
+                <form method="post">
+                    <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                    <input type="hidden" name="action" value="adjust">
+                    <input type="hidden" name="student_id" value="<?php echo e($studentId); ?>">
 
-                <label>Note</label>
-                <input name="note" class="form-control" placeholder="Why this adjustment was made">
+                    <label>Branch *</label>
+                    <select name="branch_id" required class="form-control">
+                        <option value="">-- Select Branch --</option>
+                        <?php foreach ($branches as $br): ?>
+                            <option value="<?php echo e($br['id']); ?>"><?php echo e($br['branch_name']); ?> (<?php echo e($br['branch_code']); ?>)</option>
+                        <?php endforeach; ?>
+                    </select>
 
-                <button type="submit" class="primary-btn">Apply Adjustment</button>
-            </form>
+                    <label>Level *</label>
+                    <select name="level_id" required class="form-control">
+                        <option value="">-- Select Level --</option>
+                        <?php
+                        $currentProgramme = null;
+                        foreach ($levels as $l):
+                            if ($l['programme_name'] !== $currentProgramme):
+                                if ($currentProgramme !== null) echo '</optgroup>';
+                                $currentProgramme = $l['programme_name'];
+                                echo '<optgroup label="' . e($currentProgramme) . '">';
+                            endif;
+                        ?>
+                            <option value="<?php echo e($l['id']); ?>"><?php echo e($l['level_name']); ?></option>
+                        <?php endforeach; ?>
+                        <?php if ($currentProgramme !== null) echo '</optgroup>'; ?>
+                    </select>
+
+                    <label>Credit Amount * <span class="muted-text">(negative to deduct)</span></label>
+                    <input type="number" name="delta" step="1" required class="form-control" placeholder="e.g. 4 or -1">
+
+                    <label>Reason *</label>
+                    <select name="reason" required class="form-control">
+                        <option value="ADJUSTMENT">Adjustment</option>
+                        <option value="REFUND">Refund</option>
+                    </select>
+
+                    <label>Note</label>
+                    <input name="note" class="form-control" placeholder="Why this adjustment was made">
+
+                    <button type="submit" class="primary-btn">Add manual credits</button>
+                </form>
+            </div>
+            <?php endif; ?>
         </div>
         <?php endif; ?>
 
@@ -322,5 +442,107 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
         </div>
     </div>
+
+<style>
+.credit-edit-toggle {
+    background:none; border:1px dashed transparent; cursor:pointer; font:inherit;
+    padding:2px 8px; border-radius:6px; display:inline-flex; align-items:center;
+    gap:6px; color:inherit;
+}
+.credit-edit-toggle:hover, .credit-edit-toggle:focus-visible {
+    border-color:#b36633; background:#fff3e8; outline:none;
+}
+.credit-edit-pencil { font-size:12px; color:#b36633; opacity:.75; }
+.credit-edit-row > td { background:#fbf4ec; }
+.credit-edit-form { margin:0; padding:6px 2px; }
+.credit-edit-fields { display:flex; gap:14px; flex-wrap:wrap; align-items:flex-end; }
+.credit-edit-fields label {
+    display:flex; flex-direction:column; gap:4px; font-size:13px; font-weight:600; color:#5a463a;
+}
+.credit-edit-fields .form-control { min-width:160px; }
+.credit-edit-fields input[name="target"] { max-width:130px; }
+.credit-edit-actions { display:flex; gap:10px; align-items:center; margin-top:12px; }
+.credit-edit-cancel {
+    background:none; border:none; color:#7a3a12; cursor:pointer; font:inherit;
+    text-decoration:underline; padding:6px;
+}
+.credit-method { display:flex; gap:10px; flex-wrap:wrap; margin:4px 0 18px; }
+.credit-method-opt {
+    flex:1 1 220px; display:flex; flex-direction:column; gap:3px;
+    border:1px solid #e3d3c2; border-radius:10px; padding:10px 14px;
+    cursor:pointer; background:#fff;
+}
+.credit-method-opt.is-active,
+.credit-method-opt:has(input:checked) {
+    border-color:#b36633; background:#fff3e8; box-shadow:inset 0 0 0 1px #b36633;
+}
+.credit-method-head { font-weight:600; color:#2c160d; display:flex; align-items:center; gap:6px; }
+.credit-method-opt small { color:#7a6657; font-size:12px; }
+</style>
+
+<script>
+(function () {
+    function toggleFor(rowId) {
+        return document.querySelector('[aria-controls="' + rowId + '"]');
+    }
+    function closeRow(row) {
+        row.hidden = true;
+        var t = toggleFor(row.id);
+        if (t) t.setAttribute('aria-expanded', 'false');
+    }
+    function closeAllRows(except) {
+        document.querySelectorAll('.credit-edit-row:not([hidden])').forEach(function (row) {
+            if (row !== except) closeRow(row);
+        });
+    }
+
+    // Inline balance editors — one open at a time.
+    document.querySelectorAll('.credit-edit-toggle').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var row = document.getElementById(btn.getAttribute('aria-controls'));
+            if (!row) return;
+            var willOpen = row.hidden;
+            closeAllRows(willOpen ? row : null);
+            row.hidden = !willOpen;
+            btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+            if (willOpen) {
+                var input = row.querySelector('input[name="target"]');
+                if (input) { input.focus(); input.select(); }
+            }
+        });
+    });
+    document.querySelectorAll('.credit-edit-cancel').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var row = btn.closest('.credit-edit-row');
+            if (!row) return;
+            closeRow(row);
+            var t = toggleFor(row.id);
+            if (t) t.focus();
+        });
+    });
+
+    // "Add Credits" — switch between the package and manual panels.
+    var methodRadios = document.querySelectorAll('input[name="credit_method"]');
+    var methodPanels = document.querySelectorAll('.credit-method-panel');
+    function showMethod(method) {
+        methodPanels.forEach(function (p) {
+            p.hidden = (p.getAttribute('data-method') !== method);
+        });
+        methodRadios.forEach(function (r) {
+            var opt = r.closest('.credit-method-opt');
+            if (opt) opt.classList.toggle('is-active', r.value === method);
+        });
+    }
+    methodRadios.forEach(function (r) {
+        if (r.checked) { var o = r.closest('.credit-method-opt'); if (o) o.classList.add('is-active'); }
+        r.addEventListener('change', function () { if (r.checked) showMethod(r.value); });
+    });
+
+    // Escape closes any open inline balance editor.
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeAllRows(null);
+    });
+})();
+</script>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
