@@ -244,36 +244,58 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php if (empty($available)): ?>
                 <p class="muted-text">No students available to add<?php echo $showAllBranches ? '' : ' at this branch'; ?>. They may all be enrolled already<?php echo $showAllBranches ? '' : ', or based at another branch'; ?>.</p>
             <?php else: ?>
-                <form method="post">
+                <form method="post" id="enrollForm">
                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                     <input type="hidden" name="action" value="add">
 
-                    <input type="text" id="studentFilter" class="form-control"
-                           placeholder="Filter by name or code…" style="max-width:360px;"
-                           autocomplete="off">
+                    <div class="enroll-grid">
+                        <!-- Search + results (max 10 shown) -->
+                        <div>
+                            <input type="text" id="studentSearch" class="form-control"
+                                   placeholder="Search by student code or name…" autocomplete="off">
+                            <div class="table-scroll" style="margin-top:10px;">
+                                <table>
+                                    <thead>
+                                    <tr>
+                                        <th>Code</th>
+                                        <th>Name</th>
+                                        <?php if ($classLevelId > 0): ?><th>Credits</th><?php endif; ?>
+                                        <th></th>
+                                    </tr>
+                                    </thead>
+                                    <tbody id="resultsBody"></tbody>
+                                </table>
+                            </div>
+                            <p class="muted-text" id="resultsHint" style="margin-top:8px;"></p>
+                        </div>
 
-                    <div class="enroll-picklist" id="enrollPicklist">
-                        <?php foreach ($available as $a):
-                            $bal = $creditByStudent[$a['id']] ?? 0; ?>
-                        <label class="enroll-pick" data-name="<?php echo e(strtolower($a['full_name'] . ' ' . $a['student_code'])); ?>">
-                            <input type="checkbox" name="student_ids[]" value="<?php echo e($a['id']); ?>">
-                            <span class="enroll-pick-name"><?php echo e($a['full_name']); ?>
-                                <span class="muted-text">(<?php echo e($a['student_code']); ?>)</span></span>
-                            <?php if ($classLevelId > 0): ?>
-                                <span class="credit-badge <?php echo $bal <= 0 ? 'credit-badge-zero' : ''; ?>"
-                                      title="Credit balance for this level">
-                                    <?php echo $bal; ?> credit<?php echo $bal === 1 ? '' : 's'; ?>
-                                </span>
-                            <?php endif; ?>
-                        </label>
-                        <?php endforeach; ?>
+                        <!-- Selected to enroll -->
+                        <div>
+                            <h4 style="margin:0 0 8px;">Selected to enroll (<span id="selCount">0</span>)</h4>
+                            <div class="table-scroll">
+                                <table>
+                                    <thead>
+                                    <tr>
+                                        <th>Code</th>
+                                        <th>Name</th>
+                                        <?php if ($classLevelId > 0): ?><th>Credits</th><?php endif; ?>
+                                        <th></th>
+                                    </tr>
+                                    </thead>
+                                    <tbody id="selectedBody"></tbody>
+                                </table>
+                            </div>
+                            <p class="muted-text" id="selectedEmpty">No students selected yet. Search on the left, then click &ldquo;Add&rdquo;.</p>
+                        </div>
                     </div>
-                    <p class="muted-text" id="enrollNoMatch" hidden>No students match that filter.</p>
 
-                    <div style="margin-top:12px; display:flex; gap:12px; align-items:center; flex-wrap:wrap;">
-                        <button type="submit" class="primary-btn">+ Enroll selected</button>
-                        <span class="muted-text" id="pickCount"></span>
+                    <div style="margin-top:14px;">
+                        <button type="submit" id="enrollBtn" class="primary-btn" disabled>+ Enroll selected</button>
                     </div>
+
+                    <noscript>
+                        <p class="action-danger" style="margin-top:10px;">This picker needs JavaScript enabled to search and select students.</p>
+                    </noscript>
                 </form>
             <?php endif; ?>
         </div>
@@ -335,52 +357,111 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
 <style>
-.enroll-picklist {
-    max-height:340px; overflow:auto; border:1px solid #e3d3c2; border-radius:10px;
-    margin-top:10px; background:#fff;
-}
-.enroll-pick {
-    display:flex; align-items:center; gap:10px; padding:9px 14px;
-    border-bottom:1px solid #f0e6da; cursor:pointer;
-}
-.enroll-pick:last-child { border-bottom:none; }
-.enroll-pick:hover { background:#fbf4ec; }
-.enroll-pick-name { flex:1; }
 .credit-badge {
     font-size:12px; font-weight:600; color:#1c7a3d; background:#e3f5e8;
     padding:2px 9px; border-radius:999px; white-space:nowrap;
 }
 .credit-badge-zero { color:#b00020; background:#ffe4e4; }
+.enroll-grid { display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:10px; }
+.enroll-grid .table-scroll { max-height:360px; overflow:auto; border:1px solid #e3d3c2; border-radius:10px; }
+.enroll-grid table { width:100%; }
+#studentSearch { max-width:none; }
+@media (max-width: 820px) { .enroll-grid { grid-template-columns:1fr; } }
 </style>
 
 <script>
 (function () {
-    // Filter the pick list by name / code.
-    var filter   = document.getElementById('studentFilter');
-    var picks     = Array.prototype.slice.call(document.querySelectorAll('.enroll-pick'));
-    var noMatch   = document.getElementById('enrollNoMatch');
-    if (filter) {
-        filter.addEventListener('input', function () {
-            var q = filter.value.trim().toLowerCase();
-            var shown = 0;
-            picks.forEach(function (p) {
-                var hit = q === '' || p.getAttribute('data-name').indexOf(q) !== -1;
-                p.hidden = !hit;
-                if (hit) shown++;
-            });
-            if (noMatch) noMatch.hidden = shown !== 0;
-        });
+    var search = document.getElementById('studentSearch');
+    if (!search) return; // picker not rendered (no available students)
+
+    var DATA = <?php
+        echo json_encode(array_map(function ($a) use ($creditByStudent, $classLevelId) {
+            return [
+                'id'      => (int)$a['id'],
+                'name'    => $a['full_name'],
+                'code'    => $a['student_code'],
+                'credits' => $classLevelId > 0 ? (int)($creditByStudent[$a['id']] ?? 0) : null,
+            ];
+        }, $available), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE);
+    ?>;
+    var hasLevel = <?php echo $classLevelId > 0 ? 'true' : 'false'; ?>;
+    var MAX = 10;
+    var selected = {};
+
+    var resultsBody   = document.getElementById('resultsBody');
+    var resultsHint   = document.getElementById('resultsHint');
+    var selectedBody  = document.getElementById('selectedBody');
+    var selectedEmpty = document.getElementById('selectedEmpty');
+    var selCount      = document.getElementById('selCount');
+    var enrollBtn     = document.getElementById('enrollBtn');
+
+    function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : s); return d.innerHTML; }
+    function badge(c) {
+        if (c === null) return '';
+        var cls = c <= 0 ? 'credit-badge credit-badge-zero' : 'credit-badge';
+        return '<span class="' + cls + '">' + c + ' credit' + (c === 1 ? '' : 's') + '</span>';
     }
 
-    // Live "N selected" counter.
-    var countEl = document.getElementById('pickCount');
-    function updateCount() {
-        var n = document.querySelectorAll('.enroll-pick input:checked').length;
-        if (countEl) countEl.textContent = n ? (n + ' selected') : '';
+    function renderResults() {
+        var q = search.value.trim().toLowerCase();
+        var pool = DATA.filter(function (s) {
+            if (selected[s.id]) return false;
+            if (q === '') return true;
+            return s.code.toLowerCase().indexOf(q) !== -1 || s.name.toLowerCase().indexOf(q) !== -1;
+        });
+        var shown = pool.slice(0, MAX);
+        resultsBody.innerHTML = shown.map(function (s) {
+            return '<tr>' +
+                '<td data-label="Code">' + esc(s.code) + '</td>' +
+                '<td data-label="Name">' + esc(s.name) + '</td>' +
+                (hasLevel ? '<td data-label="Credits">' + badge(s.credits) + '</td>' : '') +
+                '<td><button type="button" class="btn-link add-btn" data-id="' + s.id + '">Add &rarr;</button></td>' +
+            '</tr>';
+        }).join('');
+
+        if (pool.length === 0) {
+            resultsHint.textContent = (q === '')
+                ? 'No students available to add.'
+                : 'No students match “' + search.value + '”.';
+        } else if (pool.length > MAX) {
+            resultsHint.textContent = 'Showing first ' + MAX + ' of ' + pool.length + ' matches — keep typing to narrow down.';
+        } else {
+            resultsHint.textContent = pool.length + ' match' + (pool.length === 1 ? '' : 'es') + '.';
+        }
     }
-    document.querySelectorAll('.enroll-pick input').forEach(function (c) {
-        c.addEventListener('change', updateCount);
+
+    function renderSelected() {
+        var ids = Object.keys(selected);
+        selCount.textContent = ids.length;
+        enrollBtn.disabled = ids.length === 0;
+        selectedEmpty.hidden = ids.length !== 0;
+        selectedBody.innerHTML = ids.map(function (id) {
+            var s = selected[id];
+            return '<tr>' +
+                '<td data-label="Code">' + esc(s.code) +
+                    '<input type="hidden" name="student_ids[]" value="' + esc(String(s.id)) + '"></td>' +
+                '<td data-label="Name">' + esc(s.name) + '</td>' +
+                (hasLevel ? '<td data-label="Credits">' + badge(s.credits) + '</td>' : '') +
+                '<td><button type="button" class="btn-link action-danger remove-btn" data-id="' + s.id + '">Remove</button></td>' +
+            '</tr>';
+        }).join('');
+    }
+
+    resultsBody.addEventListener('click', function (e) {
+        var b = e.target.closest('.add-btn'); if (!b) return;
+        var id = b.getAttribute('data-id');
+        var s = DATA.find(function (x) { return String(x.id) === id; });
+        if (s) { selected[id] = s; renderSelected(); renderResults(); }
     });
+    selectedBody.addEventListener('click', function (e) {
+        var b = e.target.closest('.remove-btn'); if (!b) return;
+        delete selected[b.getAttribute('data-id')];
+        renderSelected(); renderResults();
+    });
+    search.addEventListener('input', renderResults);
+
+    renderResults();
+    renderSelected();
 })();
 </script>
 
