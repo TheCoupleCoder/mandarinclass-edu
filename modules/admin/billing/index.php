@@ -145,6 +145,10 @@ function status_pill(string $status): string
     return '<span class="pill ' . $cls . '">' . $label . '</span>';
 }
 
+$isSuperAdmin = current_user_role() === ROLE_SUPER_ADMIN;
+$flashDeleted = isset($_GET['deleted']);
+$flashError   = isset($_GET['error']) ? urldecode($_GET['error']) : '';
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -158,6 +162,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
+
+        <?php if ($flashDeleted): ?>
+            <div class="alert-success">Billing record deleted.</div>
+        <?php endif; ?>
+        <?php if ($flashError): ?>
+            <div class="alert-error"><?php echo e($flashError); ?></div>
+        <?php endif; ?>
 
         <!-- Summary cards (filtered) -->
         <div class="dashboard-grid">
@@ -418,6 +429,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <?php endif; ?>
                                     <?php if (!$isSettled && can('create', 'module_billing')): ?>
                                         <a href="record-payment.php?id=<?php echo e($p['id']); ?>" style="color:var(--success);font-weight:700;">Record</a>
+                                    <?php endif; ?>
+                                    <?php if ($isSuperAdmin): ?>
+                                        <form method="post" action="delete.php" style="display:contents;"
+                                              onsubmit="return confirm('Permanently delete this billing record? This also removes its recorded payments, proof uploads, and any credits it granted. This cannot be undone.');">
+                                            <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                            <input type="hidden" name="id" value="<?php echo e($p['id']); ?>">
+                                            <button type="submit" class="btn-link action-danger">Delete</button>
+                                        </form>
                                     <?php endif; ?>
                                 </div>
                             </td>
