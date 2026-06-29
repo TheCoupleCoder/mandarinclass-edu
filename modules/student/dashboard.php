@@ -180,6 +180,25 @@ if ($showBilling) {
     $outstandingPayments = $paymentsStmt->fetchAll();
 }
 
+// Class credits (package subsystem). Read-only: balance = SUM(delta) per
+// branch+level. May be negative when sessions were attended beyond what was paid.
+$showCredits    = is_feature_enabled('module_packages');
+$creditBalances = $showCredits ? credit_balances_for_student($pdo, (int)$studentId) : [];
+
+// Value any negative balances as money owed, using the same basis as the admin
+// Student Credits page (shared helper → the two views can never disagree).
+$creditOwed   = ['owed' => 0.0, 'unpriced' => 0, 'price_by_bucket' => [], 'owed_by_bucket' => []];
+$classesOwing = 0; // total negative credits across all levels, as a positive count
+if ($showCredits && $creditBalances) {
+    $creditOwed = credit_owed_from_balances($pdo, $creditBalances);
+    foreach ($creditBalances as $cb) {
+        if ((int)$cb['balance'] < 0) {
+            $classesOwing += -(int)$cb['balance'];
+        }
+    }
+}
+$hasNegativeCredit = $classesOwing > 0;
+
 $recentAttendance = [];
 if ($showAttendance) {
     $recentAttendanceStmt = $pdo->prepare("
@@ -227,6 +246,30 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 Enrollment Date: <strong><?php echo e($student['enrollment_date']); ?></strong>
             </p>
         </div>
+
+        <?php if ($showCredits && $hasNegativeCredit): ?>
+        <div class="content-card" style="border-left:6px solid #b00020; background:#fff5f5;">
+            <h2 style="color:#b00020; margin-top:0;">⚠ You have classes to pay for</h2>
+            <p style="margin:0 0 .5rem;">
+                You've attended <strong><?php echo (int)$classesOwing; ?></strong>
+                class<?php echo $classesOwing === 1 ? '' : 'es'; ?> beyond your paid credits.
+            </p>
+            <?php if ((float)$creditOwed['owed'] > 0): ?>
+            <p style="margin:0 0 .5rem;">
+                Estimated amount to top up:
+                <strong style="color:#b00020;">≈ RM<?php echo number_format((float)$creditOwed['owed'], 2); ?></strong>
+                <span class="muted-text">— your next invoice will confirm the exact amount.</span>
+            </p>
+            <?php else: ?>
+            <p class="muted-text" style="margin:0 0 .5rem;">
+                The office will confirm the amount on your next invoice.
+            </p>
+            <?php endif; ?>
+            <?php if ($showBilling): ?>
+            <a href="<?php echo BASE_URL; ?>/modules/student/payments/index.php" class="btn-big">View Payments</a>
+            <?php endif; ?>
+        </div>
+        <?php endif; ?>
 
         <div class="highlight-grid">
             <div class="highlight-card">
@@ -347,6 +390,68 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 </div>
             <?php endif; ?>
         </div>
+
+        <?php if ($showCredits): ?>
+        <div class="content-card">
+            <h2>My Class Credits</h2>
+            <p class="muted-text">Each class you attend uses one credit. Unused credits carry forward.</p>
+
+            <?php if ($hasNegativeCredit): ?>
+                <p class="muted-text" style="color:#b00020;">
+                    <strong>Some balances are negative</strong> — you've attended more sessions than
+                    you've paid for. Please top up; the office will confirm the exact amount on your
+                    next invoice.
+                </p>
+            <?php endif; ?>
+
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                    <tr>
+                        <th>Programme</th>
+                        <th>Level</th>
+                        <th>Branch</th>
+                        <th>Status</th>
+                    </tr>
+                    </thead>
+
+                    <tbody>
+                    <?php if (empty($creditBalances)): ?>
+                        <tr>
+                            <td data-label="" colspan="4">No credits yet.</td>
+                        </tr>
+                    <?php endif; ?>
+
+                    <?php foreach ($creditBalances as $cb): ?>
+                        <?php
+                        $bal   = (int)$cb['balance'];
+                        $bkey  = (int)$cb['branch_id'] . '-' . (int)$cb['level_id'];
+                        $owing = -$bal; // positive when in debt
+                        $rowOwed = $creditOwed['owed_by_bucket'][$bkey] ?? null;
+                        ?>
+                        <tr>
+                            <td data-label="Programme"><?php echo e($cb['programme_name']); ?></td>
+                            <td data-label="Level"><?php echo e($cb['level_name']); ?></td>
+                            <td data-label="Branch"><?php echo e($cb['branch_name']); ?></td>
+                            <td data-label="Status">
+                                <?php if ($bal < 0): ?>
+                                    <strong style="color:#b00020;">🔴 <?php echo $owing; ?> class<?php echo $owing === 1 ? '' : 'es'; ?> owing</strong>
+                                    <?php if ($rowOwed !== null): ?>
+                                        <span class="muted-text">(≈ RM<?php echo number_format((float)$rowOwed, 2); ?>)</span>
+                                    <?php endif; ?>
+                                <?php elseif ($bal > 0): ?>
+                                    ✅ <?php echo $bal; ?> class<?php echo $bal === 1 ? '' : 'es'; ?> left
+                                <?php else: ?>
+                                    <span class="muted-text">0 left</span>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <?php endif; ?>
 
         <?php if ($showBilling): ?>
         <div class="content-card">

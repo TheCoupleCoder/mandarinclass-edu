@@ -18,6 +18,26 @@ ensure_payment_proofs_table($pdo);
 ensure_package_billing_columns($pdo); // DDL — package invoice columns on student_class_payments
 $pendingProofs = (int)$pdo->query("SELECT COUNT(*) FROM payment_proofs WHERE status = 'PENDING'")->fetchColumn();
 
+// Un-billed credit debt: negative credits (classes attended beyond paid credits)
+// not yet turned into an invoice. Distinct from invoiced "Outstanding" below; we
+// surface it as a cross-link so admins can act on it (Bill Packages). Reuses the
+// same per-student valuation as the Student Credits page.
+$showCreditDebt     = is_feature_enabled('module_packages');
+$creditDebtStudents = 0;
+$creditDebtOwed     = 0.0;
+$creditDebtUnpriced = 0;
+if ($showCreditDebt) {
+    ensure_packages_schema($pdo); // DDL — idempotent; tables may not exist on a fresh DB
+    ensure_credits_schema($pdo);
+    foreach (credit_owed_by_student($pdo) as $o) {
+        if ($o['credits'] > 0) {
+            $creditDebtStudents++;
+            $creditDebtOwed     += $o['owed'];
+            $creditDebtUnpriced += $o['unpriced'];
+        }
+    }
+}
+
 // ── Filters ──────────────────────────────────────────────────────────────────
 $search  = trim($_GET['search']   ?? '');
 $status  = strtoupper(trim($_GET['status'] ?? ''));   // UNPAID|PARTIAL|PAID|WAIVED|OVERDUE
@@ -174,6 +194,28 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="alert-error"><?php echo e($flashError); ?></div>
         <?php endif; ?>
 
+        <?php if ($showCreditDebt && $creditDebtStudents > 0): ?>
+        <div class="content-card" style="border-left:6px solid var(--danger);background:#fff5f5;">
+            <h2 style="color:var(--danger);margin-top:0;">⚠ Un-billed class credits</h2>
+            <p style="margin:0 0 10px;">
+                <strong><?php echo $creditDebtStudents; ?></strong> student<?php echo $creditDebtStudents === 1 ? '' : 's'; ?>
+                owe<?php echo $creditDebtStudents === 1 ? 's' : ''; ?> approximately
+                <strong style="color:var(--danger);">≈ RM<?php echo number_format($creditDebtOwed, 2); ?></strong>
+                for classes attended beyond their paid credits, not yet invoiced.
+                <span class="muted-text">This is separate from invoiced Outstanding below.</span>
+                <?php if ($creditDebtUnpriced > 0): ?>
+                    <span class="muted-text">(<?php echo $creditDebtUnpriced; ?> credit<?php echo $creditDebtUnpriced === 1 ? '' : 's'; ?> at a level with no active package price are excluded.)</span>
+                <?php endif; ?>
+            </p>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <a href="<?php echo BASE_URL; ?>/modules/admin/packages/credits.php" class="btn-dark">Review credits</a>
+                <?php if (can('create', 'module_billing')): ?>
+                <a href="generate-packages.php" class="primary-btn">Bill Packages</a>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php endif; ?>
+
         <!-- Summary cards (filtered) -->
         <div class="dashboard-grid">
             <div class="dashboard-card">
@@ -210,6 +252,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endif; ?>
                 </div>
             </div>
+            <?php if ($showCreditDebt && $creditDebtStudents > 0): ?>
+            <div class="dashboard-card" style="border-left:3px solid var(--danger);">
+                <h3>Un-billed credit debt</h3>
+                <div class="number" style="color:var(--danger);">RM<?php echo number_format($creditDebtOwed, 2); ?></div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
+                    <?php echo $creditDebtStudents; ?> student<?php echo $creditDebtStudents === 1 ? '' : 's'; ?> · not yet invoiced
+                </div>
+            </div>
+            <?php endif; ?>
         </div>
 
         <div class="content-card">
@@ -222,25 +273,39 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php echo $hasFilter ? 'matching current filters' : 'total'; ?>
                     </p>
                 </div>
-                <div style="display:flex;gap:8px;align-items:center;">
+                <div style="display:flex;gap:20px;align-items:flex-end;flex-wrap:wrap;">
                     <?php if (can('create', 'module_billing')): ?>
-                    <a href="generate-packages.php" class="primary-btn">+ Bill Packages</a>
-                    <a href="first-invoice.php" class="btn-dark">New Student Invoice</a>
-                    <a href="generate.php" class="btn-dark">Class Billing</a>
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                        <span style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Create invoice</span>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <a href="generate-packages.php" class="primary-btn">+ Bill Packages</a>
+                            <a href="first-invoice.php" class="btn-dark">Student Invoice</a>
+                            <a href="generate.php" class="btn-dark">Class Billing</a>
+                        </div>
+                    </div>
                     <?php endif; ?>
-                    <a href="proofs.php" class="btn-dark" style="position:relative;">
-                        Proof Submissions
-                        <?php if ($pendingProofs > 0): ?>
-                            <span style="position:absolute;top:-6px;right:-6px;background:var(--danger);color:#fff;border-radius:10px;padding:1px 6px;font-size:11px;font-weight:700;line-height:1.4;">
-                                <?php echo $pendingProofs; ?>
-                            </span>
-                        <?php endif; ?>
-                    </a>
-                    <a href="transactions.php" class="btn-dark">Transactions</a>
+                    <div style="display:flex;flex-direction:column;gap:6px;">
+                        <span style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Review &amp; history</span>
+                        <div style="display:flex;gap:8px;align-items:center;">
+                            <a href="proofs.php" class="btn-dark" style="position:relative;">
+                                Proof Submissions
+                                <?php if ($pendingProofs > 0): ?>
+                                    <span style="position:absolute;top:-6px;right:-6px;background:var(--danger);color:#fff;border-radius:10px;padding:1px 6px;font-size:11px;font-weight:700;line-height:1.4;">
+                                        <?php echo $pendingProofs; ?>
+                                    </span>
+                                <?php endif; ?>
+                            </a>
+                            <a href="transactions.php" class="btn-link">Transactions</a>
+                        </div>
+                    </div>
                 </div>
             </div>
 
             <!-- Filters -->
+            <details class="billing-filters"<?php echo $hasFilter ? ' open' : ''; ?> style="margin-bottom:12px;">
+                <summary style="cursor:pointer;font-weight:600;font-size:13px;color:var(--text-body);padding:6px 0;">
+                    Filters<?php echo $hasFilter ? ' <span class="muted-text" style="font-weight:400;">— active, showing ' . $totalRecords . ' of all records</span>' : ' <span class="muted-text" style="font-weight:400;">— search, status, period, class</span>'; ?>
+                </summary>
             <form method="get" id="filter-form">
                 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px;">
 
@@ -303,6 +368,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 </div>
             </form>
+            </details>
 
             <!-- Active filter chips -->
             <?php if ($hasFilter): ?>
@@ -343,9 +409,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Student</th>
                         <th>Billed Item</th>
                         <th>Period</th>
-                        <th>Amount Due</th>
-                        <th>Paid</th>
-                        <th>Balance</th>
+                        <th>Amount</th>
                         <th>Status</th>
                         <th>Actions</th>
                     </tr>
@@ -353,7 +417,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($payments)): ?>
                         <tr>
-                            <td colspan="8" style="text-align:center;padding:40px 20px;color:var(--text-muted);">
+                            <td colspan="6" style="text-align:center;padding:40px 20px;color:var(--text-muted);">
                                 <?php if ($hasFilter): ?>
                                     No records match your filters. <a href="index.php">Clear filters</a>
                                 <?php else: ?>
@@ -390,27 +454,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <small style="color:var(--text-muted);"><?php echo e(fee_type_label($p['fee_type'])); ?></small>
                             </td>
 
-                            <td data-label="Amount Due">
-                                RM<?php echo number_format((float)$p['amount_due'], 2); ?>
-                            </td>
-
-                            <td data-label="Paid">
-                                <?php if ((float)$p['amount_paid'] > 0): ?>
-                                    RM<?php echo number_format((float)$p['amount_paid'], 2); ?>
-                                <?php else: ?>
-                                    <span style="color:var(--text-muted);">—</span>
-                                <?php endif; ?>
-                            </td>
-
-                            <td data-label="Balance">
+                            <td data-label="Amount" style="white-space:nowrap;">
                                 <?php if ($isSettled): ?>
-                                    <span style="color:var(--text-muted);">—</span>
-                                <?php elseif ($balance > 0): ?>
-                                    <span style="font-weight:600;color:<?php echo $isOverdue ? 'var(--danger)' : 'inherit'; ?>">
-                                        RM<?php echo number_format($balance, 2); ?>
-                                    </span>
+                                    <span style="font-weight:600;color:var(--success);">RM<?php echo number_format((float)$p['amount_due'], 2); ?></span><br>
+                                    <small style="color:var(--text-muted);"><?php echo $p['payment_status'] === 'WAIVED' ? 'Waived' : 'Paid in full'; ?></small>
                                 <?php else: ?>
-                                    <span style="color:var(--text-muted);">—</span>
+                                    <span style="font-weight:700;color:<?php echo $isOverdue ? 'var(--danger)' : 'inherit'; ?>;">RM<?php echo number_format($balance, 2); ?></span><br>
+                                    <small style="color:var(--text-muted);">
+                                        of RM<?php echo number_format((float)$p['amount_due'], 2); ?><?php if ((float)$p['amount_paid'] > 0): ?> · RM<?php echo number_format((float)$p['amount_paid'], 2); ?> paid<?php endif; ?>
+                                    </small>
                                 <?php endif; ?>
                             </td>
 

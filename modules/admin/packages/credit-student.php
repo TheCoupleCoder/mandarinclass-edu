@@ -116,32 +116,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 $balances = credit_balances_for_student($pdo, $studentId);
 
-// Lowest active package price per (branch, level), to value negative balances as
-// money owed — same basis as the Student Credits list.
-$priceByBucket = [];
-foreach ($pdo->query("
-    SELECT branch_id, level_id, MIN(price_per_class) AS price
-    FROM packages WHERE status = 'ACTIVE'
-    GROUP BY branch_id, level_id
-") as $r) {
-    $priceByBucket[(int)$r['branch_id'] . '-' . (int)$r['level_id']] = (float)$r['price'];
-}
-
-// Per-student owed total: each negative bucket × its lowest active price. Buckets
-// with no active package price can't be valued and are tracked separately.
-$studentOwed         = 0.0;
-$studentOwedUnpriced = 0;
-foreach ($balances as $bal) {
-    $b = (int)$bal['balance'];
-    if ($b < 0) {
-        $bkey = (int)$bal['branch_id'] . '-' . (int)$bal['level_id'];
-        if (isset($priceByBucket[$bkey])) {
-            $studentOwed += (-$b) * $priceByBucket[$bkey];
-        } else {
-            $studentOwedUnpriced += (-$b);
-        }
-    }
-}
+// Value negative balances as money owed — lowest active package price per
+// (branch, level). Shared with the student dashboard via credit_owed_from_balances().
+$owedInfo            = credit_owed_from_balances($pdo, $balances);
+$priceByBucket       = $owedInfo['price_by_bucket'];
+$studentOwed         = $owedInfo['owed'];
+$studentOwedUnpriced = $owedInfo['unpriced'];
 
 $branches = $pdo->query("
     SELECT id, branch_code, branch_name FROM branches WHERE status = 'ACTIVE' ORDER BY branch_name

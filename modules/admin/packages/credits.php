@@ -50,39 +50,10 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $students = $stmt->fetchAll();
 
-// Money owed for negative credits, valued PER BUCKET (branch+level) at that
-// bucket's LOWEST active package price, then summed per student. credit_ledger
-// stores no money amount, so this is an estimate at today's prices. A negative
-// bucket whose branch+level has no active package can't be valued ("unpriced").
-$owedByStudent = [];
-$owedSql = "
-    SELECT t.student_id,
-           SUM(-t.bucket_balance)                           AS owed_credits,
-           SUM(-t.bucket_balance * COALESCE(t.price, 0))     AS owed_rm,
-           SUM(CASE WHEN t.price IS NULL THEN 1 ELSE 0 END)  AS unpriced_buckets
-    FROM (
-        SELECT cl.student_id, cl.branch_id, cl.level_id,
-               SUM(cl.delta) AS bucket_balance,
-               pkp.price_per_class AS price
-        FROM credit_ledger cl
-        LEFT JOIN (
-            SELECT branch_id, level_id, MIN(price_per_class) AS price_per_class
-            FROM packages
-            WHERE status = 'ACTIVE'
-            GROUP BY branch_id, level_id
-        ) pkp ON pkp.branch_id = cl.branch_id AND pkp.level_id = cl.level_id
-        GROUP BY cl.student_id, cl.branch_id, cl.level_id
-        HAVING bucket_balance < 0
-    ) t
-    GROUP BY t.student_id
-";
-foreach ($pdo->query($owedSql) as $r) {
-    $owedByStudent[(int)$r['student_id']] = [
-        'credits'  => (int)$r['owed_credits'],
-        'owed'     => (float)$r['owed_rm'],
-        'unpriced' => (int)$r['unpriced_buckets'],
-    ];
-}
+// Money owed for negative credits, per student (shared helper → the billing page
+// shows the same figures). Estimate at today's lowest active package prices; a
+// negative branch/level bucket with no active package is excluded ("unpriced").
+$owedByStudent = credit_owed_by_student($pdo);
 
 // Owed totals for the summary cards — summed over the (possibly filtered) list.
 $totalOwed        = 0.0;

@@ -120,13 +120,13 @@ h3, h4, h5, h6 {
 }
 
 .sidebar-menu li {
-    margin-bottom: 2px;
+    margin-bottom: 3px;
 }
 
 .sidebar-menu li a {
     display: flex;
     align-items: center;
-    padding: 11px 14px;
+    padding: 12px 14px;
     color: #d8cabb;
     text-decoration: none;
     font-size: 14px;
@@ -148,6 +148,52 @@ h3, h4, h5, h6 {
     border-left: 3px solid var(--primary-light);
     font-weight: 700;
 }
+
+.sidebar-menu .sidebar-group {
+    margin: 14px 0 4px;
+    padding: 9px 14px 5px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.8px;
+    text-transform: uppercase;
+    color: rgba(245, 238, 228, 0.88);
+    border-top: 1px solid rgba(216, 202, 187, 0.18);
+}
+
+/* Collapsible category sections */
+.sidebar-menu .sidebar-section-wrap { margin-bottom: 0; }
+.sidebar-menu .sidebar-sublist { list-style: none; margin: 0; padding: 0; }
+
+.sidebar-menu summary.sidebar-group {
+    display: flex;
+    align-items: center;
+    cursor: pointer;
+    user-select: none;
+    list-style: none;
+    transition: color 0.18s ease;
+}
+.sidebar-menu summary.sidebar-group::-webkit-details-marker { display: none; }
+.sidebar-menu summary.sidebar-group:hover { color: #f5eee4; }
+/* Clean focus: no tight default box on click, clear offset ring for keyboard. */
+.sidebar-menu summary.sidebar-group:focus { outline: none; }
+.sidebar-menu summary.sidebar-group:focus-visible {
+    outline: 2px solid var(--primary-light);
+    outline-offset: 3px;
+    border-radius: var(--radius-sm);
+}
+.sidebar-menu summary.sidebar-group::after {
+    content: '';
+    width: 6px;
+    height: 6px;
+    margin-left: auto;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 0.18s ease;
+    opacity: 0.8;
+}
+.sidebar-menu details[open] > summary.sidebar-group::after { transform: rotate(45deg); }
+.sidebar-menu .sidebar-sublist li a { padding-left: 22px; }
 
 /* =========================
    Main Layout
@@ -1373,13 +1419,15 @@ tbody tr:hover {
 
     table td {
         display: flex;
+        flex-wrap: wrap;
         align-items: flex-start;
-        gap: 14px;
+        gap: 4px 14px;
         padding: 11px 16px;
         border-bottom: 1px solid var(--border-light);
         text-align: left !important;
         vertical-align: top;
         font-size: 14px;
+        overflow-wrap: anywhere;
     }
 
     table td:last-child {
@@ -1411,9 +1459,13 @@ tbody tr:hover {
         display: none;
     }
 
-    /* Keep <small> inline within the value */
+    /* Multi-part cell values (value + <br> + <small>): the <small> drops to its own
+       full-width line and long unbreakable tokens (e.g. a package code) wrap, instead
+       of the <small> sitting beside the value as a flex item and overflowing the card. */
+    table td > br { display: none; }
     table td small {
-        display: inline;
+        display: block;
+        flex: 1 0 100%;
         margin-top: 0;
     }
 
@@ -1517,6 +1569,12 @@ body.ui-contrast .muted-text { color: #333 !important; }
 }
 .highlight-card .btn-big:hover { background: var(--primary-dark); text-decoration: none; color: #fff; }
 .highlight-card .btn-big.join { background: var(--success); }
+
+/* A stat/highlight grid that directly follows a card shouldn't sit flush against
+   it (the grids have no top margin of their own). Only fires on the exact pattern,
+   so grids that come first on a page stay flush to the top. */
+.content-card + .highlight-grid,
+.content-card + .dashboard-grid { margin-top: 24px; }
 
 /* =========================
    Public-facing marketing pages

@@ -1,6 +1,7 @@
 <?php
 $currentRole = current_user_role();
 $currentPage = basename($_SERVER['PHP_SELF']);
+$isSuper     = $currentRole === ROLE_SUPER_ADMIN;
 
 /**
  * Returns 'active' when the current request path contains $needle.
@@ -13,6 +14,98 @@ if (!function_exists('nav_active')) {
         return strpos($_SERVER['PHP_SELF'] ?? '', $needle) !== false ? 'active' : '';
     }
 }
+
+/** Build one menu <li>. $match defaults to $href (substring matched for highlight). */
+if (!function_exists('nav_li')) {
+    function nav_li(string $label, string $href, ?string $match = null): string
+    {
+        $cls = nav_active($match ?? $href);
+        return '<li><a href="' . BASE_URL . $href . '" class="' . $cls . '">' . $label . '</a></li>';
+    }
+}
+
+// ── Build the menu as labelled groups. Groups with no visible items (e.g. when a
+//    feature flag hides every link inside) are skipped at render time. ───────────
+$groups = []; // each: ['label' => string, 'items' => string[] of <li>]
+
+if ($isSuper || $currentRole === ROLE_ADMIN) {
+
+    $groups[] = ['label' => '', 'items' => [
+        nav_li('Dashboard', '/modules/admin/dashboard.php'),
+    ]];
+
+    $people = [];
+    if (can('view', 'module_users'))    $people[] = nav_li('Users', '/modules/admin/users/index.php', '/modules/admin/users/');
+    if (can('view', 'module_teachers')) $people[] = nav_li('Teachers', '/modules/admin/teachers/index.php', '/modules/admin/teachers/');
+    if (can('view', 'module_students')) $people[] = nav_li('Students', '/modules/admin/students/index.php', '/modules/admin/students/');
+    $groups[] = ['label' => 'People', 'items' => $people];
+
+    $teaching = [];
+    if (can('view', 'module_branches'))       $teaching[] = nav_li('Branches', '/modules/admin/branches/index.php', '/modules/admin/branches/');
+    if (can('view', 'module_classes'))        $teaching[] = nav_li('Classes', '/modules/admin/classes/index.php', '/modules/admin/classes/');
+    if (can('view', 'module_online_classes')) $teaching[] = nav_li('Online Classes', '/modules/admin/online-classes/index.php', '/modules/admin/online-classes/');
+    if (can('view', 'module_attendance'))     $teaching[] = nav_li('Attendance', '/modules/admin/attendance/index.php', '/modules/admin/attendance/');
+    $groups[] = ['label' => 'Classes & Scheduling', 'items' => $teaching];
+
+    $finance = [];
+    if (can('view', 'module_packages')) {
+        $pkgMatch = nav_active('/modules/admin/packages/index.php')
+            ?: nav_active('/modules/admin/packages/programmes.php')
+            ?: nav_active('/modules/admin/packages/levels.php')
+            ?: nav_active('/modules/admin/packages/create.php')
+            ?: nav_active('/modules/admin/packages/edit.php');
+        $finance[] = '<li><a href="' . BASE_URL . '/modules/admin/packages/index.php" class="' . $pkgMatch . '">Packages</a></li>';
+        $finance[] = nav_li('Student Credits', '/modules/admin/packages/credits.php', '/modules/admin/packages/credit');
+    }
+    if (can('view', 'module_billing')) $finance[] = nav_li('Billing', '/modules/admin/billing/index.php', '/modules/admin/billing/');
+    $groups[] = ['label' => 'Finance', 'items' => $finance];
+
+    $insights = [];
+    if (can('view', 'module_reports')) $insights[] = nav_li('Reports', '/modules/admin/reports/index.php', '/modules/admin/reports/');
+    if (can('view', 'module_audit'))   $insights[] = nav_li('Audit Logs', '/modules/admin/audit/index.php', '/modules/admin/audit/');
+    $groups[] = ['label' => 'Reports & Logs', 'items' => $insights];
+
+    $system = [];
+    $system[] = nav_li('Security', '/modules/admin/security/index.php', '/modules/admin/security/');
+    if ($isSuper && sim_date_enabled()) $system[] = nav_li('⏱ Time Travel', '/modules/admin/time-travel.php');
+    if ($isSuper) {
+        $system[] = nav_li('Backup', '/modules/admin/backup/index.php', '/modules/admin/backup/');
+        $system[] = nav_li('Feature Flags', '/modules/admin/features/index.php', '/modules/admin/features/');
+        $system[] = nav_li('Email Test', '/modules/admin/email-test.php');
+    }
+    $groups[] = ['label' => 'System', 'items' => $system];
+
+} elseif ($currentRole === ROLE_TEACHER) {
+
+    $groups[] = ['label' => '', 'items' => [
+        nav_li('Dashboard', '/modules/teacher/dashboard.php'),
+    ]];
+
+    $teach = [];
+    if (can('view', 'module_classes'))        $teach[] = nav_li('My Classes', '/modules/teacher/classes/index.php', '/modules/teacher/classes/');
+    if (can('view', 'module_online_classes')) $teach[] = nav_li('My Availability', '/modules/teacher/availability/index.php', '/modules/teacher/availability/');
+    if (can('view', 'module_attendance'))     $teach[] = nav_li('Attendance', '/modules/admin/attendance/index.php', '/modules/admin/attendance/');
+    $groups[] = ['label' => 'Teaching', 'items' => $teach];
+
+} elseif ($currentRole === ROLE_STUDENT) {
+
+    $groups[] = ['label' => '', 'items' => [
+        nav_li('Dashboard', '/modules/student/dashboard.php'),
+    ]];
+
+    $learn = [];
+    if (can('view', 'module_classes'))        $learn[] = nav_li('My Classes', '/modules/student/classes/index.php', '/modules/student/classes/');
+    if (can('view', 'module_online_classes')) $learn[] = nav_li('Online Classes', '/modules/student/online-classes/index.php', '/modules/student/online-classes/');
+    if (can('view', 'module_billing'))        $learn[] = nav_li('Payment History', '/modules/student/payments/index.php', '/modules/student/payments/');
+    $groups[] = ['label' => 'My Learning', 'items' => $learn];
+}
+
+// Account group — shown to everyone, always last.
+$groups[] = ['label' => 'Account', 'items' => [
+    nav_li('My Profile', '/modules/account/profile.php'),
+    nav_li('Change Password', '/modules/account/change-password.php'),
+    '<li><a href="' . BASE_URL . '/logout.php">Logout</a></li>',
+]];
 ?>
 
 <button class="sidebar-toggle" id="sidebarToggle" aria-label="Open menu">
@@ -30,94 +123,23 @@ if (!function_exists('nav_active')) {
     </div>
 
     <ul class="sidebar-menu">
-        <?php if ($currentRole === ROLE_SUPER_ADMIN || $currentRole === ROLE_ADMIN): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php" class="<?php echo nav_active('/modules/admin/dashboard.php'); ?>">Dashboard</a></li>
-
-            <?php if ($currentRole === ROLE_SUPER_ADMIN && sim_date_enabled()): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/time-travel.php" class="<?php echo nav_active('/modules/admin/time-travel.php'); ?>">⏱ Time Travel</a></li>
+        <?php foreach ($groups as $group): ?>
+            <?php $items = array_filter($group['items']); ?>
+            <?php if (empty($items)) continue; ?>
+            <?php if ($group['label'] === ''): ?>
+                <?php echo implode("\n            ", $items); ?>
+            <?php else: ?>
+                <?php $sectionOpen = strpos(implode('', $items), 'class="active"') !== false; ?>
+                <li class="sidebar-section-wrap">
+                    <details class="sidebar-section" data-section="<?php echo e($group['label']); ?>"<?php echo $sectionOpen ? ' open' : ''; ?>>
+                        <summary class="sidebar-group"><?php echo e($group['label']); ?></summary>
+                        <ul class="sidebar-sublist">
+                            <?php echo implode("\n                            ", $items); ?>
+                        </ul>
+                    </details>
+                </li>
             <?php endif; ?>
-
-            <?php if (can('view', 'module_users')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php" class="<?php echo nav_active('/modules/admin/users/'); ?>">Users</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_teachers')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/teachers/index.php" class="<?php echo nav_active('/modules/admin/teachers/'); ?>">Teachers</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_students')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php" class="<?php echo nav_active('/modules/admin/students/'); ?>">Students</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_branches')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/branches/index.php" class="<?php echo nav_active('/modules/admin/branches/'); ?>">Branches</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_classes')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php" class="<?php echo nav_active('/modules/admin/classes/'); ?>">Classes</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_online_classes')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/online-classes/index.php" class="<?php echo nav_active('/modules/admin/online-classes/'); ?>">Online Classes</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_packages')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/packages/index.php" class="<?php echo nav_active('/modules/admin/packages/index.php') ?: nav_active('/modules/admin/packages/programmes.php') ?: nav_active('/modules/admin/packages/levels.php') ?: nav_active('/modules/admin/packages/create.php') ?: nav_active('/modules/admin/packages/edit.php'); ?>">Packages</a></li>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/packages/credits.php" class="<?php echo nav_active('/modules/admin/packages/credit'); ?>">Student Credits</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_attendance')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="<?php echo nav_active('/modules/admin/attendance/'); ?>">Attendance</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_billing')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/billing/index.php" class="<?php echo nav_active('/modules/admin/billing/'); ?>">Billing</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_reports')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/reports/index.php" class="<?php echo nav_active('/modules/admin/reports/'); ?>">Reports</a></li>
-            <?php endif; ?>
-
-            <?php if (can('view', 'module_audit')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/audit/index.php" class="<?php echo nav_active('/modules/admin/audit/'); ?>">Audit Logs</a></li>
-            <?php endif; ?>
-
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/security/index.php" class="<?php echo nav_active('/modules/admin/security/'); ?>">Security</a></li>
-
-            <?php if ($currentRole === ROLE_SUPER_ADMIN): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/backup/index.php" class="<?php echo nav_active('/modules/admin/backup/'); ?>">Backup</a></li>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/features/index.php" class="<?php echo nav_active('/modules/admin/features/'); ?>">Feature Flags</a></li>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/email-test.php" class="<?php echo nav_active('/modules/admin/email-test.php'); ?>">Email Test</a></li>
-            <?php endif; ?>
-
-        <?php elseif ($currentRole === ROLE_TEACHER): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/dashboard.php" class="<?php echo nav_active('/modules/teacher/dashboard.php'); ?>">Dashboard</a></li>
-            <?php if (can('view', 'module_classes')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php" class="<?php echo nav_active('/modules/teacher/classes/'); ?>">My Classes</a></li>
-            <?php endif; ?>
-            <?php if (can('view', 'module_online_classes')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/teacher/availability/index.php" class="<?php echo nav_active('/modules/teacher/availability/'); ?>">My Availability</a></li>
-            <?php endif; ?>
-            <?php if (can('view', 'module_attendance')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="<?php echo nav_active('/modules/admin/attendance/'); ?>">Attendance</a></li>
-            <?php endif; ?>
-
-        <?php elseif ($currentRole === ROLE_STUDENT): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/student/dashboard.php" class="<?php echo nav_active('/modules/student/dashboard.php'); ?>">Dashboard</a></li>
-            <?php if (can('view', 'module_classes')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/student/classes/index.php" class="<?php echo nav_active('/modules/student/classes/'); ?>">My Classes</a></li>
-            <?php endif; ?>
-            <?php if (can('view', 'module_online_classes')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/student/online-classes/index.php" class="<?php echo nav_active('/modules/student/online-classes/'); ?>">Online Classes</a></li>
-            <?php endif; ?>
-            <?php if (can('view', 'module_billing')): ?>
-            <li><a href="<?php echo BASE_URL; ?>/modules/student/payments/index.php" class="<?php echo nav_active('/modules/student/payments/'); ?>">Payment History</a></li>
-            <?php endif; ?>
-        <?php endif; ?>
-
-        <li><a href="<?php echo BASE_URL; ?>/modules/account/profile.php" class="<?php echo nav_active('/modules/account/profile.php'); ?>">My Profile</a></li>
-        <li><a href="<?php echo BASE_URL; ?>/modules/account/change-password.php" class="<?php echo nav_active('/modules/account/change-password.php'); ?>">Change Password</a></li>
-        <li><a href="<?php echo BASE_URL; ?>/logout.php">Logout</a></li>
+        <?php endforeach; ?>
 
         <li class="sidebar-a11y">
             <div class="a11y-title">Text size</div>

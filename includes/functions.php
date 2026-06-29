@@ -979,6 +979,95 @@ function credit_balances_for_student(PDO $pdo, int $studentId): array
     return $stmt->fetchAll();
 }
 
+/**
+ * Values a student's negative credit balances as money owed, using the lowest
+ * active package price-per-class per (branch, level). Single source of truth for
+ * both the admin Student Credits page and the student dashboard, so the two can
+ * never disagree. Negative balances in buckets with no active package price can't
+ * be valued and are returned separately (count of unvalued credits).
+ *
+ * @param array $balances rows from credit_balances_for_student()
+ * @return array{owed: float, unpriced: int, price_by_bucket: array<string,float>, owed_by_bucket: array<string,float>}
+ */
+function credit_owed_from_balances(PDO $pdo, array $balances): array
+{
+    $priceByBucket = [];
+    foreach ($pdo->query("
+        SELECT branch_id, level_id, MIN(price_per_class) AS price
+        FROM packages WHERE status = 'ACTIVE'
+        GROUP BY branch_id, level_id
+    ") as $r) {
+        $priceByBucket[(int)$r['branch_id'] . '-' . (int)$r['level_id']] = (float)$r['price'];
+    }
+
+    $owed = 0.0;
+    $unpriced = 0;
+    $owedByBucket = []; // bucket key => owed RM (priced negative buckets only)
+    foreach ($balances as $bal) {
+        $b = (int)$bal['balance'];
+        if ($b < 0) {
+            $bkey = (int)$bal['branch_id'] . '-' . (int)$bal['level_id'];
+            if (isset($priceByBucket[$bkey])) {
+                $rowOwed = (-$b) * $priceByBucket[$bkey];
+                $owed += $rowOwed;
+                $owedByBucket[$bkey] = $rowOwed;
+            } else {
+                $unpriced += (-$b);
+            }
+        }
+    }
+
+    return [
+        'owed'           => $owed,
+        'unpriced'       => $unpriced,
+        'price_by_bucket' => $priceByBucket,
+        'owed_by_bucket' => $owedByBucket,
+    ];
+}
+
+/**
+ * Per-student money owed for negative credit balances, valued per (branch, level)
+ * bucket at that bucket's lowest active package price. Only students who owe in at
+ * least one bucket appear. Shared by the Student Credits page and the billing page
+ * so the figures can never disagree. Estimate at today's prices; buckets whose
+ * branch/level has no active package are counted as `unpriced` (excluded from RM).
+ *
+ * @return array<int, array{credits:int, owed:float, unpriced:int}> keyed by student_id
+ */
+function credit_owed_by_student(PDO $pdo): array
+{
+    $out = [];
+    $sql = "
+        SELECT t.student_id,
+               SUM(-t.bucket_balance)                            AS owed_credits,
+               SUM(-t.bucket_balance * COALESCE(t.price, 0))     AS owed_rm,
+               SUM(CASE WHEN t.price IS NULL THEN 1 ELSE 0 END)  AS unpriced_buckets
+        FROM (
+            SELECT cl.student_id, cl.branch_id, cl.level_id,
+                   SUM(cl.delta) AS bucket_balance,
+                   pkp.price_per_class AS price
+            FROM credit_ledger cl
+            LEFT JOIN (
+                SELECT branch_id, level_id, MIN(price_per_class) AS price_per_class
+                FROM packages
+                WHERE status = 'ACTIVE'
+                GROUP BY branch_id, level_id
+            ) pkp ON pkp.branch_id = cl.branch_id AND pkp.level_id = cl.level_id
+            GROUP BY cl.student_id, cl.branch_id, cl.level_id
+            HAVING bucket_balance < 0
+        ) t
+        GROUP BY t.student_id
+    ";
+    foreach ($pdo->query($sql) as $r) {
+        $out[(int)$r['student_id']] = [
+            'credits'  => (int)$r['owed_credits'],
+            'owed'     => (float)$r['owed_rm'],
+            'unpriced' => (int)$r['unpriced_buckets'],
+        ];
+    }
+    return $out;
+}
+
 /* =========================
    Package billing (Phase 3)
    Package invoices reuse `student_class_payments` with class_id NULL and a
