@@ -74,7 +74,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <input type="hidden" name="action" value="set">
                 <div>
                     <label>Jump to date</label>
-                    <input type="date" name="sim_date" required class="form-control"
+                    <input type="date" name="sim_date" required class="form-control" style="margin-bottom:0;"
                            value="<?php echo e($active !== '' ? $active : date('Y-m-d')); ?>">
                 </div>
                 <button type="submit" class="primary-btn">Set simulated date</button>

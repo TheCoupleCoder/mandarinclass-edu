@@ -1313,7 +1313,9 @@ function render_avatar(?string $filename, ?string $fullName, string $extraClass 
     $url = avatar_url($filename);
     $cls = trim('avatar ' . $extraClass);
 
-    if ($url) {
+    // Only use the image if the file actually exists on disk — otherwise a stale
+    // DB record would render a broken (404) image. Fall back to initials instead.
+    if ($url && $filename !== null && is_file(avatar_fs_dir() . '/' . $filename)) {
         return '<img src="' . e($url) . '" alt="' . e($fullName) . '" class="' . e($cls) . '">';
     }
 

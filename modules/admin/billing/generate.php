@@ -39,17 +39,47 @@ $classes = $pdo->query("
     ORDER BY b.branch_name, c.class_name
 ")->fetchAll();
 
-// Build a JS-safe lookup: class_id => { branch, name, fee_type, fee_amount, student_count }
+// Active class schedules → "Mon 18:00–19:00, Wed 18:00–19:00" per class, for the preview.
+$scheduleByClass = [];
+$dayAbbr = ['MONDAY'=>'Mon','TUESDAY'=>'Tue','WEDNESDAY'=>'Wed','THURSDAY'=>'Thu','FRIDAY'=>'Fri','SATURDAY'=>'Sat','SUNDAY'=>'Sun'];
+foreach ($pdo->query("
+    SELECT class_id, day_of_week, start_time, end_time
+    FROM class_sessions
+    WHERE status = 'ACTIVE'
+    ORDER BY FIELD(day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), start_time
+") as $sx) {
+    $day = $dayAbbr[$sx['day_of_week']] ?? ucfirst(strtolower((string)$sx['day_of_week']));
+    $scheduleByClass[(int)$sx['class_id']][] = $day . ' ' . substr($sx['start_time'], 0, 5) . '–' . substr($sx['end_time'], 0, 5);
+}
+
+// Build a JS-safe lookup: class_id => { branch, code, name, fee_type, fee_amount, student_count, schedule }
 $classMap = [];
+// Ordered list (branch, then name) + the set of branches, for the Branch → Class
+// cascade picker — keeps each class dropdown short even with 100+ classes.
+$classList   = [];
+$branchNames = [];
 foreach ($classes as $cl) {
     $classMap[(int)$cl['id']] = [
         'branch'        => $cl['branch_name'],
+        'code'          => $cl['class_code'],
         'name'          => $cl['class_name'],
         'fee_type'      => $cl['fee_type'],
         'fee_amount'    => (float)$cl['fee_amount'],
         'student_count' => (int)$cl['student_count'],
+        'schedule'      => isset($scheduleByClass[(int)$cl['id']]) ? implode(', ', $scheduleByClass[(int)$cl['id']]) : '',
+    ];
+    $branchNames[$cl['branch_name']] = true;
+    $classList[] = [
+        'id'             => (int)$cl['id'],
+        'branch'         => $cl['branch_name'],
+        'code'           => $cl['class_code'],
+        'name'           => $cl['class_name'],
+        'fee_type_label' => fee_type_label($cl['fee_type']),
+        'fee_amount'     => (float)$cl['fee_amount'],
+        'student_count'  => (int)$cl['student_count'],
     ];
 }
+$branchNames = array_keys($branchNames);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     enforce_csrf_protection();
@@ -177,7 +207,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
         <?php endif; ?>
 
-        <div style="display:grid;grid-template-columns:1fr 340px;gap:24px;align-items:start;">
+        <div class="billing-layout">
 
             <!-- Main form -->
             <div class="content-card">
@@ -189,12 +219,25 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <form method="post" id="billing-form">
                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
 
+                    <!-- Branch (filters the class list) -->
+                    <div style="margin-bottom:20px;">
+                        <label style="display:block;font-size:12px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);margin-bottom:6px;font-weight:600;">
+                            Branch <span style="color:var(--danger);">*</span>
+                        </label>
+                        <select id="branch-select" class="form-control" style="margin-bottom:0;">
+                            <option value="">— Select a branch —</option>
+                            <?php foreach ($branchNames as $bn): ?>
+                                <option value="<?php echo e($bn); ?>"><?php echo e($bn); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+
                     <!-- Class -->
                     <div style="margin-bottom:20px;">
                         <label style="display:block;font-size:12px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);margin-bottom:6px;font-weight:600;">
                             Class <span style="color:var(--danger);">*</span>
                         </label>
-                        <select name="class_id" id="class-select" required class="form-control js-searchable" style="margin-bottom:0;">
+                        <select name="class_id" id="class-select" required class="form-control" style="margin-bottom:0;">
                             <option value="">— Select a class —</option>
                             <?php
                             $lastBranch = '';
@@ -207,9 +250,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             ?>
                                 <option value="<?php echo e($cl['id']); ?>"
                                     <?php echo ($lastClassId === (int)$cl['id']) ? 'selected' : ''; ?>>
-                                    <?php echo e($cl['class_code']); ?> — <?php echo e($cl['class_name']); ?>
-                                    (<?php echo e(fee_type_label($cl['fee_type'])); ?>, RM<?php echo number_format((float)$cl['fee_amount'], 2); ?>
-                                    · <?php echo (int)$cl['student_count']; ?> student<?php echo $cl['student_count'] == 1 ? '' : 's'; ?>)
+                                    <?php echo e($cl['class_name']); ?>
                                 </option>
                             <?php endforeach; ?>
                             <?php if ($lastBranch !== '') echo '</optgroup>'; ?>
@@ -218,17 +259,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                     <!-- Billing Period -->
                     <div style="margin-bottom:8px;">
-                        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                        <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:6px;">
                             <label style="font-size:12px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">
                                 Billing Period <span style="color:var(--danger);">*</span>
                             </label>
-                            <div style="display:flex;gap:6px;">
+                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
                                 <button type="button" class="period-btn" data-period="last">Last month</button>
                                 <button type="button" class="period-btn period-btn-active" data-period="this">This month</button>
                                 <button type="button" class="period-btn" data-period="next">Next month</button>
                             </div>
                         </div>
-                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+                        <div class="date-pair">
                             <div>
                                 <label style="font-size:12px;color:var(--text-muted);display:block;margin-bottom:4px;">Start</label>
                                 <input type="date" name="billing_period_start" id="period-start" required
@@ -249,7 +290,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <label style="display:block;font-size:12px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);margin-bottom:6px;font-weight:600;">
                             Due Date <span style="color:var(--text-muted);font-weight:400;text-transform:none;letter-spacing:0;">(optional)</span>
                         </label>
-                        <div style="display:flex;align-items:center;gap:12px;">
+                        <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
                             <input type="date" name="due_date" id="due-date"
                                    class="form-control" style="margin-bottom:0;max-width:220px;"
                                    value="<?php echo e($_POST['due_date'] ?? ''); ?>">
@@ -276,7 +317,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="content-card" id="class-info-card" style="display:none;">
                     <h3 style="margin:0 0 12px;font-size:14px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);">Selected Class</h3>
                     <div id="class-info-name"  style="font-weight:700;font-size:16px;margin-bottom:2px;color:var(--text-main);"></div>
-                    <div id="class-info-branch" style="font-size:13px;color:var(--text-muted);margin-bottom:16px;"></div>
+                    <div id="class-info-code"  style="font-size:12px;color:var(--text-muted);margin-bottom:2px;"></div>
+                    <div id="class-info-branch" style="font-size:13px;color:var(--text-muted);margin-bottom:10px;"></div>
+                    <div id="class-info-schedule" style="font-size:13px;color:var(--text-body);margin-bottom:16px;"></div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
                         <div style="background:var(--input-bg);border-radius:10px;padding:12px;">
                             <div style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);margin-bottom:4px;">Fee</div>
@@ -325,6 +368,38 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
 
 <style>
+/* Two columns on desktop; stack to one on smaller screens so the 340px side
+   panel doesn't force horizontal overflow / squish the form on mobile. */
+.billing-layout {
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 24px;
+    align-items: start;
+}
+/* Grid children default to min-width:auto; without this, wide content (long
+   select labels, date inputs) forces a track wider than the screen → horizontal
+   scroll. min-width:0 lets the tracks shrink to the viewport. */
+.billing-layout > * { min-width: 0; }
+
+.date-pair {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+}
+.date-pair > div { min-width: 0; }
+
+/* Long option labels in the searchable (Tom Select) control wrap instead of
+   widening the control past the viewport. */
+.ts-control .item { white-space: normal; overflow-wrap: anywhere; }
+
+@media (max-width: 768px) {
+    .billing-layout { grid-template-columns: 1fr; }
+    /* Belt-and-braces: no control may exceed its container. */
+    .billing-layout input,
+    .billing-layout select,
+    .billing-layout .ts-wrapper { max-width: 100%; }
+}
+
 .period-btn {
     font-size: 12px;
     padding: 4px 10px;
@@ -347,7 +422,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <script>
 const CLASS_DATA = <?php echo json_encode($classMap, JSON_HEX_TAG); ?>;
+const CLASS_LIST = <?php echo json_encode($classList, JSON_HEX_TAG); ?>;
+const INITIAL_CLASS_ID = <?php echo (int)$lastClassId; ?>;
 
+const branchSelect = document.getElementById('branch-select');
 const classSelect  = document.getElementById('class-select');
 const periodStart  = document.getElementById('period-start');
 const periodEnd    = document.getElementById('period-end');
@@ -423,7 +501,9 @@ function updatePreview() {
     classCard.style.display  = '';
     emptyCard.style.display  = 'none';
     document.getElementById('class-info-name').textContent   = info.name;
+    document.getElementById('class-info-code').textContent   = info.code;
     document.getElementById('class-info-branch').textContent = info.branch;
+    document.getElementById('class-info-schedule').textContent = info.schedule || 'No sessions scheduled';
     document.getElementById('class-info-fee').textContent    = fmtMoney(info.fee_amount);
     document.getElementById('class-info-fee-type').textContent = info.fee_type.charAt(0) + info.fee_type.slice(1).toLowerCase();
     document.getElementById('class-info-students').textContent = info.student_count;
@@ -440,7 +520,41 @@ function updatePreview() {
     }
 }
 
+/* ── Branch → Class cascade (keeps each class dropdown short, even with 100+) ── */
+function classLabel(c) {
+    // Keep options short — full detail (fee, students, branch) shows in the preview panel.
+    return c.name;
+}
+
+function populateClasses(branch, selectId) {
+    classSelect.innerHTML = '';
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = branch ? '— Select a class —' : '— Select a branch first —';
+    classSelect.appendChild(placeholder);
+
+    CLASS_LIST.filter(c => c.branch === branch).forEach(c => {
+        const o = document.createElement('option');
+        o.value = c.id;
+        o.textContent = classLabel(c);
+        if (selectId && c.id === selectId) o.selected = true;
+        classSelect.appendChild(o);
+    });
+}
+
+branchSelect.addEventListener('change', () => {
+    populateClasses(branchSelect.value, null);
+    updatePreview();
+});
 classSelect.addEventListener('change', updatePreview);
+
+/* Initial state — after a POST error, jump straight back to the chosen class. */
+if (INITIAL_CLASS_ID && CLASS_DATA[INITIAL_CLASS_ID]) {
+    branchSelect.value = CLASS_DATA[INITIAL_CLASS_ID].branch;
+    populateClasses(branchSelect.value, INITIAL_CLASS_ID);
+} else {
+    populateClasses('', null);
+}
 updatePreview(); // run on page load (e.g. after a POST error repopulates the form)
 
 /* ── Initialise period buttons to match the default date ── */

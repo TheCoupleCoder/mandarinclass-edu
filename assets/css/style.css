@@ -228,6 +228,9 @@ h3, h4, h5, h6 {
 }
 
 .user-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
     font-size: 13px;
     color: var(--text-muted);
     font-weight: 500;
@@ -236,7 +239,6 @@ h3, h4, h5, h6 {
 .user-info a {
     color: var(--danger);
     text-decoration: none;
-    margin-left: 14px;
     font-weight: 700;
 }
 
@@ -961,6 +963,12 @@ tbody tr:hover {
     border-radius: 12px;
 }
 
+.avatar-xs {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+}
+
 .avatar-placeholder {
     display: flex;
     align-items: center;
@@ -976,6 +984,7 @@ tbody tr:hover {
 .avatar.avatar-placeholder    { font-size: 30px; }
 .avatar-lg.avatar-placeholder { font-size: 46px; }
 .avatar-sm.avatar-placeholder { font-size: 16px; }
+.avatar-xs.avatar-placeholder { font-size: 13px; }
 
 /* Header block that pairs an avatar with name/role text */
 .profile-identity {
