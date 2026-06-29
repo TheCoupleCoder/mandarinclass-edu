@@ -96,7 +96,7 @@ try {
     // Enrol + open an enrollment period (keeps attendance/billing in sync).
     $pdo->prepare("INSERT INTO student_classes (student_id, class_id) VALUES (:s, :c)")
         ->execute(['s' => $studentId, 'c' => $classId]);
-    open_enrollment_period($pdo, $studentId, $classId, date('Y-m-d'));
+    open_enrollment_period($pdo, $studentId, $classId, app_today());
 
     $pdo->commit();
 

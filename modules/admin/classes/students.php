@@ -38,6 +38,10 @@ if (!$class) {
 
 ensure_enrollment_history_table($pdo); // DDL — outside any transaction
 
+// A closed / deactivated class can't take new enrollments (removal is still allowed
+// so an admin can clean up a roster). Mirrors the guard on Take Attendance.
+$classActive = (($class['status'] ?? '') === 'ACTIVE');
+
 $error   = '';
 $success = '';
 
@@ -52,7 +56,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $ids = array_map('intval', (array)($_POST['student_ids'] ?? []));
         $ids = array_values(array_unique(array_filter($ids, fn($v) => $v > 0)));
 
-        if (empty($ids)) {
+        if (!$classActive) {
+            $error = 'This class is inactive. Re-activate it before enrolling students.';
+        } elseif (empty($ids)) {
             $error = 'Please select at least one student to enroll.';
         } else {
             // Names up front, for human-readable result messages.
@@ -87,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 try {
                     $pdo->beginTransaction();
                     $insStmt->execute(['s' => $sid, 'c' => $classId]);
-                    open_enrollment_period($pdo, $sid, $classId, date('Y-m-d'));
+                    open_enrollment_period($pdo, $sid, $classId, app_today());
                     $pdo->commit();
                     audit_log('ENROLL_STUDENT', 'CLASSES', 'Enrolled student ID ' . $sid . ' into class ID ' . $classId);
                     $okCount++;
@@ -113,7 +119,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->beginTransaction();
                 $pdo->prepare("DELETE FROM student_classes WHERE student_id = :s AND class_id = :c")
                     ->execute(['s' => $studentId, 'c' => $classId]);
-                close_enrollment_period($pdo, $studentId, $classId, date('Y-m-d'));
+                close_enrollment_period($pdo, $studentId, $classId, app_today());
                 $pdo->commit();
 
                 audit_log('UNENROLL_STUDENT', 'CLASSES', 'Removed student ID ' . $studentId . ' from class ID ' . $classId);
@@ -131,6 +137,7 @@ $enrolledStmt = $pdo->prepare("
     SELECT
         s.id,
         s.student_code,
+        s.status,
         u.full_name,
         u.email,
         (SELECT h.start_date
@@ -227,6 +234,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <h3>Add Students</h3>
+            <?php if (!$classActive): ?>
+                <p class="alert-warning" style="margin-top:0;">
+                    This class is <strong>inactive</strong>. Re-activate it from
+                    <a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php">Classes</a>
+                    before enrolling new students. You can still review and remove existing students below.
+                </p>
+            <?php else: ?>
             <p class="muted-text" style="margin-top:0;">
                 Showing <?php echo $showAllBranches
                     ? 'students from <strong>all branches</strong>'
@@ -298,6 +312,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </noscript>
                 </form>
             <?php endif; ?>
+            <?php endif; /* classActive */ ?>
         </div>
 
         <div class="content-card">
@@ -322,7 +337,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php foreach ($enrolled as $student): ?>
                             <tr>
                                 <td data-label="Code"><?php echo e($student['student_code']); ?></td>
-                                <td data-label="Name"><?php echo e($student['full_name']); ?></td>
+                                <td data-label="Name">
+                                    <?php echo e($student['full_name']); ?>
+                                    <?php if ($student['status'] !== 'ACTIVE'): ?>
+                                        <span class="status-badge-inactive" title="This student is deactivated — they are excluded from attendance and credit deductions.">Inactive</span>
+                                    <?php endif; ?>
+                                </td>
                                 <td data-label="Email"><?php echo e($student['email']); ?></td>
                                 <td data-label="Enrolled Since"><?php echo e($student['joined_date'] ?: '—'); ?></td>
                                 <td data-label="Credits">
@@ -362,6 +382,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     padding:2px 9px; border-radius:999px; white-space:nowrap;
 }
 .credit-badge-zero { color:#b00020; background:#ffe4e4; }
+.status-badge-inactive {
+    font-size:11px; font-weight:700; color:#6b7280; background:#eceff1;
+    padding:2px 8px; border-radius:999px; margin-left:6px; white-space:nowrap;
+    text-transform:uppercase; letter-spacing:.3px;
+}
 .enroll-grid { display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:10px; }
 .enroll-grid .table-scroll { max-height:360px; overflow:auto; border:1px solid #e3d3c2; border-radius:10px; }
 .enroll-grid table { width:100%; }

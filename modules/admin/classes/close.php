@@ -27,7 +27,7 @@ if ($id <= 0) {
 $db  = new Database();
 $pdo = $db->connect();
 
-$stmt = $pdo->prepare("SELECT id, class_code, class_name, status, end_date FROM classes WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT id, class_code, class_name, status, start_date, end_date FROM classes WHERE id = :id LIMIT 1");
 $stmt->execute(['id' => $id]);
 $class = $stmt->fetch();
 
@@ -35,13 +35,19 @@ if (!$class) {
     redirect('modules/admin/classes/index.php');
 }
 
-$today = date('Y-m-d');
+$today = app_today();
 
 // Closing archives the class: stamp today as the end date if one isn't already
 // set, and deactivate it. History is preserved; it can be reopened via Activate.
 $endDate = (!empty($class['end_date']) && $class['end_date'] !== '0000-00-00')
     ? $class['end_date']
     : $today;
+
+// Never stamp an end date earlier than the start date (e.g. closing a class that
+// hasn't started yet), which would invert the period and reject all attendance.
+if (!empty($class['start_date']) && $class['start_date'] !== '0000-00-00' && $endDate < $class['start_date']) {
+    $endDate = $class['start_date'];
+}
 
 $pdo->prepare("
     UPDATE classes

@@ -89,4 +89,14 @@ $bodyClass = implode(' ', $uiClasses);
 </div>
 <?php endif; ?>
 
+<?php if (function_exists('sim_date') && sim_date() !== ''): ?>
+<div style="position:fixed;left:0;right:0;top:0;z-index:9999;background:#8a2b2b;color:#fff;
+            padding:7px 14px;display:flex;flex-wrap:wrap;align-items:center;gap:12px;
+            font-size:14px;box-shadow:0 2px 10px rgba(0,0,0,.25);">
+    <span>⏱ <strong>Simulated date:</strong> <?php echo e(app_today('l, j M Y')); ?> — the app is treating this as today (testing).</span>
+    <a href="<?php echo BASE_URL; ?>/modules/admin/time-travel.php"
+       style="background:#fff;color:#8a2b2b;padding:2px 10px;border-radius:4px;font-weight:600;text-decoration:none;">Change / reset</a>
+</div>
+<?php endif; ?>
+
 <div class="app-wrapper">

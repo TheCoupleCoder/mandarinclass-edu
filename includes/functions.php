@@ -13,6 +13,59 @@ function e(?string $value): string
     return htmlspecialchars($value ?? '', ENT_QUOTES, 'UTF-8');
 }
 
+/* =========================
+   Date simulation (testing)
+   Lets a SUPER_ADMIN pretend "today" is a different date so the date-driven
+   lifecycle (enrollment periods, attendance window, billing month, class close)
+   can be tested without touching the OS clock. Gated to localhost via
+   SIM_DATE_ENABLED. Use app_today()/app_now() instead of date()/time() in any
+   logic that should follow the simulated date. NOTE: SQL NOW()/CURRENT_TIMESTAMP
+   (created/updated stamps) are not affected — they always use real time.
+========================= */
+
+/** True when date simulation is permitted in this environment (localhost only). */
+function sim_date_enabled(): bool
+{
+    return defined('SIM_DATE_ENABLED') && SIM_DATE_ENABLED === true;
+}
+
+/** The simulated date (YYYY-MM-DD) if one is set and active, else ''. */
+function sim_date(): string
+{
+    if (!sim_date_enabled() || empty($_SESSION['sim_date'])) {
+        return '';
+    }
+    // Only the real super admin may time-travel — but keep it active while they
+    // impersonate (same session) so the student/teacher portals can be tested too.
+    if (!function_exists('current_user_role')) {
+        return '';
+    }
+    $isSuper = current_user_role() === ROLE_SUPER_ADMIN || !empty($_SESSION['impersonator_id']);
+    return $isSuper ? (string)$_SESSION['sim_date'] : '';
+}
+
+/** Effective "now" as a timestamp: real time-of-day shifted onto the simulated date. */
+function app_now(): int
+{
+    $sim = sim_date();
+    if ($sim === '') {
+        return time();
+    }
+    // Shift by whole days so the time-of-day (and "● Now" highlighting) stays real.
+    $simMidnight   = strtotime($sim . ' 00:00:00');
+    $todayMidnight = strtotime(date('Y-m-d') . ' 00:00:00');
+    if ($simMidnight === false) {
+        return time();
+    }
+    return time() + ($simMidnight - $todayMidnight);
+}
+
+/** Effective "today" formatted — drop-in replacement for date('Y-m-d') in logic. */
+function app_today(string $fmt = 'Y-m-d'): string
+{
+    return date($fmt, app_now());
+}
+
 function dashboard_path_by_role(string $role): string
 {
     switch ($role) {

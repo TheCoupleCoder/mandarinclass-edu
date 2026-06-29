@@ -225,7 +225,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Billing Month *</label>
                 <input type="month" name="period" required class="form-control"
-                       value="<?php echo e($_POST['period'] ?? date('Y-m')); ?>">
+                       value="<?php echo e($_POST['period'] ?? app_today('Y-m')); ?>">
 
                 <label>Due Date</label>
                 <input type="date" name="due_date" class="form-control"

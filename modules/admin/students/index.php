@@ -58,6 +58,7 @@ $students = $stmt->fetchAll();
 
 $flashSuccess = isset($_GET['deleted']) ? 'Student deleted successfully.' : '';
 $flashError   = isset($_GET['error'])   ? urldecode($_GET['error'])       : '';
+$flashNotice  = isset($_GET['notice'])  ? urldecode($_GET['notice'])      : '';
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -77,6 +78,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <?php endif; ?>
         <?php if ($flashError): ?>
             <div class="alert-error"><?php echo e($flashError); ?></div>
+        <?php endif; ?>
+        <?php if ($flashNotice): ?>
+            <div class="alert-warning"><?php echo e($flashNotice); ?></div>
         <?php endif; ?>
         <div class="content-card">
             <div class="page-title-row">

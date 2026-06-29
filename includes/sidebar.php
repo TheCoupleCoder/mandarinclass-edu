@@ -33,6 +33,10 @@ if (!function_exists('nav_active')) {
         <?php if ($currentRole === ROLE_SUPER_ADMIN || $currentRole === ROLE_ADMIN): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/dashboard.php" class="<?php echo nav_active('/modules/admin/dashboard.php'); ?>">Dashboard</a></li>
 
+            <?php if ($currentRole === ROLE_SUPER_ADMIN && sim_date_enabled()): ?>
+            <li><a href="<?php echo BASE_URL; ?>/modules/admin/time-travel.php" class="<?php echo nav_active('/modules/admin/time-travel.php'); ?>">⏱ Time Travel</a></li>
+            <?php endif; ?>
+
             <?php if (can('view', 'module_users')): ?>
             <li><a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php" class="<?php echo nav_active('/modules/admin/users/'); ?>">Users</a></li>
             <?php endif; ?>

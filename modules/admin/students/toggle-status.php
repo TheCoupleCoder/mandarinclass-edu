@@ -37,17 +37,65 @@ if (!$student) {
 
 $newStatus = $student['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
 
-$updateStmt = $pdo->prepare("
-    UPDATE students
-    SET status = :status
-    WHERE id = :id
-");
+ensure_enrollment_history_table($pdo); // DDL — outside the transaction
 
-$updateStmt->execute([
-    'status' => $newStatus,
-    'id' => $id
-]);
+$today = app_today();
+
+try {
+    $pdo->beginTransaction();
+
+    $pdo->prepare("UPDATE students SET status = :status WHERE id = :id")
+        ->execute(['status' => $newStatus, 'id' => $id]);
+
+    if ($newStatus === 'INACTIVE') {
+        // Archive the student: close every open enrollment period so the history
+        // reflects the leave date. Roster rows (student_classes), attendance,
+        // payments and the credit ledger are all left intact for reporting.
+        $pdo->prepare("
+            UPDATE student_enrollment_history
+            SET end_date = :end
+            WHERE student_id = :s AND end_date IS NULL
+        ")->execute(['end' => $today, 's' => $id]);
+    } else {
+        // Re-activating: resume the active span by opening a fresh enrollment period
+        // for each class the student is still rostered in. A class that already has
+        // an open period is left untouched by open_enrollment_period().
+        $rosterStmt = $pdo->prepare("SELECT class_id FROM student_classes WHERE student_id = :s");
+        $rosterStmt->execute(['s' => $id]);
+        foreach ($rosterStmt->fetchAll(PDO::FETCH_COLUMN) as $rosterClassId) {
+            open_enrollment_period($pdo, $id, (int)$rosterClassId, $today);
+        }
+    }
+
+    $pdo->commit();
+} catch (PDOException $e) {
+    $pdo->rollBack();
+    redirect('modules/admin/students/index.php?error=' . urlencode('Could not update student status. Please try again.'));
+}
 
 audit_log('TOGGLE_STUDENT_STATUS', 'STUDENTS', 'Student ID ' . $id . ' status changed to ' . $newStatus);
 
-redirect('modules/admin/students/index.php');
+// On deactivation, warn if the student still owes money — invoices are student-
+// scoped and persist after deactivation, so dues shouldn't be silently forgotten.
+$redirectUrl = 'modules/admin/students/index.php';
+if ($newStatus === 'INACTIVE') {
+    try {
+        $owedStmt = $pdo->prepare("
+            SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS owed, COUNT(*) AS n
+            FROM student_class_payments
+            WHERE student_id = :s AND payment_status IN ('UNPAID', 'PARTIAL')
+        ");
+        $owedStmt->execute(['s' => $id]);
+        $owe = $owedStmt->fetch();
+        if ($owe && (float)$owe['owed'] > 0) {
+            $redirectUrl .= '?notice=' . urlencode(
+                'Student deactivated — note they still have RM' . number_format((float)$owe['owed'], 2)
+                . ' outstanding across ' . (int)$owe['n'] . ' unpaid invoice' . ((int)$owe['n'] === 1 ? '' : 's') . '.'
+            );
+        }
+    } catch (PDOException $e) {
+        // Billing table unavailable — skip the dues notice; deactivation still stands.
+    }
+}
+
+redirect($redirectUrl);

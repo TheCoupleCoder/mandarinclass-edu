@@ -21,7 +21,7 @@ $pdo = $db->connect();
 ensure_credits_schema($pdo); // DDL — credit_ledger + classes.level_id for attendance deduction
 
 $classSessionId = (int)($_GET['class_session_id'] ?? 0);
-$attendanceDate = $_GET['date'] ?? date('Y-m-d');
+$attendanceDate = $_GET['date'] ?? app_today();
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
 
@@ -49,6 +49,7 @@ if ($isTeacher) {
             c.end_date,
             c.level_id,
             c.branch_id,
+            c.status AS class_status,
             b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
@@ -76,6 +77,7 @@ if ($isTeacher) {
             c.end_date,
             c.level_id,
             c.branch_id,
+            c.status AS class_status,
             b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
@@ -94,6 +96,9 @@ $session = $sessionStmt->fetch();
 if (!$session) {
     redirect('modules/admin/attendance/index.php');
 }
+
+// A closed / deactivated class is read-only: no new attendance, no credit spend.
+$classActive = (($session['class_status'] ?? '') === 'ACTIVE');
 
 $makeupDate = $_GET['makeup_date'] ?? '';
 $isMakeup   = $makeupDate !== '';
@@ -129,12 +134,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $statuses = $_POST['status'] ?? [];
     $remarks = $_POST['remarks'] ?? [];
 
-    if (!$isMakeup && !$dateInPeriod($attendanceDate)) {
+    if (!$classActive) {
+        $error = 'This class is inactive, so attendance was not saved.';
+    } elseif (!$isMakeup && !$dateInPeriod($attendanceDate)) {
         $error = 'This date is outside the class period, so attendance was not saved.';
     } elseif (!$isMakeup && $cancellation) {
         $error = 'This session is marked as not held, so attendance was not saved.';
     } else {
-        $validIdStmt = $pdo->prepare("SELECT student_id FROM student_classes WHERE class_id = :class_id");
+        // Only active students may be marked — a deactivated student can't accrue
+        // attendance or burn credits, even via a crafted POST.
+        $validIdStmt = $pdo->prepare("
+            SELECT sc.student_id
+            FROM student_classes sc
+            INNER JOIN students s ON sc.student_id = s.id
+            WHERE sc.class_id = :class_id AND s.status = 'ACTIVE'
+        ");
         $validIdStmt->execute(['class_id' => $session['class_id']]);
         $validStudentIds = array_column($validIdStmt->fetchAll(), 'student_id');
 
@@ -268,6 +282,7 @@ $studentStmt = $pdo->prepare("
        AND a.class_session_id = :class_session_id
        AND a.attendance_date = :attendance_date
     WHERE sc.class_id = :class_id
+      AND s.status = 'ACTIVE'
     ORDER BY u.full_name ASC
 ");
 
@@ -400,7 +415,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </form>
             <?php endif; ?>
 
-            <?php if (!$isMakeup && !$dateInPeriod($attendanceDate)): ?>
+            <?php if (!$classActive): ?>
+                <div class="alert-error">
+                    This class is <strong>inactive</strong>. Re-activate it from
+                    <a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php">Classes</a>
+                    to take attendance.
+                </div>
+            <?php elseif (!$isMakeup && !$dateInPeriod($attendanceDate)): ?>
                 <div class="alert-error">
                     The selected date (<?php echo e($attendanceDate); ?>) is outside this class's period
                     (<?php echo e(class_period_label($periodStart, $periodEnd)); ?>). Attendance can only be

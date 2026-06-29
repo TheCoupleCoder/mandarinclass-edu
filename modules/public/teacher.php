@@ -7,6 +7,16 @@ $pdo = $db->connect();
 
 $id = (int)($_GET['id'] ?? 0);
 
+// Intro-video columns are feature-gated and may be auto-created at runtime;
+// ensure they exist before selecting them so the query never errors.
+$videoFeatureOn = teacher_videos_enabled();
+if ($videoFeatureOn) {
+    ensure_teacher_video_columns($pdo); // DDL — so intro_video_* are present in t.*
+}
+
+$videoSelect  = $videoFeatureOn ? ", t.intro_video_url, t.intro_video_file" : "";
+$videoGroupBy = $videoFeatureOn ? ", t.intro_video_url, t.intro_video_file" : "";
+
 $tStmt = $pdo->prepare("
     SELECT
         t.id,
@@ -17,6 +27,7 @@ $tStmt = $pdo->prepare("
         u.full_name,
         ua.filename AS avatar_file,
         GROUP_CONCAT(DISTINCT b.branch_name ORDER BY b.branch_name SEPARATOR ', ') AS branches
+        {$videoSelect}
     FROM teachers t
     INNER JOIN users u ON t.user_id = u.id
     LEFT JOIN user_avatars ua ON ua.user_id = u.id
@@ -24,6 +35,7 @@ $tStmt = $pdo->prepare("
     LEFT JOIN branches b ON tb.branch_id = b.id AND b.status = 'ACTIVE'
     WHERE t.id = :id AND t.status = 'ACTIVE' AND u.status = 'ACTIVE' AND t.is_public = 1
     GROUP BY t.id, t.specialization, t.years_of_experience, t.qualifications, t.biography, u.full_name, ua.filename
+        {$videoGroupBy}
     LIMIT 1
 ");
 $tStmt->execute(['id' => $id]);
@@ -52,6 +64,12 @@ foreach ($schStmt->fetchAll() as $s) {
     $sessionsByDay[$s['day_of_week']][] = $s;
     $scheduleCount++;
 }
+
+// Teacher intro video (feature-gated). render_teacher_video() returns a sandboxed
+// iframe for a YouTube/Vimeo link, a <video> tag for an uploaded file, or ''.
+$teacherVideoHtml = $videoFeatureOn
+    ? render_teacher_video($teacher['intro_video_url'] ?? null, $teacher['intro_video_file'] ?? null)
+    : '';
 
 $pageTitle = $teacher['full_name'];
 
@@ -90,6 +108,14 @@ $cardColors = ['#8b451e','#b36633','#c47253','#7a3a12','#a05228','#d4814a','#6e3
             <p><?php echo nl2br(e($teacher['qualifications'])); ?></p>
         <?php endif; ?>
     </div>
+
+    <?php if ($teacherVideoHtml !== ''): ?>
+        <div class="content-card">
+            <h3 style="margin-top:0;">Introduction</h3>
+            <p class="muted-text" style="margin-bottom:18px;">A short hello from <?php echo e($teacher['full_name']); ?>.</p>
+            <?php echo $teacherVideoHtml; ?>
+        </div>
+    <?php endif; ?>
 
     <?php if ($scheduleCount > 0): ?>
         <div class="content-card">

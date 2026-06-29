@@ -25,6 +25,11 @@ if (!$student) {
 }
 $studentId = $student['id'];
 
+ensure_enrollment_history_table($pdo); // so past (removed) enrollments stay visible
+
+// Show every class the student is currently rostered in OR has any enrollment
+// history for, so a removed/finished student keeps access to classes they
+// attended and paid for. `in_roster` distinguishes current from past.
 $classesStmt = $pdo->prepare("
     SELECT
         c.id,
@@ -33,31 +38,44 @@ $classesStmt = $pdo->prepare("
         c.subject,
         c.is_online,
         c.status,
-        c.fee_type,
-        c.fee_amount,
         c.meeting_link,
         c.start_date,
         c.end_date,
         b.branch_name,
         u.full_name AS teacher_name,
+        EXISTS(
+            SELECT 1 FROM student_classes scx
+            WHERE scx.student_id = :sid_roster AND scx.class_id = c.id
+        ) AS in_roster,
+        (SELECT h.end_date FROM student_enrollment_history h
+         WHERE h.student_id = :sid_he AND h.class_id = c.id
+         ORDER BY h.start_date DESC LIMIT 1) AS last_end,
         GROUP_CONCAT(
             CONCAT(cs.day_of_week, ' ', TIME_FORMAT(cs.start_time, '%H:%i'), '-', TIME_FORMAT(cs.end_time, '%H:%i'))
             ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
             SEPARATOR '\n'
         ) AS session_summary
-    FROM student_classes sc
-    INNER JOIN classes c  ON sc.class_id = c.id
+    FROM (
+        SELECT class_id FROM student_classes           WHERE student_id = :sid_u1
+        UNION
+        SELECT class_id FROM student_enrollment_history WHERE student_id = :sid_u2
+    ) recs
+    INNER JOIN classes c  ON recs.class_id = c.id
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT JOIN teachers t  ON c.teacher_id = t.id
     LEFT JOIN users u     ON t.user_id = u.id
     LEFT JOIN class_sessions cs ON c.id = cs.class_id AND cs.status = 'ACTIVE'
-    WHERE sc.student_id = :student_id
     GROUP BY c.id, c.class_code, c.class_name, c.subject, c.is_online, c.status,
-             c.fee_type, c.fee_amount, c.meeting_link, c.start_date, c.end_date,
+             c.meeting_link, c.start_date, c.end_date,
              b.branch_name, u.full_name
-    ORDER BY FIELD(c.status, 'ACTIVE', 'INACTIVE'), c.class_name
+    ORDER BY in_roster DESC, FIELD(c.status, 'ACTIVE', 'INACTIVE'), c.class_name
 ");
-$classesStmt->execute(['student_id' => $studentId]);
+$classesStmt->execute([
+    'sid_roster' => $studentId,
+    'sid_he'     => $studentId,
+    'sid_u1'     => $studentId,
+    'sid_u2'     => $studentId,
+]);
 $classes = $classesStmt->fetchAll();
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
@@ -77,7 +95,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="filter-form">
                 <div>
                     <h2>Enrolled Classes</h2>
-                    <p class="muted-text">All the classes you are currently enrolled in.</p>
+                    <p class="muted-text">Your current and past classes.</p>
                 </div>
             </div>
 
@@ -91,7 +109,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Branch</th>
                         <th>Weekly Sessions</th>
                         <th>Period</th>
-                        <th>Fee</th>
                         <th>Status</th>
                         <th>Action</th>
                     </tr>
@@ -99,7 +116,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($classes)): ?>
                         <tr>
-                            <td data-label="" colspan="9">You are not enrolled in any classes yet.</td>
+                            <td data-label="" colspan="8">You have no classes yet.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -111,7 +128,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <?php if (!empty($class['is_online'])): ?>
                                     <span class="pill pill-success">Online</span>
                                 <?php endif; ?>
+                                <?php if (empty($class['in_roster'])): ?>
+                                    <span class="pill" style="background:#eceff1;color:#6b7280;">Past</span>
+                                <?php endif; ?>
                                 <?php if ($class['subject']): ?><br><small><?php echo e($class['subject']); ?></small><?php endif; ?>
+                                <?php if (empty($class['in_roster']) && !empty($class['last_end'])): ?>
+                                    <br><small class="muted-text">Left <?php echo e($class['last_end']); ?></small>
+                                <?php endif; ?>
                             </td>
                             <td data-label="Teacher"><?php echo e($class['teacher_name'] ?? '—'); ?></td>
                             <td data-label="Branch"><?php echo e($class['branch_name']); ?></td>
@@ -120,10 +143,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             </td>
                             <td data-label="Period" style="font-size:13px;">
                                 <?php echo e(class_period_label($class['start_date'] ?? null, $class['end_date'] ?? null)); ?>
-                            </td>
-                            <td data-label="Fee">
-                                RM<?php echo number_format((float)$class['fee_amount'], 2); ?><br>
-                                <small><?php echo e(fee_type_label($class['fee_type'])); ?></small>
                             </td>
                             <td data-label="Status">
                                 <span class="<?php echo $class['status'] === 'ACTIVE' ? 'pill pill-success' : 'pill pill-danger'; ?>">

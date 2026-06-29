@@ -24,7 +24,7 @@ ensure_class_session_replacements_table($pdo);
 $isTeacher = current_user_role() === ROLE_TEACHER;
 $teacherId = null;
 
-$selectedDate = $_GET['date'] ?? date('Y-m-d');
+$selectedDate = $_GET['date'] ?? app_today();
 
 function classColor($classId)
 {
@@ -68,7 +68,7 @@ function renderClassCard(array $session, string $selectedDate, array $attCounts,
     $cancelReason = $cancelled[$session['class_session_id'] . '|' . $session['session_date']] ?? null;
 
     $isNow = false;
-    if ($isSelectedToday && $session['session_date'] === date('Y-m-d')) {
+    if ($isSelectedToday && $session['session_date'] === app_today()) {
         $st = strtotime($session['session_date'] . ' ' . $session['start_time']);
         $en = strtotime($session['session_date'] . ' ' . $session['end_time']);
         $isNow = ($nowTs >= $st && $nowTs <= $en);
@@ -173,13 +173,14 @@ if ($selectedBranch) {
         $stmt = $pdo->prepare("
             SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
                    c.id AS class_id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code,
-                   u.full_name AS teacher_name, COUNT(sc.student_id) AS student_count
+                   u.full_name AS teacher_name, COUNT(sct.id) AS student_count
             FROM class_sessions cs
             INNER JOIN classes c ON cs.class_id = c.id
             INNER JOIN branches b ON c.branch_id = b.id
             LEFT JOIN teachers t ON c.teacher_id = t.id
             LEFT JOIN users u ON t.user_id = u.id
             LEFT JOIN student_classes sc ON c.id = sc.class_id
+            LEFT JOIN students sct ON sc.student_id = sct.id AND sct.status = 'ACTIVE'
             WHERE c.teacher_id = :teacher_id AND c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
             GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code, u.full_name
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
@@ -189,13 +190,14 @@ if ($selectedBranch) {
         $stmt = $pdo->prepare("
             SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
                    c.id AS class_id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code,
-                   u.full_name AS teacher_name, COUNT(sc.student_id) AS student_count
+                   u.full_name AS teacher_name, COUNT(sct.id) AS student_count
             FROM class_sessions cs
             INNER JOIN classes c ON cs.class_id = c.id
             INNER JOIN branches b ON c.branch_id = b.id
             LEFT JOIN teachers t ON c.teacher_id = t.id
             LEFT JOIN users u ON t.user_id = u.id
             LEFT JOIN student_classes sc ON c.id = sc.class_id
+            LEFT JOIN students sct ON sc.student_id = sct.id AND sct.status = 'ACTIVE'
             WHERE c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
             GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code, u.full_name
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
@@ -281,8 +283,8 @@ $replacements = $replStmt->fetchAll();
 $selectedDayKey   = strtoupper(date('l', strtotime($selectedDate)));
 $panelSessions    = $sessionsByDay[$selectedDayKey] ?? [];
 $selectedDateLabel = date('l, j M Y', strtotime($selectedDate));
-$isSelectedToday  = ($selectedDate === date('Y-m-d'));
-$nowTs            = time();
+$isSelectedToday  = ($selectedDate === app_today());
+$nowTs            = app_now();
 
 // Other days (everything except the selected day) for the catch-up accordion.
 $otherDays = [];
@@ -292,8 +294,8 @@ foreach ($days as $dayKey => $dayLabel) {
     }
 }
 
-$todayStr     = date('Y-m-d');
-$yesterdayStr = date('Y-m-d', strtotime('-1 day'));
+$todayStr     = app_today();
+$yesterdayStr = date('Y-m-d', strtotime('-1 day', app_now()));
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>

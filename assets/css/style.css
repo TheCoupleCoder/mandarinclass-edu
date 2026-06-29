@@ -2034,6 +2034,7 @@ body.ui-contrast .muted-text { color: #333 !important; }
 .teacher-card:hover { transform: translateY(-4px); box-shadow: var(--shadow-md); text-decoration: none; color: inherit; }
 .teacher-card .avatar, .teacher-card .avatar-placeholder { display: block; margin: 0 auto 14px; }
 .teacher-card .t-name { font-size: 19px; font-weight: 700; color: var(--text-main); font-family: 'Playfair Display', serif; }
+.teacher-card .t-video-badge { display: inline-block; vertical-align: middle; margin-left: 6px; background: rgba(139,69,30,.10); border: 1px solid rgba(139,69,30,.20); color: #6e3415; border-radius: 999px; padding: 2px 9px; font-size: 11px; font-weight: 600; font-family: 'Inter', system-ui, sans-serif; letter-spacing: .2px; white-space: nowrap; }
 .teacher-card .t-spec { color: var(--primary); font-weight: 600; margin: 4px 0; }
 .teacher-card .t-meta { color: var(--text-muted); font-size: 14px; }
 .teacher-card { display: flex; flex-direction: column; }

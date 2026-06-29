@@ -25,6 +25,15 @@ if (isset($_GET['shuffle']) || !isset($_SESSION['teacher_shuffle_seed'])) {
 }
 $seed = $_SESSION['teacher_shuffle_seed'];
 
+// Intro-video columns are feature-gated and may be auto-created at runtime;
+// ensure they exist before selecting them so the query never errors.
+$videoFeatureOn = teacher_videos_enabled();
+if ($videoFeatureOn) {
+    ensure_teacher_video_columns($pdo); // DDL — so intro_video_* are present in t.*
+}
+$videoSelect  = $videoFeatureOn ? ", t.intro_video_url, t.intro_video_file" : "";
+$videoGroupBy = $videoFeatureOn ? ", t.intro_video_url, t.intro_video_file" : "";
+
 // Fetch all active teachers (with optional branch filter)
 $fetchSql = "
     SELECT
@@ -36,6 +45,7 @@ $fetchSql = "
         u.full_name,
         ua.filename AS avatar_file,
         GROUP_CONCAT(DISTINCT b.branch_name ORDER BY b.branch_name SEPARATOR ', ') AS branches
+        {$videoSelect}
     FROM teachers t
     INNER JOIN users u ON t.user_id = u.id
     LEFT JOIN user_avatars ua ON ua.user_id = u.id
@@ -51,7 +61,7 @@ if ($branchFilter > 0) {
     )";
     $fetchParams['branch_id'] = $branchFilter;
 }
-$fetchSql .= " GROUP BY t.id, t.specialization, t.years_of_experience, t.qualifications, t.biography, u.full_name, ua.filename";
+$fetchSql .= " GROUP BY t.id, t.specialization, t.years_of_experience, t.qualifications, t.biography, u.full_name, ua.filename{$videoGroupBy}";
 
 $fetchStmt = $pdo->prepare($fetchSql);
 $fetchStmt->execute($fetchParams);
@@ -151,10 +161,23 @@ function truncate(string $text, int $max = 110): string {
 
         <div class="teacher-grid">
             <?php foreach ($teachers as $t): ?>
-                <?php $online = array_slice($onlineByTeacher[(int)$t['id']] ?? [], 0, 3); ?>
+                <?php
+                $online = array_slice($onlineByTeacher[(int)$t['id']] ?? [], 0, 3);
+                // Show a badge when the teacher has a playable intro video: a valid
+                // YouTube/Vimeo embed link, or an uploaded file. Feature-gated.
+                $hasVideo = $videoFeatureOn && (
+                    teacher_video_url_is_valid($t['intro_video_url'] ?? null)
+                    || !empty($t['intro_video_file'])
+                );
+                ?>
                 <div class="teacher-card">
                     <?php echo render_avatar($t['avatar_file'], $t['full_name'], 'avatar-lg'); ?>
-                    <div class="t-name"><?php echo e($t['full_name']); ?></div>
+                    <div class="t-name">
+                        <?php echo e($t['full_name']); ?>
+                        <?php if ($hasVideo): ?>
+                            <span class="t-video-badge" title="Has an introduction video">▶ Intro</span>
+                        <?php endif; ?>
+                    </div>
                     <?php if ($t['specialization']): ?>
                         <div class="t-spec"><?php echo e($t['specialization']); ?></div>
                     <?php endif; ?>

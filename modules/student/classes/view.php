@@ -14,7 +14,8 @@ require_once __DIR__ . '/../../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
-ensure_online_class_columns($pdo); // DDL — outside any transaction
+ensure_online_class_columns($pdo);     // DDL — outside any transaction
+ensure_enrollment_history_table($pdo); // so past (removed) enrollments stay viewable
 
 $studentStmt = $pdo->prepare("SELECT id FROM students WHERE user_id = :user_id LIMIT 1");
 $studentStmt->execute(['user_id' => $_SESSION['user_id']]);
@@ -27,18 +28,28 @@ $studentId = $student['id'];
 
 $classId = (int)($_GET['id'] ?? 0);
 
-// Only a class the student is actually enrolled in.
+// A class the student is currently rostered in OR has any enrollment history for,
+// so past (removed) classes shown in "My Classes" remain viewable.
 $classStmt = $pdo->prepare("
     SELECT c.*, b.branch_name, u.full_name AS teacher_name
-    FROM student_classes sc
-    INNER JOIN classes c  ON sc.class_id = c.id
+    FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT JOIN teachers t  ON c.teacher_id = t.id
     LEFT JOIN users u     ON t.user_id = u.id
-    WHERE sc.student_id = :student_id AND sc.class_id = :class_id
+    WHERE c.id = :class_id
+      AND (
+          EXISTS(SELECT 1 FROM student_classes sc
+                 WHERE sc.student_id = :sid_roster AND sc.class_id = c.id)
+          OR EXISTS(SELECT 1 FROM student_enrollment_history h
+                    WHERE h.student_id = :sid_hist AND h.class_id = c.id)
+      )
     LIMIT 1
 ");
-$classStmt->execute(['student_id' => $studentId, 'class_id' => $classId]);
+$classStmt->execute([
+    'class_id'   => $classId,
+    'sid_roster' => $studentId,
+    'sid_hist'   => $studentId,
+]);
 $class = $classStmt->fetch();
 
 if (!$class) {
@@ -107,11 +118,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <p><strong>Period:</strong> <?php echo e(class_period_label($class['start_date'] ?? null, $class['end_date'] ?? null)); ?></p>
                 </div>
                 <div>
-                    <p><strong>Fee Type:</strong> <?php echo e(fee_type_label($class['fee_type'])); ?></p>
-                    <p><strong>Fee Amount:</strong> RM<?php echo number_format((float)$class['fee_amount'], 2); ?></p>
-                    <?php if ($isOnline): ?>
-                        <p><strong>Format:</strong> Online class</p>
-                    <?php endif; ?>
+                    <p><strong>Format:</strong> <?php echo $isOnline ? 'Online class' : 'In-person class'; ?></p>
                 </div>
             </div>
         </div>
