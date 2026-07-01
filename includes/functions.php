@@ -1345,6 +1345,38 @@ function ensure_teacher_video_columns(PDO $pdo): void
     }
 }
 
+/** Adds the optional city/state address columns to `users` if missing. Idempotent. */
+function ensure_user_address_columns(PDO $pdo): void
+{
+    $cols = $pdo->query("
+        SELECT LOWER(COLUMN_NAME) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users'
+    ")->fetchAll(PDO::FETCH_COLUMN);
+
+    $add = [];
+    if (!in_array('city', $cols, true))  $add[] = "ADD COLUMN city VARCHAR(100) NULL AFTER address4";
+    if (!in_array('state', $cols, true)) $add[] = "ADD COLUMN state VARCHAR(100) NULL AFTER city";
+    if ($add) {
+        $pdo->exec("ALTER TABLE users " . implode(', ', $add));
+    }
+}
+
+/** Adds the optional city/state address columns to `branches` if missing. Idempotent. */
+function ensure_branch_address_columns(PDO $pdo): void
+{
+    $cols = $pdo->query("
+        SELECT LOWER(COLUMN_NAME) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'branches'
+    ")->fetchAll(PDO::FETCH_COLUMN);
+
+    $add = [];
+    if (!in_array('city', $cols, true))  $add[] = "ADD COLUMN city VARCHAR(100) NULL AFTER address4";
+    if (!in_array('state', $cols, true)) $add[] = "ADD COLUMN state VARCHAR(100) NULL AFTER city";
+    if ($add) {
+        $pdo->exec("ALTER TABLE branches " . implode(', ', $add));
+    }
+}
+
 /** Absolute filesystem path to the teacher intro-video upload directory. */
 function teacher_video_fs_dir(): string
 {
@@ -1573,6 +1605,547 @@ function get_enrollment_history(PDO $pdo, int $studentId): array
         return $stmt->fetchAll();
     } catch (Exception $e) {
         return [];
+    }
+}
+
+/**
+ * Enrolled students who were never marked for a session that has already occurred.
+ *
+ * The attendance table stores ONLY what was marked (unmarked = no row), so a
+ * record-keeping gap is invisible on its own. This rebuilds the "expected"
+ * attendance grid from each active class's weekly schedule and run period,
+ * expands every session into its real calendar dates, then for each date keeps
+ * the students whose enrolment span covers that exact date. Because a temporary
+ * deactivation closes the enrolment period and a rejoin opens a fresh one, the
+ * in-between gap belongs to no period and is correctly NOT expected. "Not held"
+ * (cancelled / holiday) dates are skipped, and only sessions on or before today
+ * are considered (a future session can't be "missing").
+ *
+ * Scheduled replacement / makeup classes ARE covered too: each runs on its own
+ * one-off date and may use a DIFFERENT time than the weekly session, so the
+ * returned row carries the replacement's own date and start/end time (never the
+ * original session's time). A makeup's attendance is stored against the original
+ * session id on the replacement date, which is the key checked here. (The original
+ * cancelled date is skipped by the "not held" rule, so there's no double count.)
+ *
+ * The Branch filter is honoured; there is no status filter (a gap has no status).
+ *
+ * @return array<int,array{session_date:string,student_id:int,student_code:string,
+ *   full_name:string,class_id:int,class_code:string,class_name:string,
+ *   branch_id:int,branch_name:string,class_session_id:int,day_of_week:string,
+ *   start_time:string,end_time:string,is_replacement:bool}> newest gaps first.
+ */
+function get_missing_attendance(PDO $pdo, string $startDate, string $endDate, ?int $branchId = null): array
+{
+    ensure_enrollment_history_table($pdo);
+    ensure_class_session_cancellations_table($pdo);
+    ensure_class_session_replacements_table($pdo);
+
+    // A session can only be "missing" once it has actually taken place.
+    $cutoff = min($endDate, app_today());
+    if ($startDate > $cutoff) {
+        return [];
+    }
+
+    $dayMap = [
+        'MONDAY' => 1, 'TUESDAY' => 2, 'WEDNESDAY' => 3, 'THURSDAY' => 4,
+        'FRIDAY' => 5, 'SATURDAY' => 6, 'SUNDAY' => 7,
+    ];
+    $dayName = array_flip($dayMap); // 1 => 'MONDAY', … (for labelling replacement dates)
+
+    // 1. Weekly sessions of active classes whose run period overlaps the window.
+    $sessSql = "
+        SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
+               c.id AS class_id, c.class_code, c.class_name, c.start_date, c.end_date,
+               b.id AS branch_id, b.branch_name
+        FROM class_sessions cs
+        INNER JOIN classes  c ON cs.class_id  = c.id
+        INNER JOIN branches b ON c.branch_id = b.id
+        WHERE c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
+          AND (c.start_date IS NULL OR c.start_date <= :cutoff)
+          AND (c.end_date   IS NULL OR c.end_date   >= :start_date)
+    ";
+    $sessParams = ['cutoff' => $cutoff, 'start_date' => $startDate];
+    if ($branchId !== null) {
+        $sessSql .= " AND b.id = :branch_id ";
+        $sessParams['branch_id'] = $branchId;
+    }
+    $sessStmt = $pdo->prepare($sessSql);
+    $sessStmt->execute($sessParams);
+    $sessions = $sessStmt->fetchAll();
+
+    // 2. Scheduled replacement / makeup classes landing inside the window. These run
+    //    on a one-off date with their OWN time; attendance is stored against the
+    //    original session id on the replacement date.
+    $replSql = "
+        SELECT r.original_class_session_id AS class_session_id,
+               r.replacement_date, r.start_time, r.end_time,
+               c.id AS class_id, c.class_code, c.class_name,
+               b.id AS branch_id, b.branch_name
+        FROM class_session_replacements r
+        INNER JOIN classes  c ON r.class_id   = c.id
+        INNER JOIN branches b ON c.branch_id = b.id
+        WHERE c.status = 'ACTIVE'
+          AND r.replacement_date BETWEEN :start_date AND :cutoff
+    ";
+    $replParams = ['start_date' => $startDate, 'cutoff' => $cutoff];
+    if ($branchId !== null) {
+        $replSql .= " AND b.id = :branch_id ";
+        $replParams['branch_id'] = $branchId;
+    }
+    $replStmt = $pdo->prepare($replSql);
+    $replStmt->execute($replParams);
+    $replacements = $replStmt->fetchAll();
+
+    if (!$sessions && !$replacements) {
+        return [];
+    }
+
+    // Enrolment spans for every class referenced by either pass (a student may
+    // have several spans per class — disable/rejoin leaves a closed + an open one).
+    $classIdSet = [];
+    foreach ($sessions as $s)     { $classIdSet[(int)$s['class_id']] = true; }
+    foreach ($replacements as $r) { $classIdSet[(int)$r['class_id']] = true; }
+    $classIds = array_keys($classIdSet);
+    $inClause = implode(',', array_fill(0, count($classIds), '?'));
+
+    // 3. Enrolment spans for those classes (a student may have several).
+    $enrollStmt = $pdo->prepare("
+        SELECT h.student_id, h.class_id, h.start_date, h.end_date,
+               s.student_code, u.full_name
+        FROM student_enrollment_history h
+        INNER JOIN students s ON h.student_id = s.id
+        INNER JOIN users    u ON s.user_id    = u.id
+        WHERE h.class_id IN ($inClause)
+    ");
+    $enrollStmt->execute($classIds);
+    $enrollByClass = [];
+    foreach ($enrollStmt->fetchAll() as $e) {
+        $enrollByClass[(int)$e['class_id']][] = $e;
+    }
+
+    // 4. "Not held" dates, keyed sessionId|date.
+    $cancelStmt = $pdo->prepare("
+        SELECT class_session_id, session_date
+        FROM class_session_cancellations
+        WHERE session_date BETWEEN :start_date AND :cutoff
+    ");
+    $cancelStmt->execute(['start_date' => $startDate, 'cutoff' => $cutoff]);
+    $cancelled = [];
+    foreach ($cancelStmt->fetchAll() as $c) {
+        $cancelled[$c['class_session_id'] . '|' . $c['session_date']] = true;
+    }
+
+    // 5. Attendance rows that DO exist, keyed studentId|sessionId|date. A makeup's
+    //    attendance lives on the original session id, so this covers both passes.
+    $attStmt = $pdo->prepare("
+        SELECT student_id, class_session_id, attendance_date
+        FROM attendance
+        WHERE attendance_date BETWEEN :start_date AND :cutoff
+    ");
+    $attStmt->execute(['start_date' => $startDate, 'cutoff' => $cutoff]);
+    $marked = [];
+    foreach ($attStmt->fetchAll() as $a) {
+        $marked[$a['student_id'] . '|' . $a['class_session_id'] . '|' . $a['attendance_date']] = true;
+    }
+
+    // 6. Collect the gaps. $addGap records a (student, session, date) once, skipping
+    //    any that already have an attendance row.
+    $missing = [];
+    $seen    = [];
+    $addGap = static function (array $row) use (&$missing, &$seen, $marked): void {
+        $key = $row['student_id'] . '|' . $row['class_session_id'] . '|' . $row['session_date'];
+        if (isset($seen[$key]) || !empty($marked[$key])) {
+            return;
+        }
+        $seen[$key] = true;
+        $missing[]  = $row;
+    };
+
+    // 6a. Weekly grid — walk each session's real calendar dates.
+    $oneDay = new DateInterval('P1D');
+    foreach ($sessions as $sess) {
+        $targetDow = $dayMap[$sess['day_of_week']] ?? null;
+        if ($targetDow === null) {
+            continue;
+        }
+        $enrolls = $enrollByClass[(int)$sess['class_id']] ?? [];
+        if (!$enrolls) {
+            continue;
+        }
+
+        // Scan window = report range ∩ class run period ∩ today.
+        $from = $startDate;
+        if (!empty($sess['start_date']) && $sess['start_date'] > $from) {
+            $from = $sess['start_date'];
+        }
+        $to = $cutoff;
+        if (!empty($sess['end_date']) && $sess['end_date'] < $to) {
+            $to = $sess['end_date'];
+        }
+        if ($from > $to) {
+            continue;
+        }
+
+        $sid    = $sess['class_session_id'];
+        $cursor = new DateTime($from);
+        $stop   = new DateTime($to);
+        while ($cursor <= $stop) {
+            if ((int)$cursor->format('N') === $targetDow) {
+                $date = $cursor->format('Y-m-d');
+                if (empty($cancelled[$sid . '|' . $date])) {
+                    foreach ($enrolls as $e) {
+                        // Was the student inside an enrolment span on this exact date?
+                        if ($e['start_date'] <= $date
+                            && ($e['end_date'] === null || $date <= $e['end_date'])) {
+                            $addGap([
+                                'session_date'     => $date,
+                                'student_id'       => (int)$e['student_id'],
+                                'student_code'     => $e['student_code'],
+                                'full_name'        => $e['full_name'],
+                                'class_id'         => (int)$sess['class_id'],
+                                'class_code'       => $sess['class_code'],
+                                'class_name'       => $sess['class_name'],
+                                'branch_id'        => (int)$sess['branch_id'],
+                                'branch_name'      => $sess['branch_name'],
+                                'class_session_id' => (int)$sid,
+                                'day_of_week'      => $sess['day_of_week'],
+                                'start_time'       => $sess['start_time'],
+                                'end_time'         => $sess['end_time'],
+                                'is_replacement'   => false,
+                            ]);
+                        }
+                    }
+                }
+            }
+            $cursor->add($oneDay);
+        }
+    }
+
+    // 6b. Replacement / makeup classes — one-off date, the replacement's OWN time
+    //     (never the original session's), attendance keyed to the original session id.
+    foreach ($replacements as $repl) {
+        $date    = $repl['replacement_date'];
+        $sid     = (int)$repl['class_session_id'];
+        $enrolls = $enrollByClass[(int)$repl['class_id']] ?? [];
+        foreach ($enrolls as $e) {
+            if ($e['start_date'] <= $date
+                && ($e['end_date'] === null || $date <= $e['end_date'])) {
+                $addGap([
+                    'session_date'     => $date,
+                    'student_id'       => (int)$e['student_id'],
+                    'student_code'     => $e['student_code'],
+                    'full_name'        => $e['full_name'],
+                    'class_id'         => (int)$repl['class_id'],
+                    'class_code'       => $repl['class_code'],
+                    'class_name'       => $repl['class_name'],
+                    'branch_id'        => (int)$repl['branch_id'],
+                    'branch_name'      => $repl['branch_name'],
+                    'class_session_id' => $sid,
+                    'day_of_week'      => $dayName[(int)(new DateTime($date))->format('N')] ?? '',
+                    'start_time'       => $repl['start_time'], // replacement's own time
+                    'end_time'         => $repl['end_time'],
+                    'is_replacement'   => true,
+                ]);
+            }
+        }
+    }
+
+    // Newest gaps first, then branch / class / student for stable grouping.
+    usort($missing, static function ($a, $b) {
+        return ($b['session_date'] <=> $a['session_date'])
+            ?: ($a['branch_name'] <=> $b['branch_name'])
+            ?: ($a['class_name']  <=> $b['class_name'])
+            ?: ($a['full_name']   <=> $b['full_name']);
+    });
+
+    return $missing;
+}
+
+/**
+ * Builds a "class register" matrix for ONE weekly session over a date range:
+ * students (rows) × session dates (columns), each cell carrying the recorded
+ * attendance status (or null = unmarked). Columns are the session's real calendar
+ * dates in range, plus any date that actually has an attendance row or a scheduled
+ * makeup (so nothing recorded is ever hidden), capped at today. Each column is
+ * flagged "not held" (cancelled) and/or replacement — a replacement carries its
+ * OWN time — and every cell knows whether the student was enrolled on that date,
+ * so a genuine unmarked gap is distinguishable from "not enrolled yet".
+ *
+ * @return array{
+ *   students: array<int,array{id:int,full_name:string,student_code:string,status:string}>,
+ *   dates: array<int,array{date:string,is_cancelled:bool,cancel_reason:?string,is_replacement:bool,start_time:?string,end_time:?string}>,
+ *   cells: array<int,array<string,array{status:string,remarks:string}>>,
+ *   enrolled: array<int,array<string,bool>>
+ * }
+ */
+function get_class_session_register(PDO $pdo, int $classSessionId, string $startDate, string $endDate, bool $capToday = true, bool $boundToPeriod = true): array
+{
+    ensure_enrollment_history_table($pdo);
+    ensure_class_session_cancellations_table($pdo);
+    ensure_class_session_replacements_table($pdo);
+
+    $empty = ['students' => [], 'dates' => [], 'cells' => [], 'enrolled' => []];
+
+    $sessStmt = $pdo->prepare("
+        SELECT cs.day_of_week, cs.start_time, cs.end_time,
+               c.id AS class_id, c.start_date, c.end_date
+        FROM class_sessions cs
+        INNER JOIN classes c ON cs.class_id = c.id
+        WHERE cs.id = :sid
+        LIMIT 1
+    ");
+    $sessStmt->execute(['sid' => $classSessionId]);
+    $sess = $sessStmt->fetch();
+    if (!$sess) {
+        return $empty;
+    }
+
+    // By default a session can't be "missing/markable" in the future, so columns cap
+    // at today; taking screens pass $capToday=false to show upcoming sessions too.
+    $cap     = $capToday ? min($endDate, app_today()) : $endDate;
+    $classId = (int)$sess['class_id'];
+
+    $dayMap = [
+        'MONDAY' => 1, 'TUESDAY' => 2, 'WEDNESDAY' => 3, 'THURSDAY' => 4,
+        'FRIDAY' => 5, 'SATURDAY' => 6, 'SUNDAY' => 7,
+    ];
+    $targetDow = $dayMap[$sess['day_of_week']] ?? null;
+
+    // Columns: regular weekday occurrences within range (optionally clamped to the
+    // class period and to today).
+    $colSet = [];
+    if ($targetDow !== null) {
+        $from = $startDate;
+        if ($boundToPeriod && !empty($sess['start_date']) && $sess['start_date'] > $from) $from = $sess['start_date'];
+        $to = $cap;
+        if ($boundToPeriod && !empty($sess['end_date']) && $sess['end_date'] < $to) $to = $sess['end_date'];
+        if ($from <= $to) {
+            $cursor = new DateTime($from);
+            $stop   = new DateTime($to);
+            $oneDay = new DateInterval('P1D');
+            while ($cursor <= $stop) {
+                if ((int)$cursor->format('N') === $targetDow) {
+                    $colSet[$cursor->format('Y-m-d')] = true;
+                }
+                $cursor->add($oneDay);
+            }
+        }
+    }
+
+    // "Not held" dates for this session.
+    $cancelStmt = $pdo->prepare("
+        SELECT session_date, reason
+        FROM class_session_cancellations
+        WHERE class_session_id = :sid AND session_date BETWEEN :s AND :e
+    ");
+    $cancelStmt->execute(['sid' => $classSessionId, 's' => $startDate, 'e' => $cap]);
+    $cancelMap = [];
+    foreach ($cancelStmt->fetchAll() as $r) {
+        $cancelMap[$r['session_date']] = $r['reason'];
+    }
+
+    // Replacement / makeup dates (attendance for these is stored on this session id).
+    $replStmt = $pdo->prepare("
+        SELECT replacement_date, start_time, end_time
+        FROM class_session_replacements
+        WHERE original_class_session_id = :sid AND replacement_date BETWEEN :s AND :e
+    ");
+    $replStmt->execute(['sid' => $classSessionId, 's' => $startDate, 'e' => $cap]);
+    $replMap = [];
+    foreach ($replStmt->fetchAll() as $r) {
+        $replMap[$r['replacement_date']] = $r;
+        $colSet[$r['replacement_date']] = true;
+    }
+
+    // Recorded attendance for this session.
+    $attStmt = $pdo->prepare("
+        SELECT student_id, attendance_date, status, remarks
+        FROM attendance
+        WHERE class_session_id = :sid AND attendance_date BETWEEN :s AND :e
+    ");
+    $attStmt->execute(['sid' => $classSessionId, 's' => $startDate, 'e' => $cap]);
+    $cells = [];
+    $withAtt = [];
+    foreach ($attStmt->fetchAll() as $r) {
+        $cells[(int)$r['student_id']][$r['attendance_date']] = [
+            'status'  => $r['status'],
+            'remarks' => (string)$r['remarks'],
+        ];
+        $colSet[$r['attendance_date']] = true;
+        $withAtt[(int)$r['student_id']] = true;
+    }
+
+    // Sorted, annotated columns.
+    $colDates = array_keys($colSet);
+    sort($colDates);
+    $dates = [];
+    foreach ($colDates as $d) {
+        $dates[] = [
+            'date'           => $d,
+            'is_cancelled'   => isset($cancelMap[$d]),
+            'cancel_reason'  => $cancelMap[$d] ?? null,
+            'is_replacement' => isset($replMap[$d]),
+            'start_time'     => $replMap[$d]['start_time'] ?? $sess['start_time'],
+            'end_time'       => $replMap[$d]['end_time'] ?? $sess['end_time'],
+        ];
+    }
+
+    // Enrolment spans for the class (rows + per-cell enrolled-on-date).
+    $enrollStmt = $pdo->prepare("
+        SELECT h.student_id, h.start_date, h.end_date, s.student_code, s.status, u.full_name
+        FROM student_enrollment_history h
+        INNER JOIN students s ON h.student_id = s.id
+        INNER JOIN users    u ON s.user_id    = u.id
+        WHERE h.class_id = :cid
+    ");
+    $enrollStmt->execute(['cid' => $classId]);
+    $spans = [];
+    $meta  = [];
+    foreach ($enrollStmt->fetchAll() as $r) {
+        $sid = (int)$r['student_id'];
+        $spans[$sid][] = ['start' => $r['start_date'], 'end' => $r['end_date']];
+        $meta[$sid] = ['full_name' => $r['full_name'], 'student_code' => $r['student_code'], 'status' => $r['status']];
+    }
+
+    // Pull in anyone with attendance but no enrolment-history row (data safety).
+    $orphans = array_diff(array_keys($withAtt), array_keys($meta));
+    if ($orphans) {
+        $ph = implode(',', array_fill(0, count($orphans), '?'));
+        $oStmt = $pdo->prepare("
+            SELECT s.id, s.student_code, s.status, u.full_name
+            FROM students s INNER JOIN users u ON s.user_id = u.id
+            WHERE s.id IN ($ph)
+        ");
+        $oStmt->execute(array_values($orphans));
+        foreach ($oStmt->fetchAll() as $r) {
+            $meta[(int)$r['id']] = ['full_name' => $r['full_name'], 'student_code' => $r['student_code'], 'status' => $r['status']];
+        }
+    }
+
+    $colDateList = array_column($dates, 'date');
+    $enrolledOn  = static function (int $sid, string $d) use ($spans): bool {
+        foreach ($spans[$sid] ?? [] as $sp) {
+            if ($sp['start'] <= $d && ($sp['end'] === null || $d <= $sp['end'])) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    // Keep a student row only if they overlap the shown window (enrolled on some
+    // shown date, or have attendance in range). With no columns, show all enrolled.
+    $students = [];
+    $enrolled = [];
+    foreach ($meta as $sid => $m) {
+        $rowEnrolled = [];
+        $overlaps = false;
+        foreach ($colDateList as $d) {
+            $on = $enrolledOn($sid, $d);
+            $rowEnrolled[$d] = $on;
+            $overlaps = $overlaps || $on;
+        }
+        if (!$overlaps && empty($withAtt[$sid]) && !empty($colDateList)) {
+            continue;
+        }
+        $students[] = [
+            'id'           => $sid,
+            'full_name'    => $m['full_name'],
+            'student_code' => $m['student_code'],
+            'status'       => $m['status'],
+        ];
+        $enrolled[$sid] = $rowEnrolled;
+    }
+
+    usort($students, static fn($a, $b) => strcasecmp($a['full_name'], $b['full_name']));
+
+    return ['students' => $students, 'dates' => $dates, 'cells' => $cells, 'enrolled' => $enrolled];
+}
+
+/**
+ * Records (or clears) ONE attendance cell — student × session × date — and reconciles
+ * the credit ledger for it. The ledger entry is keyed to the attendance row id, so
+ * PRESENT/LATE burns exactly one credit and any other status (or clearing) returns it,
+ * no matter how many times the cell changes — making this idempotent and safe to share
+ * with the take screen, which keys its deductions the same way.
+ *
+ * A $status of 'UNMARKED' deletes the attendance row and its credit entry (used by the
+ * register's inline editing to clear a cell). Editing status never touches an existing
+ * remark. Call inside a transaction. Validation (class active, date in period / not
+ * cancelled, student active & enrolled, permissions) is the CALLER's responsibility.
+ *
+ * @param array{class_id:int,class_session_id:int,level_id:int,branch_id:int} $ctx
+ */
+function save_attendance_cell(PDO $pdo, array $ctx, int $studentId, string $date, string $status): void
+{
+    $classId        = (int)$ctx['class_id'];
+    $classSessionId = (int)$ctx['class_session_id'];
+    $levelId        = (int)($ctx['level_id'] ?? 0);
+    $branchId       = (int)($ctx['branch_id'] ?? 0);
+    $canCredit      = ($levelId > 0 && $branchId > 0);
+
+    $findId = $pdo->prepare("
+        SELECT id FROM attendance
+        WHERE student_id = :s AND class_id = :c AND class_session_id = :cs AND attendance_date = :d
+        LIMIT 1
+    ");
+    $delDeduction = $pdo->prepare("
+        DELETE FROM credit_ledger
+        WHERE source_type = 'attendance' AND source_id = :sid AND reason = 'ATTENDANCE'
+    ");
+
+    // Clear the cell entirely.
+    if ($status === 'UNMARKED') {
+        $findId->execute(['s' => $studentId, 'c' => $classId, 'cs' => $classSessionId, 'd' => $date]);
+        $attId = (int)$findId->fetchColumn();
+        if ($attId > 0) {
+            if ($canCredit) {
+                $delDeduction->execute(['sid' => $attId]);
+            }
+            $pdo->prepare("DELETE FROM attendance WHERE id = :id")->execute(['id' => $attId]);
+        }
+        return;
+    }
+
+    // Upsert the status (leaving any existing remark intact).
+    $pdo->prepare("
+        INSERT INTO attendance (class_id, class_session_id, student_id, attendance_date, status, remarks)
+        VALUES (:class_id, :class_session_id, :student_id, :attendance_date, :status, '')
+        ON DUPLICATE KEY UPDATE status = VALUES(status), updated_at = CURRENT_TIMESTAMP
+    ")->execute([
+        'class_id'         => $classId,
+        'class_session_id' => $classSessionId,
+        'student_id'       => $studentId,
+        'attendance_date'  => $date,
+        'status'           => $status,
+    ]);
+
+    if (!$canCredit) {
+        return;
+    }
+
+    $findId->execute(['s' => $studentId, 'c' => $classId, 'cs' => $classSessionId, 'd' => $date]);
+    $attId = (int)$findId->fetchColumn();
+    if ($attId <= 0) {
+        return;
+    }
+
+    $check = $pdo->prepare("
+        SELECT id FROM credit_ledger
+        WHERE source_type = 'attendance' AND source_id = :sid AND reason = 'ATTENDANCE' LIMIT 1
+    ");
+    $check->execute(['sid' => $attId]);
+    $hasDeduction = (bool)$check->fetchColumn();
+    $consumes     = in_array($status, ['PRESENT', 'LATE'], true);
+
+    if ($consumes && !$hasDeduction) {
+        credit_record($pdo, $studentId, $branchId, $levelId, -1, 'ATTENDANCE', [
+            'source_type' => 'attendance',
+            'source_id'   => $attId,
+            'note'        => 'Attended ' . $date,
+        ]);
+    } elseif (!$consumes && $hasDeduction) {
+        $delDeduction->execute(['sid' => $attId]);
     }
 }
 

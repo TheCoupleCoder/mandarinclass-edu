@@ -14,6 +14,8 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_branch_address_columns($pdo); // city / state address columns
+
 $id = (int)($_GET['id'] ?? 0);
 
 $stmt = $pdo->prepare("SELECT * FROM branches WHERE id = :id LIMIT 1");
@@ -45,6 +47,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     address2 = :address2,
                     address3 = :address3,
                     address4 = :address4,
+                    city = :city,
+                    state = :state,
                     postcode = :postcode,
                     country = :country,
                     status = :status
@@ -60,6 +64,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'address2' => trim($_POST['address2'] ?? ''),
                 'address3' => trim($_POST['address3'] ?? ''),
                 'address4' => trim($_POST['address4'] ?? ''),
+                'city' => trim($_POST['city'] ?? ''),
+                'state' => trim($_POST['state'] ?? ''),
                 'postcode' => trim($_POST['postcode'] ?? ''),
                 'country' => trim($_POST['country'] ?? ''),
                 'status' => $_POST['status'],
@@ -123,6 +129,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Address 4</label>
                 <input name="address4" value="<?php echo e($branch['address4']); ?>" class="form-control">
+
+                <label>City</label>
+                <input name="city" value="<?php echo e($branch['city'] ?? ''); ?>" class="form-control">
+
+                <label>State</label>
+                <input name="state" value="<?php echo e($branch['state'] ?? ''); ?>" class="form-control">
 
                 <label>Postcode</label>
                 <input name="postcode" value="<?php echo e($branch['postcode']); ?>" class="form-control">

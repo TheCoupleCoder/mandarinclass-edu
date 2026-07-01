@@ -1,5 +1,5 @@
 <?php
-$pageTitle = 'Attendance Records';
+$pageTitle = 'Attendance';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
@@ -18,9 +18,30 @@ require_once __DIR__ . '/../../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
+ensure_credits_schema($pdo); // credit_ledger used when marking from the matrix
+
 $classSessionId = (int)($_GET['class_session_id'] ?? 0);
-$startDate      = $_GET['start_date'] ?? date('Y-m-01');
-$endDate        = $_GET['end_date']   ?? date('Y-m-d');
+
+// Date range presets:
+//   recent (default) — today's session centred, 2 sessions either side (incl. upcoming)
+//   month            — current month up to today
+//   custom           — explicit From / To
+// A single ?date= / ?makeup_date= (legacy take.php links) recentres "recent".
+$seed       = $_GET['makeup_date'] ?? ($_GET['date'] ?? '');
+$rangeParam = $_GET['range'] ?? '';
+$hasCustom  = isset($_GET['start_date']) || isset($_GET['end_date']);
+
+if ($rangeParam === 'custom' || $hasCustom) {
+    $range     = 'custom';
+    $startDate = $_GET['start_date'] ?? date('Y-m-01');
+    $endDate   = $_GET['end_date']   ?? date('Y-m-d');
+} elseif ($rangeParam === 'month') {
+    $range     = 'month';
+    $startDate = date('Y-m-01');
+    $endDate   = date('Y-m-d');
+} else {
+    $range = 'recent'; // dates computed after the session (weekday) is known
+}
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
 
@@ -35,21 +56,18 @@ if ($isTeacher) {
 
     $sessionStmt = $pdo->prepare("
         SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
-               c.id AS class_id, c.class_name, c.class_code, b.branch_name
+               c.id AS class_id, c.class_name, c.class_code, c.status AS class_status, b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
         INNER JOIN branches b ON c.branch_id = b.id
         WHERE cs.id = :class_session_id AND c.teacher_id = :teacher_id
         LIMIT 1
     ");
-    $sessionStmt->execute([
-        'class_session_id' => $classSessionId,
-        'teacher_id'       => $teacher['id'],
-    ]);
+    $sessionStmt->execute(['class_session_id' => $classSessionId, 'teacher_id' => $teacher['id']]);
 } else {
     $sessionStmt = $pdo->prepare("
         SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
-               c.id AS class_id, c.class_name, c.class_code, b.branch_name
+               c.id AS class_id, c.class_name, c.class_code, c.status AS class_status, b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
         INNER JOIN branches b ON c.branch_id = b.id
@@ -65,11 +83,20 @@ if (!$session) {
     redirect('modules/admin/attendance/index.php');
 }
 
-// Clamp dates so end is never before start
+if ($range === 'recent') {
+    $centerSeed = ($seed !== '' && strtotime($seed) !== false) ? $seed : app_today();
+    $centerOcc  = getSessionDateForSelectedWeek($centerSeed, $session['day_of_week']);
+    $startDate  = date('Y-m-d', strtotime($centerOcc . ' -14 days'));
+    $endDate    = date('Y-m-d', strtotime($centerOcc . ' +14 days'));
+}
 if ($endDate < $startDate) {
     $endDate = $startDate;
 }
 
+$classActive       = (($session['class_status'] ?? '') === 'ACTIVE');
+$canTakeAttendance = can('create', 'module_attendance');
+
+// Detailed (chronological) records for the list below the matrix.
 $recordsStmt = $pdo->prepare("
     SELECT
         a.id          AS attendance_id,
@@ -94,6 +121,32 @@ $recordsStmt->execute([
 ]);
 $records = $recordsStmt->fetchAll();
 
+// The editable matrix. capToday=false / boundToPeriod=false so the register shows
+// upcoming sessions and dates outside the nominal class period (attendance may be
+// taken there). Cells stay gated by enrolment and "not held".
+$register = get_class_session_register($pdo, $classSessionId, $startDate, $endDate, false, false);
+
+$regCell = [
+    'PRESENT' => ['P',  'reg-present'],
+    'ABSENT'  => ['A',  'reg-absent'],
+    'LATE'    => ['L',  'reg-late'],
+    'MC'      => ['MC', 'reg-mc'],
+    'HOLIDAY' => ['H',  'reg-holiday'],
+];
+$regOptions = [
+    'UNMARKED' => '·', 'PRESENT' => 'P', 'ABSENT' => 'A',
+    'LATE' => 'L', 'MC' => 'MC', 'HOLIDAY' => 'H',
+];
+
+// "Not held" occurrences in range, each with any scheduled replacement (manager below).
+$cancelledCols = [];
+foreach ($register['dates'] as $col) {
+    if (!$col['is_replacement'] && $col['is_cancelled']) {
+        $col['replacement'] = get_session_replacement($pdo, $classSessionId, $col['date']);
+        $cancelledCols[] = $col;
+    }
+}
+
 $statusColors = [
     'PRESENT' => '#166534',
     'ABSENT'  => '#991b1b',
@@ -104,12 +157,34 @@ $statusColors = [
 
 $flashSuccess = isset($_GET['deleted']) ? 'Attendance record deleted.' : '';
 
+$presetUrl = static function (string $r) use ($classSessionId): string {
+    return BASE_URL . '/modules/admin/attendance/view.php?class_session_id=' . (int)$classSessionId . '&range=' . $r;
+};
+
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
+<style>
+    .att-presets { display:flex; gap:8px; flex-wrap:wrap; align-items:flex-end; margin-bottom:18px; }
+    .att-presets .pchip { padding:9px 15px; border:1px solid var(--border); border-radius:8px;
+                          background:var(--card-bg); color:var(--text-body); font-weight:600; font-size:14px; }
+    .att-presets .pchip.active { background:var(--primary); color:#fff; border-color:var(--primary); }
+    .att-presets form { display:flex; gap:8px; align-items:flex-end; flex-wrap:wrap; }
+
+    @media (max-width:768px) {
+        /* Recent / This month stay side by side; the custom From–To form goes full width. */
+        .att-presets .pchip { flex:1 1 auto; text-align:center; }
+        .att-presets form { flex:1 1 100%; }
+        .att-presets form > div { flex:1 1 0; min-width:0; }
+        .att-presets form .filter-input { width:100%; }
+        .att-presets form .self-end { flex:1 1 100%; }
+        .att-presets form .self-end .pchip { width:100%; }
+    }
+</style>
+
 <main class="main-content">
     <div class="topbar">
-        <h1>Attendance Records</h1>
+        <h1>Attendance</h1>
         <div class="user-info">
             <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">← Back to Board</a>
         </div>
@@ -120,38 +195,131 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <?php if ($flashSuccess): ?>
             <div class="alert-success"><?php echo e($flashSuccess); ?></div>
         <?php endif; ?>
+        <?php if (isset($_GET['repl_error'])): ?>
+            <div class="alert-error">Please provide a valid replacement date and a start time earlier than the end time.</div>
+        <?php endif; ?>
 
         <div class="content-card">
-            <div class="page-title-row">
-                <div>
-                    <h2><?php echo e($session['class_name']); ?></h2>
-                    <p class="muted-text">
-                        <?php echo e($session['class_code']); ?>
-                        &nbsp;·&nbsp; <?php echo e($session['branch_name']); ?>
-                        &nbsp;·&nbsp; <?php echo e($session['day_of_week']); ?>
-                        <?php echo e(substr($session['start_time'], 0, 5)); ?>–<?php echo e(substr($session['end_time'], 0, 5)); ?>
-                    </p>
+            <h2><?php echo e($session['class_name']); ?></h2>
+            <p class="muted-text">
+                <?php echo e($session['class_code']); ?> &nbsp;·&nbsp;
+                <?php echo e($session['branch_name']); ?> &nbsp;·&nbsp;
+                <?php echo e(ucfirst(strtolower($session['day_of_week']))); ?>
+                <?php echo e(substr($session['start_time'], 0, 5)); ?>–<?php echo e(substr($session['end_time'], 0, 5)); ?>
+            </p>
+
+            <?php if (!$classActive): ?>
+                <div class="alert-error">
+                    This class is <strong>inactive</strong>. Re-activate it from
+                    <a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php">Classes</a> to take attendance.
                 </div>
-                <a href="take.php?class_session_id=<?php echo e($classSessionId); ?>&date=<?php echo e($endDate); ?>" class="primary-btn">
-                    Take / Edit Attendance
-                </a>
+            <?php endif; ?>
+
+            <div class="att-presets">
+                <a class="pchip <?php echo $range === 'recent' ? 'active' : ''; ?>" href="<?php echo $presetUrl('recent'); ?>">Recent</a>
+                <a class="pchip <?php echo $range === 'month' ? 'active' : ''; ?>" href="<?php echo $presetUrl('month'); ?>">This month</a>
+                <form method="get">
+                    <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                    <input type="hidden" name="range" value="custom">
+                    <div>
+                        <label>From</label>
+                        <input type="date" name="start_date" value="<?php echo e($startDate); ?>" class="filter-input">
+                    </div>
+                    <div>
+                        <label>To</label>
+                        <input type="date" name="end_date" value="<?php echo e($endDate); ?>" class="filter-input">
+                    </div>
+                    <div class="self-end">
+                        <button type="submit" class="pchip <?php echo $range === 'custom' ? 'active' : ''; ?>">Custom range</button>
+                    </div>
+                </form>
             </div>
 
-            <form method="get" class="filter-form">
-                <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
-                <div>
-                    <label>From</label>
-                    <input type="date" name="start_date" value="<?php echo e($startDate); ?>" class="filter-input">
-                </div>
-                <div>
-                    <label>To</label>
-                    <input type="date" name="end_date" value="<?php echo e($endDate); ?>" class="filter-input">
-                </div>
-                <div class="self-end">
-                    <button type="submit" class="btn-dark">View</button>
-                </div>
-            </form>
+            <h3 style="margin:4px 0 8px;">Register</h3>
+            <?php require __DIR__ . '/../../../includes/partials/attendance_register.php'; ?>
 
+            <?php if ($canTakeAttendance): ?>
+                <div style="margin-top:6px;padding-top:16px;border-top:1px solid var(--border-light);">
+                    <h3 style="margin:0 0 4px;">Sessions not held / replacements</h3>
+                    <p class="muted-text" style="margin:0 0 12px;">Mark a date the class didn't run, then optionally schedule a makeup.</p>
+
+                    <?php if (!$classActive): ?>
+                        <p class="muted-text">Class is inactive — session management is disabled.</p>
+                    <?php else: ?>
+                        <form method="post" action="cancel-session.php"
+                              onsubmit="return confirm('Mark this class as NOT held on the chosen date? Any attendance recorded for that date will be cleared.');">
+                            <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                            <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                            <input type="hidden" name="action" value="cancel">
+                            <label style="font-weight:600;">Class didn't run on a date?</label>
+                            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;">
+                                <input type="date" name="attendance_date" required class="filter-input" value="<?php echo e($endDate); ?>">
+                                <select name="reason" class="filter-input">
+                                    <option value="CANCELLED">Class Cancelled</option>
+                                    <option value="HOLIDAY">Public Holiday</option>
+                                    <option value="OTHER">Other</option>
+                                </select>
+                                <input name="note" placeholder="Note (optional)" maxlength="255" class="form-control" style="min-width:120px;">
+                                <button type="submit" class="btn-dark">Mark as not held</button>
+                            </div>
+                        </form>
+
+                        <?php if (!empty($cancelledCols)): ?>
+                            <div style="margin-top:18px;">
+                                <label style="font-weight:600;">Marked “not held” in this range</label>
+                                <?php foreach ($cancelledCols as $col): $repl = $col['replacement']; ?>
+                                    <div style="border:1px solid var(--border-light);border-radius:10px;padding:12px;margin-top:10px;">
+                                        <div>
+                                            <strong><?php echo e(date('D, j M Y', strtotime($col['date']))); ?></strong>
+                                            — <?php echo e(session_cancellation_label($col['cancel_reason'])); ?>
+                                            <form method="post" action="cancel-session.php" style="display:inline;margin-left:8px;"
+                                                  onsubmit="return confirm('Mark this class as held again on <?php echo e($col['date']); ?>?');">
+                                                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                                                <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                                                <input type="hidden" name="attendance_date" value="<?php echo e($col['date']); ?>">
+                                                <input type="hidden" name="action" value="uncancel">
+                                                <button type="submit" class="btn-link">Mark as held / undo</button>
+                                            </form>
+                                        </div>
+
+                                        <div style="margin-top:10px;padding-top:10px;border-top:1px dashed var(--border-light);">
+                                            <?php if ($repl): ?>
+                                                Replacement: <strong><?php echo e($repl['replacement_date']); ?></strong>
+                                                (<?php echo e(substr($repl['start_time'], 0, 5)); ?>–<?php echo e(substr($repl['end_time'], 0, 5)); ?>)<?php if ($repl['note'] !== ''): ?> — <?php echo e($repl['note']); ?><?php endif; ?>
+                                                <form method="post" action="replacement.php" style="display:inline;margin-left:8px;"
+                                                      onsubmit="return confirm('Remove the scheduled replacement class? Any attendance recorded for the replacement date will be cleared.');">
+                                                    <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                                                    <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                                                    <input type="hidden" name="original_date" value="<?php echo e($col['date']); ?>">
+                                                    <input type="hidden" name="action" value="remove">
+                                                    <button type="submit" class="btn-link action-danger">Remove replacement</button>
+                                                </form>
+                                            <?php else: ?>
+                                                <form method="post" action="replacement.php">
+                                                    <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                                                    <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
+                                                    <input type="hidden" name="original_date" value="<?php echo e($col['date']); ?>">
+                                                    <input type="hidden" name="action" value="schedule">
+                                                    <label style="font-weight:600;">Schedule a replacement</label>
+                                                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;">
+                                                        <input type="date" name="replacement_date" required class="filter-input">
+                                                        <input type="time" name="start_time" value="<?php echo e(substr($session['start_time'], 0, 5)); ?>" required class="filter-input">
+                                                        <input type="time" name="end_time" value="<?php echo e(substr($session['end_time'], 0, 5)); ?>" required class="filter-input">
+                                                        <input name="note" placeholder="Note (optional)" maxlength="255" class="form-control" style="min-width:120px;">
+                                                        <button type="submit" class="btn-dark">Schedule</button>
+                                                    </div>
+                                                </form>
+                                            <?php endif; ?>
+                                        </div>
+                                    </div>
+                                <?php endforeach; ?>
+                            </div>
+                        <?php endif; ?>
+                    <?php endif; ?>
+                </div>
+            <?php endif; ?>
+
+            <h3 style="margin:18px 0 8px;">Detailed records</h3>
             <div class="table-scroll">
                 <table>
                     <thead>

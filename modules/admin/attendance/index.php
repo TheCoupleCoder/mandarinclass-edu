@@ -63,8 +63,6 @@ function renderClassCard(array $session, string $selectedDate, array $attCounts,
 {
     $color = classColor((int)$session['class_id']);
     $badge = attendanceBadge($session, $attCounts);
-    $inPeriod = (empty($session['start_date']) || $session['session_date'] >= $session['start_date'])
-             && (empty($session['end_date'])   || $session['session_date'] <= $session['end_date']);
     $cancelReason = $cancelled[$session['class_session_id'] . '|' . $session['session_date']] ?? null;
 
     $isNow = false;
@@ -74,7 +72,6 @@ function renderClassCard(array $session, string $selectedDate, array $attCounts,
         $isNow = ($nowTs >= $st && $nowTs <= $en);
     }
 
-    $takeUrl = BASE_URL . '/modules/admin/attendance/take.php?class_session_id=' . (int)$session['class_session_id'] . '&date=' . rawurlencode($selectedDate);
     $viewUrl = BASE_URL . '/modules/admin/attendance/view.php?class_session_id=' . (int)$session['class_session_id'] . '&date=' . rawurlencode($selectedDate);
     ?>
     <div class="class-card" style="border-color:<?php echo $color['border']; ?>;">
@@ -107,15 +104,11 @@ function renderClassCard(array $session, string $selectedDate, array $attCounts,
         </div>
 
         <div class="card-actions">
-            <?php if (!$inPeriod): ?>
-                <span class="att-view-link" style="color:var(--text-muted);font-weight:600;">Outside class period</span>
-                <a href="<?php echo $viewUrl; ?>" class="att-view-link">View</a>
-            <?php else: ?>
-                <?php if (can('create', 'module_attendance')): ?>
-                <a href="<?php echo $takeUrl; ?>" class="att-take-btn">Take Attendance</a>
-                <?php endif; ?>
-                <a href="<?php echo $viewUrl; ?>" class="att-view-link">View</a>
-            <?php endif; ?>
+            <?php // Take & view are one screen now — a single button, gated only by label.
+                  // Editing outside the class period is allowed, so no more period lock-out. ?>
+            <a href="<?php echo $viewUrl; ?>" class="att-take-btn">
+                <?php echo can('create', 'module_attendance') ? 'Take Attendance' : 'View Attendance'; ?>
+            </a>
         </div>
     </div>
     <?php
@@ -459,10 +452,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <div class="class-detail"><span class="class-detail-label">Note</span><span><?php echo e($r['note']); ?></span></div>
                                     <?php endif; ?>
                                     <div class="card-actions">
-                                        <?php if (can('create', 'module_attendance')): ?>
-                                        <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/take.php?class_session_id=<?php echo (int)$r['original_class_session_id']; ?>&makeup_date=<?php echo e($r['replacement_date']); ?>" class="att-take-btn">Take Attendance</a>
-                                        <?php endif; ?>
-                                        <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo (int)$r['original_class_session_id']; ?>&start_date=<?php echo e($r['replacement_date']); ?>&end_date=<?php echo e($r['replacement_date']); ?>" class="att-view-link">View</a>
+                                        <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo (int)$r['original_class_session_id']; ?>&date=<?php echo e($r['replacement_date']); ?>" class="att-take-btn">
+                                            <?php echo can('create', 'module_attendance') ? 'Take Attendance' : 'View Attendance'; ?>
+                                        </a>
                                     </div>
                                 </div>
                             <?php endforeach; ?>

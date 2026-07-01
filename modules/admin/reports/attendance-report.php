@@ -89,6 +89,18 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $records = $stmt->fetchAll();
 
+// Enrolled students with NO attendance row for an already-occurred session in this
+// window — the record-keeping gaps the attendance table can't show on its own
+// (unmarked = no row). Honours the Branch + date filters; the Status filter does
+// not apply (a gap has no status).
+$missingAttendance = get_missing_attendance(
+    $pdo,
+    $startDate,
+    $endDate,
+    $branchId !== '' ? (int)$branchId : null
+);
+$missingCount = count($missingAttendance);
+
 $counts = [
     'PRESENT' => 0,
     'ABSENT' => 0,
@@ -144,6 +156,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="dashboard-card" style="<?php echo $flaggedCount > 0 ? 'border-color:#fbbf24;background:#fffbeb;' : ''; ?>">
                 <h3>Outside Enrollment</h3>
                 <div class="number" style="<?php echo $flaggedCount > 0 ? 'color:#92400e;' : ''; ?>"><?php echo $flaggedCount; ?></div>
+            </div>
+
+            <div class="dashboard-card" style="<?php echo $missingCount > 0 ? 'border-color:#f87171;background:#fef2f2;' : ''; ?>">
+                <h3><a href="#missing-attendance" style="color:inherit;text-decoration:none;">Unmarked / Missing</a></h3>
+                <div class="number" style="<?php echo $missingCount > 0 ? 'color:#991b1b;' : ''; ?>"><?php echo $missingCount; ?></div>
             </div>
         </div>
 
@@ -259,6 +276,70 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+        </div>
+
+        <div class="content-card" id="missing-attendance">
+            <h2>Unmarked / Missing Attendance</h2>
+            <p class="muted-text">
+                Enrolled students with <strong>no attendance record</strong> for a session that has
+                already taken place (on or before today), within the date range above. Respects each
+                student's enrolment periods — a student isn't expected during a span when they were
+                deactivated — and skips sessions marked "not held".
+                <?php if ($status !== ''): ?><br><em>Note: this list ignores the Status filter — unmarked sessions have no status.</em><?php endif; ?>
+            </p>
+
+            <?php if ($missingCount === 0): ?>
+                <div class="alert-success" style="margin-top:12px;">
+                    Nothing missing — every enrolled student has a record for past sessions in this range.
+                </div>
+            <?php else: ?>
+                <div class="table-scroll">
+                    <table>
+                        <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Student</th>
+                            <th>Class</th>
+                            <th>Branch</th>
+                            <th>Session</th>
+                            <th>Action</th>
+                        </tr>
+                        </thead>
+                        <tbody>
+                        <?php foreach ($missingAttendance as $m): ?>
+                            <tr style="background:#fef2f2;">
+                                <td data-label="Date"><?php echo e($m['session_date']); ?></td>
+                                <td data-label="Student">
+                                    <?php echo e($m['full_name']); ?><br>
+                                    <small><?php echo e($m['student_code']); ?></small>
+                                </td>
+                                <td data-label="Class">
+                                    <?php echo e($m['class_name']); ?><br>
+                                    <small><?php echo e($m['class_code']); ?></small>
+                                </td>
+                                <td data-label="Branch"><?php echo e($m['branch_name']); ?></td>
+                                <td data-label="Session">
+                                    <?php echo e(ucfirst(strtolower($m['day_of_week']))); ?>
+                                    <?php echo e(substr($m['start_time'], 0, 5)); ?>-<?php echo e(substr($m['end_time'], 0, 5)); ?>
+                                    <?php if (!empty($m['is_replacement'])): ?>
+                                        <span class="pill pill-warning" title="One-off replacement / makeup class">Replacement</span>
+                                    <?php endif; ?>
+                                </td>
+                                <td data-label="">
+                                    <?php // Replacements re-enter take.php in makeup mode (makeup_date), not the normal weekly date. ?>
+                                    <a class="btn-link" href="<?php echo BASE_URL; ?>/modules/admin/attendance/take.php?class_session_id=<?php echo e($m['class_session_id']); ?>&<?php echo !empty($m['is_replacement']) ? 'makeup_date' : 'date'; ?>=<?php echo e($m['session_date']); ?>">
+                                        Mark now
+                                    </a>
+                                </td>
+                            </tr>
+                        <?php endforeach; ?>
+                        </tbody>
+                    </table>
+                </div>
+                <p class="muted-text" style="margin-top:14px;">
+                    <?php echo $missingCount; ?> missing record<?php echo $missingCount !== 1 ? 's' : ''; ?>.
+                </p>
+            <?php endif; ?>
         </div>
     </div>
 

@@ -14,6 +14,10 @@ require_once __DIR__ . '/../../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
+ensure_teacher_video_columns($pdo); // teacher intro-video columns (for the teacher section)
+ensure_user_address_columns($pdo);  // city / state address columns
+$videosEnabled = teacher_videos_enabled();
+
 $error = '';
 
 $allowedRoles = available_user_roles();
@@ -26,27 +30,13 @@ $branches = $pdo->query("
     FROM branches WHERE status = 'ACTIVE' ORDER BY branch_name ASC
 ")->fetchAll();
 
-$classes = $pdo->query("
-    SELECT c.id, c.class_code, c.class_name, b.branch_name,
-        GROUP_CONCAT(
-            CONCAT(cs.day_of_week, ' ', TIME_FORMAT(cs.start_time, '%H:%i'), '-', TIME_FORMAT(cs.end_time, '%H:%i'))
-            ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
-            SEPARATOR ' | '
-        ) AS session_summary
-    FROM classes c
-    INNER JOIN branches b ON c.branch_id = b.id
-    LEFT JOIN class_sessions cs ON c.id = cs.class_id AND cs.status = 'ACTIVE'
-    WHERE c.status = 'ACTIVE'
-    GROUP BY c.id, c.class_code, c.class_name, b.branch_name
-    ORDER BY b.branch_name, c.class_name
-")->fetchAll();
-
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = trim($_POST['username'] ?? '');
     $email    = trim($_POST['email'] ?? '');
     $password = $_POST['password'] ?? '';
     $fullName = trim($_POST['full_name'] ?? '');
     $role     = $_POST['role'] ?? '';
+    $status   = $_POST['status'] ?? 'ACTIVE';
     $gender   = $_POST['gender'] ?: null;
     $dateOfBirth  = $_POST['date_of_birth'] ?: null;
     $idNumber     = trim($_POST['id_number'] ?? '');
@@ -55,6 +45,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $address2 = trim($_POST['address2'] ?? '');
     $address3 = trim($_POST['address3'] ?? '');
     $address4 = trim($_POST['address4'] ?? '');
+    $city     = trim($_POST['city'] ?? '');
+    $state    = trim($_POST['state'] ?? '');
     $postcode = trim($_POST['postcode'] ?? '');
     $country  = trim($_POST['country'] ?? 'Malaysia');
 
@@ -62,7 +54,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $isStudent = ($role === ROLE_STUDENT);
 
     $branchIds = $_POST['branch_ids'] ?? [];
-    $classIds  = $_POST['class_ids'] ?? [];
 
     // Teacher-only
     $specialization    = trim($_POST['specialization'] ?? '');
@@ -71,9 +62,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $joinDate          = $_POST['join_date'] ?: null;
     $qualifications    = trim($_POST['qualifications'] ?? '');
     $biography         = trim($_POST['biography'] ?? '');
+    $teacherStatus     = $_POST['teacher_status'] ?? 'ACTIVE';
+    $isPublic          = isset($_POST['is_public']) ? 1 : 0;
     // Student-only
     $enrollmentDate    = $_POST['enrollment_date'] ?: null;
     $remarks           = trim($_POST['remarks'] ?? '');
+    $studentStatus     = $_POST['student_status'] ?? 'ACTIVE';
 
     if ($username === '' || $email === '' || $password === '' || $fullName === '' || $role === '') {
         $error = 'Please fill in all required login and personal fields.';
@@ -81,8 +75,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Invalid role selected.';
     } elseif (($isTeacher || $isStudent) && empty($branchIds)) {
         $error = 'Please assign at least one branch.';
-    } elseif ($isStudent && ($conflict = hasClassSessionConflict($pdo, $classIds)) !== '') {
-        $error = 'Class schedule conflict: ' . $conflict;
     } else {
         // Pre-check uniqueness up front (these tables are MyISAM — no real
         // rollback — so this avoids creating an orphan user on duplicates).
@@ -93,11 +85,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
     }
 
-    if ($error === '') {
-        if ($isStudent && !empty($classIds)) {
-            ensure_enrollment_history_table($pdo); // DDL — outside the transaction
+    // Teacher intro video — validate a link up front; uploads are checked at save time.
+    $teacherVideoUrl = null;
+    $hasVideoUpload  = false;
+    if ($error === '' && $isTeacher && $videosEnabled) {
+        $submittedUrl   = trim($_POST['intro_video_url'] ?? '');
+        $hasVideoUpload = isset($_FILES['intro_video_file'])
+            && (($_FILES['intro_video_file']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE);
+        if (!$hasVideoUpload && $submittedUrl !== '') {
+            if (!teacher_video_url_is_valid($submittedUrl)) {
+                $error = 'Enter a valid YouTube or Vimeo link, or upload a file instead.';
+            } else {
+                $teacherVideoUrl = $submittedUrl;
+            }
         }
+    }
 
+    if ($error === '') {
         try {
             $pdo->beginTransaction();
 
@@ -105,11 +109,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 INSERT INTO users (
                     username, email, password_hash, full_name, role, status,
                     gender, date_of_birth, id_number, mobile_number,
-                    address1, address2, address3, address4, postcode, country
+                    address1, address2, address3, address4, city, state, postcode, country
                 ) VALUES (
-                    :username, :email, :password_hash, :full_name, :role, 'ACTIVE',
+                    :username, :email, :password_hash, :full_name, :role, :status,
                     :gender, :date_of_birth, :id_number, :mobile_number,
-                    :address1, :address2, :address3, :address4, :postcode, :country
+                    :address1, :address2, :address3, :address4, :city, :state, :postcode, :country
                 )
             ");
             $userStmt->execute([
@@ -118,6 +122,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
                 'full_name' => $fullName,
                 'role' => $role,
+                'status' => $status,
                 'gender' => $gender,
                 'date_of_birth' => $dateOfBirth,
                 'id_number' => $idNumber,
@@ -126,6 +131,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'address2' => $address2,
                 'address3' => $address3,
                 'address4' => $address4,
+                'city' => $city,
+                'state' => $state,
                 'postcode' => $postcode,
                 'country' => $country,
             ]);
@@ -136,9 +143,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $employeeCode = generate_sequential_code($pdo, 'teachers', 'employee_code', 'T');
                 $pdo->prepare("
                     INSERT INTO teachers
-                        (user_id, employee_code, biography, qualifications, years_of_experience, specialization, hourly_rate, join_date, status)
+                        (user_id, employee_code, biography, qualifications, years_of_experience, specialization, hourly_rate, join_date, status, is_public)
                     VALUES
-                        (:user_id, :employee_code, :biography, :qualifications, :years, :specialization, :hourly_rate, :join_date, 'ACTIVE')
+                        (:user_id, :employee_code, :biography, :qualifications, :years, :specialization, :hourly_rate, :join_date, :status, :is_public)
                 ")->execute([
                     'user_id' => $userId,
                     'employee_code' => $employeeCode,
@@ -148,8 +155,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'specialization' => $specialization,
                     'hourly_rate' => $hourlyRate,
                     'join_date' => $joinDate,
+                    'status' => $teacherStatus,
+                    'is_public' => $isPublic,
                 ]);
                 $teacherId = (int)$pdo->lastInsertId();
+
+                if ($videosEnabled && ($teacherVideoUrl !== null || $hasVideoUpload)) {
+                    $vfile = null;
+                    $vurl  = $teacherVideoUrl;
+                    if ($hasVideoUpload) {
+                        $vfile = save_teacher_video_upload($_FILES['intro_video_file'], $teacherId);
+                        $vurl  = null;
+                    }
+                    $pdo->prepare("UPDATE teachers SET intro_video_url = :u, intro_video_file = :f WHERE id = :id")
+                        ->execute(['u' => $vurl, 'f' => $vfile, 'id' => $teacherId]);
+                }
 
                 $tb = $pdo->prepare("INSERT INTO teacher_branches (teacher_id, branch_id) VALUES (:t, :b)");
                 foreach ($branchIds as $bid) {
@@ -172,27 +192,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
                 $pdo->prepare("
                     INSERT INTO students (user_id, student_code, enrollment_date, remarks, status)
-                    VALUES (:user_id, :student_code, :enrollment_date, :remarks, 'ACTIVE')
+                    VALUES (:user_id, :student_code, :enrollment_date, :remarks, :status)
                 ")->execute([
                     'user_id' => $userId,
                     'student_code' => $studentCode,
                     'enrollment_date' => $enrollmentDate,
                     'remarks' => $remarks,
+                    'status' => $studentStatus,
                 ]);
                 $studentId = (int)$pdo->lastInsertId();
 
                 $sb = $pdo->prepare("INSERT INTO student_branches (student_id, branch_id) VALUES (:s, :b)");
                 foreach ($branchIds as $bid) {
                     $sb->execute(['s' => $studentId, 'b' => (int)$bid]);
-                }
-
-                if (!empty($classIds)) {
-                    $sc = $pdo->prepare("INSERT INTO student_classes (student_id, class_id) VALUES (:s, :c)");
-                    $enrollStart = $enrollmentDate ?: date('Y-m-d');
-                    foreach ($classIds as $cid) {
-                        $sc->execute(['s' => $studentId, 'c' => (int)$cid]);
-                        open_enrollment_period($pdo, $studentId, (int)$cid, $enrollStart);
-                    }
                 }
             }
 
@@ -201,6 +213,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             audit_log('CREATE_USER', 'USERS', 'Created ' . $role . ' account: ' . $username);
 
             redirect('modules/admin/users/index.php');
+        } catch (RuntimeException $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            $error = $e->getMessage(); // e.g. a rejected video upload
         } catch (PDOException $e) {
             if ($pdo->inTransaction()) {
                 $pdo->rollBack();
@@ -216,7 +233,6 @@ if (!in_array($selectedRole, $allowedRoles, true)) {
     $selectedRole = '';
 }
 $postedBranches = $_POST['branch_ids'] ?? [];
-$postedClasses  = $_POST['class_ids'] ?? [];
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -232,10 +248,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="alert-error"><?php echo e($error); ?></div>
             <?php endif; ?>
 
-            <form method="post">
+            <form method="post" enctype="multipart/form-data">
                 <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
 
-                <h3>Login Information</h3>
+                <details class="form-section" open>
+                    <summary>Account</summary>
 
                 <label>Role *</label>
                 <select name="role" id="role" required class="form-control-lg" onchange="updateRoleSections()">
@@ -244,6 +261,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <option value="<?php echo e($roleOption); ?>" <?php echo $selectedRole === $roleOption ? 'selected' : ''; ?>>
                             <?php echo e(role_label($roleOption)); ?>
                         </option>
+                    <?php endforeach; ?>
+                </select>
+
+                <label>Account Status</label>
+                <select name="status" class="form-control">
+                    <?php foreach (['ACTIVE', 'INACTIVE', 'SUSPENDED'] as $s): ?>
+                        <option value="<?php echo $s; ?>" <?php echo ($_POST['status'] ?? 'ACTIVE') === $s ? 'selected' : ''; ?>><?php echo $s; ?></option>
                     <?php endforeach; ?>
                 </select>
 
@@ -256,7 +280,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Password *</label>
                 <input type="password" name="password" required class="form-control" autocomplete="new-password">
 
-                <h3>Personal Information</h3>
+                </details>
+
+                <details class="form-section" open>
+                    <summary>Personal Information</summary>
 
                 <label>Full Name *</label>
                 <input name="full_name" required class="form-control" value="<?php echo e($_POST['full_name'] ?? ''); ?>">
@@ -277,9 +304,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Mobile Number</label>
                 <input name="mobile_number" class="form-control-lg" value="<?php echo e($_POST['mobile_number'] ?? ''); ?>">
 
+                </details>
+
                 <!-- Branches: teachers & students -->
-                <div id="branches-section" style="display:none;">
-                    <h3>Branches *</h3>
+                <details class="form-section" id="branches-section" open style="display:none;">
+                    <summary>Branches *</summary>
                     <div class="checkbox-group">
                         <?php foreach ($branches as $branch): ?>
                             <label class="checkbox-item">
@@ -289,11 +318,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             </label>
                         <?php endforeach; ?>
                     </div>
-                </div>
+                </details>
 
                 <!-- Teacher-only fields -->
-                <div id="teacher-section" style="display:none;">
-                    <h3>Teacher Details</h3>
+                <details class="form-section" id="teacher-section" open style="display:none;">
+                    <summary>Teacher Details</summary>
 
                     <label>Specialization</label>
                     <input name="specialization" class="form-control" placeholder="e.g. IGCSE Mandarin"
@@ -310,37 +339,63 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <label>Join Date</label>
                     <input type="date" name="join_date" class="form-control" value="<?php echo e($_POST['join_date'] ?? ''); ?>">
 
+                    <label>Teacher Status</label>
+                    <select name="teacher_status" class="form-control">
+                        <option value="ACTIVE"   <?php echo ($_POST['teacher_status'] ?? 'ACTIVE') === 'ACTIVE' ? 'selected' : ''; ?>>ACTIVE</option>
+                        <option value="INACTIVE" <?php echo ($_POST['teacher_status'] ?? '') === 'INACTIVE' ? 'selected' : ''; ?>>INACTIVE</option>
+                    </select>
+
+                    <label class="checkbox-item" style="display:flex;align-items:center;gap:8px;margin-top:12px;">
+                        <input type="checkbox" name="is_public" value="1" <?php echo !empty($_POST['is_public']) ? 'checked' : ''; ?>>
+                        Show this teacher on the public website
+                    </label>
+
                     <label>Qualifications</label>
                     <textarea name="qualifications" rows="4" class="form-control"><?php echo e($_POST['qualifications'] ?? ''); ?></textarea>
 
                     <label>Biography</label>
                     <textarea name="biography" rows="5" class="form-control"><?php echo e($_POST['biography'] ?? ''); ?></textarea>
-                </div>
+
+                    <?php if ($videosEnabled): ?>
+                    <label>Introduction Video</label>
+                    <p class="muted-text" style="margin:0 0 10px;">
+                        Self-introduction video. Paste a YouTube or Vimeo link, or upload a file
+                        (MP4 / WebM, max 50&nbsp;MB). For longer videos, use a link.
+                    </p>
+                    <input type="url" name="intro_video_url" class="form-control"
+                           placeholder="https://youtu.be/... (YouTube or Vimeo link)"
+                           value="<?php echo e($_POST['intro_video_url'] ?? ''); ?>">
+                    <input type="file" name="intro_video_file" accept="video/mp4,video/webm" class="form-control" style="margin-top:10px;">
+                    <p class="muted-text" style="margin-top:6px;font-size:13px;">
+                        Uploading a file replaces the link.
+                    </p>
+                    <?php endif; ?>
+                </details>
 
                 <!-- Student-only fields -->
-                <div id="student-section" style="display:none;">
-                    <h3>Student Details</h3>
+                <details class="form-section" id="student-section" open style="display:none;">
+                    <summary>Student Details</summary>
 
                     <label>Enrollment Date</label>
                     <input type="date" name="enrollment_date" class="form-control" value="<?php echo e($_POST['enrollment_date'] ?? ''); ?>">
 
-                    <label>Classes</label>
-                    <div class="checkbox-group">
-                        <?php foreach ($classes as $class): ?>
-                            <label class="checkbox-item">
-                                <input type="checkbox" name="class_ids[]" value="<?php echo e($class['id']); ?>"
-                                    <?php echo in_array($class['id'], $postedClasses) ? 'checked' : ''; ?>>
-                                <strong><?php echo e($class['class_name']); ?></strong> - <?php echo e($class['branch_name']); ?>
-                                <br><small class="checkbox-hint"><?php echo e($class['session_summary'] ?: 'No active sessions'); ?></small>
-                            </label>
-                        <?php endforeach; ?>
-                    </div>
+                    <label>Student Status</label>
+                    <select name="student_status" class="form-control">
+                        <option value="ACTIVE"   <?php echo ($_POST['student_status'] ?? 'ACTIVE') === 'ACTIVE' ? 'selected' : ''; ?>>ACTIVE</option>
+                        <option value="INACTIVE" <?php echo ($_POST['student_status'] ?? '') === 'INACTIVE' ? 'selected' : ''; ?>>INACTIVE</option>
+                    </select>
+
+                    <p class="muted-text" style="margin:4px 0 16px;">
+                        Enrol this student into classes after the account is created, from
+                        <strong>Students</strong> → open the student → <strong>Edit</strong>.
+                    </p>
 
                     <label>Remarks</label>
                     <textarea name="remarks" rows="4" class="form-control-lg"><?php echo e($_POST['remarks'] ?? ''); ?></textarea>
-                </div>
+                </details>
 
-                <h3>Address</h3>
+                <details class="form-section" open>
+                    <summary>Address</summary>
 
                 <label>Address 1</label>
                 <input name="address1" class="form-control" value="<?php echo e($_POST['address1'] ?? ''); ?>">
@@ -354,11 +409,18 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Address 4</label>
                 <input name="address4" class="form-control" value="<?php echo e($_POST['address4'] ?? ''); ?>">
 
+                <label>City</label>
+                <input name="city" class="form-control" value="<?php echo e($_POST['city'] ?? ''); ?>">
+
+                <label>State</label>
+                <input name="state" class="form-control" value="<?php echo e($_POST['state'] ?? ''); ?>">
+
                 <label>Postcode</label>
                 <input name="postcode" class="form-control" value="<?php echo e($_POST['postcode'] ?? ''); ?>">
 
                 <label>Country</label>
                 <input name="country" class="form-control-lg" value="<?php echo e($_POST['country'] ?? 'Malaysia'); ?>">
+                </details>
 
                 <button type="submit" class="primary-btn">Save</button>
                 <a href="index.php" class="ml-10">Cancel</a>

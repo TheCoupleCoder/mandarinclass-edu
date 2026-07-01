@@ -13,6 +13,8 @@ require_once __DIR__ . '/../../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
+ensure_user_address_columns($pdo); // city / state address columns
+
 $id = (int)($_GET['id'] ?? 0);
 
 $stmt = $pdo->prepare("SELECT * FROM users WHERE id = :id LIMIT 1");
@@ -143,6 +145,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </span>
                 </div>
                 <?php endif; ?>
+                <div class="detail-item">
+                    <span class="detail-label">City</span>
+                    <span class="detail-value"><?php echo e(($user['city'] ?? '') ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">State</span>
+                    <span class="detail-value"><?php echo e(($user['state'] ?? '') ?: '—'); ?></span>
+                </div>
                 <div class="detail-item">
                     <span class="detail-label">Postcode</span>
                     <span class="detail-value"><?php echo e($user['postcode'] ?: '—'); ?></span>

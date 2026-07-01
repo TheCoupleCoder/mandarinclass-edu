@@ -79,9 +79,11 @@ if ($viewTeacherId > 0 || $viewStudentId > 0 || $viewUserId > 0) {
     $isSelf = ($targetUserId === $currentUserId);
 }
 
+ensure_user_address_columns($pdo); // city / state address columns
+
 $userStmt = $pdo->prepare("
     SELECT id, username, full_name, email, role, country,
-           address1, address2, address3, address4, postcode,
+           address1, address2, address3, address4, city, state, postcode,
            id_number, gender, mobile_number, date_of_birth,
            status, last_login, created_at, updated_at
     FROM users
@@ -330,6 +332,14 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     </span>
                 </div>
                 <?php endif; ?>
+                <div class="detail-item">
+                    <span class="detail-label">City</span>
+                    <span class="detail-value"><?php echo e(($user['city'] ?? '') ?: '—'); ?></span>
+                </div>
+                <div class="detail-item">
+                    <span class="detail-label">State</span>
+                    <span class="detail-value"><?php echo e(($user['state'] ?? '') ?: '—'); ?></span>
+                </div>
                 <div class="detail-item">
                     <span class="detail-label">Postcode</span>
                     <span class="detail-value"><?php echo e($user['postcode'] ?: '—'); ?></span>

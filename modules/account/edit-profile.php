@@ -19,9 +19,11 @@ $videosEnabled = teacher_videos_enabled();
 
 $userId = $_SESSION['user_id'] ?? 0;
 
+ensure_user_address_columns($pdo); // city / state address columns
+
 $userStmt = $pdo->prepare("
     SELECT id, full_name, mobile_number, gender, date_of_birth,
-           id_number, address1, address2, address3, address4, postcode, country
+           id_number, address1, address2, address3, address4, city, state, postcode, country
     FROM users
     WHERE id = :id
     LIMIT 1
@@ -60,6 +62,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $address2          = trim($_POST['address2']           ?? '');
     $address3          = trim($_POST['address3']           ?? '');
     $address4          = trim($_POST['address4']           ?? '');
+    $city              = trim($_POST['city']               ?? '');
+    $state             = trim($_POST['state']              ?? '');
     $postcode          = trim($_POST['postcode']           ?? '');
     $country           = trim($_POST['country']            ?? '');
     $specialization    = trim($_POST['specialization']     ?? '');
@@ -123,6 +127,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     address2       = :address2,
                     address3       = :address3,
                     address4       = :address4,
+                    city           = :city,
+                    state          = :state,
                     postcode       = :postcode,
                     country        = :country
                 WHERE id = :id
@@ -136,6 +142,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'address2'       => $address2,
                 'address3'       => $address3,
                 'address4'       => $address4,
+                'city'           => $city,
+                'state'          => $state,
                 'postcode'       => $postcode,
                 'country'        => $country,
                 'id'             => $userId,
@@ -290,6 +298,16 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <label>Address Line 4</label>
                         <input name="address4" class="form-control"
                                value="<?php echo e($user['address4']); ?>">
+                    </div>
+                    <div class="detail-item">
+                        <label>City</label>
+                        <input name="city" class="form-control"
+                               value="<?php echo e($user['city'] ?? ''); ?>">
+                    </div>
+                    <div class="detail-item">
+                        <label>State</label>
+                        <input name="state" class="form-control"
+                               value="<?php echo e($user['state'] ?? ''); ?>">
                     </div>
                     <div class="detail-item">
                         <label>Postcode</label>
