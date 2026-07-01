@@ -30,7 +30,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'remov
 
             $pdo->prepare("DELETE FROM student_classes WHERE student_id = :s AND class_id = :c")
                 ->execute(['s' => $studentId, 'c' => $classId]);
-            close_enrollment_period($pdo, $studentId, $classId, date('Y-m-d'));
+            close_enrollment_period($pdo, $studentId, $classId, date('Y-m-d H:i:s'));
 
             $pdo->commit();
 

@@ -93,7 +93,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 try {
                     $pdo->beginTransaction();
                     $insStmt->execute(['s' => $sid, 'c' => $classId]);
-                    open_enrollment_period($pdo, $sid, $classId, app_today());
+                    open_enrollment_period($pdo, $sid, $classId, app_today('Y-m-d H:i:s'));
                     $pdo->commit();
                     audit_log('ENROLL_STUDENT', 'CLASSES', 'Enrolled student ID ' . $sid . ' into class ID ' . $classId);
                     $okCount++;
@@ -119,7 +119,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->beginTransaction();
                 $pdo->prepare("DELETE FROM student_classes WHERE student_id = :s AND class_id = :c")
                     ->execute(['s' => $studentId, 'c' => $classId]);
-                close_enrollment_period($pdo, $studentId, $classId, app_today());
+                close_enrollment_period($pdo, $studentId, $classId, app_today('Y-m-d H:i:s'));
                 $pdo->commit();
 
                 audit_log('UNENROLL_STUDENT', 'CLASSES', 'Removed student ID ' . $studentId . ' from class ID ' . $classId);
@@ -344,7 +344,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <?php endif; ?>
                                 </td>
                                 <td data-label="Email"><?php echo e($student['email']); ?></td>
-                                <td data-label="Enrolled Since"><?php echo e($student['joined_date'] ?: '—'); ?></td>
+                                <td data-label="Enrolled Since"><?php echo e($student['joined_date'] ? date('Y-m-d H:i', strtotime($student['joined_date'])) : '—'); ?></td>
                                 <td data-label="Credits">
                                     <?php if ($classLevelId > 0):
                                         $bal = $creditByStudent[$student['id']] ?? 0; ?>

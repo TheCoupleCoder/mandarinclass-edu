@@ -87,7 +87,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
             $pdo->prepare("INSERT INTO student_classes (student_id, class_id) VALUES (:s, :c)")
                 ->execute(['s' => $id, 'c' => $classId]);
-            open_enrollment_period($pdo, $id, $classId, $today);
+            open_enrollment_period($pdo, $id, $classId, app_today('Y-m-d H:i:s'));
             $pdo->commit();
             audit_log('ENROLL_STUDENT', 'STUDENTS', "Enrolled student ID $id into class ID $classId");
         } catch (PDOException $e) {
@@ -102,7 +102,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->beginTransaction();
             $pdo->prepare("DELETE FROM student_classes WHERE student_id = :s AND class_id = :c")
                 ->execute(['s' => $id, 'c' => $classId]);
-            close_enrollment_period($pdo, $id, $classId, $today);
+            close_enrollment_period($pdo, $id, $classId, app_today('Y-m-d H:i:s'));
             $pdo->commit();
             audit_log('UNENROLL_STUDENT', 'STUDENTS', "Dropped student ID $id from class ID $classId");
         } catch (PDOException $e) {

@@ -28,10 +28,27 @@
     .reg-name .nm { font-weight:700; color:var(--text-main); }
     .reg-name .cd { display:block; font-size:11px; color:var(--text-muted); }
 
+    /* Students who have left the class or been deactivated: row is read-only (muted) with
+       a small badge next to their name explaining why attendance can't be taken. */
+    .reg-lock-badge { display:inline-block; margin-top:3px; font-size:10px; font-weight:800;
+                      text-transform:uppercase; letter-spacing:.3px; color:#6b7280;
+                      background:#eceff1; border-radius:999px; padding:1px 7px; }
+    .register-table tr.reg-row-locked td { opacity:.72; }
+    .register-table tr.reg-row-locked .reg-name { opacity:1; }
+
     .reg-date a { color:var(--text-main); font-weight:700; text-decoration:none; display:block; line-height:1.25; }
     .reg-date a:hover { color:var(--primary); }
     .reg-date .wd { display:block; font-size:10px; color:var(--text-muted); text-transform:uppercase; letter-spacing:.4px; }
     .reg-date .rep { display:block; font-size:9px; color:#7c3aed; font-weight:800; text-transform:uppercase; }
+
+    /* Subtle glow on the column being taken — a translucent brand tint layered over each
+       cell (so it reads over status colours too) plus an accent underline on the header. */
+    .register-table .reg-col-selected {
+        background-image: linear-gradient(rgba(139,69,30,0.12), rgba(139,69,30,0.12));
+    }
+    .register-table thead th.reg-date.reg-col-selected {
+        box-shadow: inset 0 -3px 0 var(--primary), 0 0 0 1px rgba(139,69,30,0.18);
+    }
 
     .reg-cell { font-weight:800; }
     .reg-present { background:#e3f3ea; color:#1b5e3f; }
@@ -40,7 +57,10 @@
     .reg-mc      { background:#e1ecfb; color:#1e40af; }
     .reg-holiday { background:#eceae8; color:#555; }
     .reg-gap     { color:#c0392b; font-weight:800; }   /* enrolled + held, but never marked */
-    .reg-na      { color:var(--border); }              /* not enrolled on that date */
+    .reg-na      { color:#b0b0b0; background:#f5f5f5; cursor:not-allowed; }  /* unenrolled period — disabled, no selection */
+    /* A mark that lands on a date the student wasn't enrolled (attended, then left the
+       class the same day). Shown read-only for reference with a muted grey underline. */
+    .register-table td.reg-outside { opacity:.82; box-shadow: inset 0 -3px 0 rgba(107,114,128,.45); }
     .reg-notheld { background:repeating-linear-gradient(45deg,#f4f4f4,#f4f4f4 6px,#ececec 6px,#ececec 12px); color:#999; }
 
     /* Inline taking: each editable cell is a status picker styled to look like the cell. */
@@ -90,11 +110,14 @@
 $regDates    = $register['dates'];
 $regStudents = $register['students'];
 
-// Default single-column (mobile) view = the session nearest today.
+// Default single-column (mobile) view = the selected column when known, else the
+// session nearest today.
+$regSelectedDate = $regSelectedDate ?? null;
 $regCenterCi = 0;
 $regBestDiff = null;
 $regTodayTs  = strtotime(app_today());
 foreach ($regDates as $rci => $rc) {
+    if ($regSelectedDate !== null && $rc['date'] === $regSelectedDate) { $regCenterCi = $rci; break; }
     $diff = abs(strtotime($rc['date']) - $regTodayTs);
     if ($regBestDiff === null || $diff < $regBestDiff) { $regBestDiff = $diff; $regCenterCi = $rci; }
 }
@@ -136,10 +159,11 @@ foreach ($regDates as $rci => $rc) {
                 <?php foreach ($regDates as $ci => $col):
                     $d   = $col['date'];
                     $ts  = strtotime($d);
+                    $selCls = ($regSelectedDate !== null && $d === $regSelectedDate) ? ' reg-col-selected' : '';
                     $href  = BASE_URL . '/modules/admin/attendance/view.php?class_session_id='
                            . e($classSessionId) . '&date=' . e($d);
                 ?>
-                    <th class="reg-date reg-col" data-ci="<?php echo $ci; ?>">
+                    <th class="reg-date reg-col<?php echo $selCls; ?>" data-ci="<?php echo $ci; ?>">
                         <a href="<?php echo $href; ?>" title="Centre the view on this date">
                             <?php echo e(date('j', $ts)); ?> <?php echo e(date('M', $ts)); ?>
                             <span class="wd"><?php echo e(date('D', $ts)); ?></span>
@@ -150,44 +174,73 @@ foreach ($regDates as $rci => $rc) {
             </tr>
             </thead>
             <tbody>
-            <?php foreach ($regStudents as $st): $sid = (int)$st['id']; ?>
-                <tr>
+            <?php foreach ($regStudents as $st): $sid = (int)$st['id'];
+                // A student who has left the class (unenrolled) or been deactivated can't be
+                // marked until they rejoin/reactivate — their row is read-only, matching the
+                // server guard in cell-save.php. Existing records still show for reference.
+                $stActiveMember = !empty($st['is_active_member']);
+                $stLockLabel = '';
+                if (!$stActiveMember) {
+                    $stLockLabel = (($st['status'] ?? '') !== 'ACTIVE') ? 'Inactive' : 'Unenrolled';
+                }
+            ?>
+                <tr<?php echo $stActiveMember ? '' : ' class="reg-row-locked"'; ?>>
                     <td class="reg-name">
                         <span class="nm"><?php echo e($st['full_name']); ?></span>
                         <span class="cd"><?php echo e($st['student_code']); ?></span>
+                        <?php if ($stLockLabel !== ''): ?>
+                            <span class="reg-lock-badge" title="This student has left or been deactivated, so attendance can't be taken until they rejoin."><?php echo e($stLockLabel); ?></span>
+                        <?php endif; ?>
                     </td>
                     <?php foreach ($regDates as $ci => $col):
                         $d = $col['date'];
+                        $selCls = ($regSelectedDate !== null && $d === $regSelectedDate) ? ' reg-col-selected' : '';
 
-                        // Not held / not enrolled cells are never editable.
-                        if ($col['is_cancelled']) {
-                            echo '<td class="reg-cell reg-col reg-notheld" data-ci="' . $ci . '" title="Not held — '
+                        // Not held / not enrolled cells are never editable — but a date that
+                        // also has a makeup scheduled on it (same-day replacement) stays takeable,
+                        // so the replacement flag wins over "not held" for cell rendering.
+                        if ($col['is_cancelled'] && !$col['is_replacement']) {
+                            echo '<td class="reg-cell reg-col reg-notheld' . $selCls . '" data-ci="' . $ci . '" title="Not held — '
                                 . e(session_cancellation_label($col['cancel_reason'])) . '">—</td>';
                             continue;
                         }
-                        if (empty($register['enrolled'][$sid][$d])) {
-                            echo '<td class="reg-cell reg-col reg-na" data-ci="' . $ci . '" title="Not enrolled on this date">–</td>';
+                        $enrolledOnDate = !empty($register['enrolled'][$sid][$d]);
+                        $cell    = $register['cells'][$sid][$d] ?? null;
+                        $hasMark = $cell !== null;
+
+                        // Outside this student's enrollment on this date:
+                        //   • no mark  → disabled cell (they simply weren't in the class then)
+                        //   • has mark → show the recorded status read-only. Covers a student who
+                        //     attended and then left the class the same day: the attendance they
+                        //     earned stays visible even though they're no longer enrolled.
+                        if (!$enrolledOnDate && !$hasMark) {
+                            echo '<td class="reg-cell reg-col reg-na' . $selCls . '" data-ci="' . $ci . '" title="Not enrolled on this date">–</td>';
                             continue;
                         }
 
-                        $cur      = $register['cells'][$sid][$d]['status']  ?? 'UNMARKED';
-                        $remark   = $register['cells'][$sid][$d]['remarks'] ?? '';
+                        $cur      = $cell['status']  ?? 'UNMARKED';
+                        $remark   = $cell['remarks'] ?? '';
                         $colorCls = $cur === 'UNMARKED' ? '' : ($regCell[$cur][1] ?? '');
 
-                        if (!$canTakeAttendance || !$classActive) {
-                            // Read-only fallback (no permission, or inactive class).
+                        // Read-only when: no permission, inactive class, the student isn't a current
+                        // active member, OR the mark lies outside their enrollment on this date
+                        // (a historical record shown for reference, never editable).
+                        if (!$canTakeAttendance || !$classActive || !$stActiveMember || !$enrolledOnDate) {
                             if ($cur === 'UNMARKED') {
-                                echo '<td class="reg-cell reg-col reg-gap" data-ci="' . $ci . '" title="Enrolled but not marked">·</td>';
+                                $gapTitle = $stActiveMember ? 'Enrolled but not marked' : 'Cannot mark — student has left or is deactivated';
+                                echo '<td class="reg-cell reg-col reg-gap' . $selCls . '" data-ci="' . $ci . '" title="' . e($gapTitle) . '">·</td>';
                             } else {
-                                $t = $cur . ($remark !== '' ? ' — ' . $remark : '');
-                                echo '<td class="reg-cell reg-col ' . $colorCls . '" data-ci="' . $ci . '" title="' . e($t) . '">' . e($regCell[$cur][0]) . '</td>';
+                                $t = $cur . ($remark !== '' ? ' — ' . $remark : '')
+                                   . ($enrolledOnDate ? '' : ' — recorded while not enrolled');
+                                $outCls = $enrolledOnDate ? '' : ' reg-outside';
+                                echo '<td class="reg-cell reg-col ' . $colorCls . $selCls . $outCls . '" data-ci="' . $ci . '" title="' . e($t) . '">' . e($regCell[$cur][0]) . '</td>';
                             }
                             continue;
                         }
 
                         $titleAttr = $st['full_name'] . ' · ' . $d . ($remark !== '' ? ' — ' . $remark : '');
                         ?>
-                        <td class="reg-cell reg-col reg-edit <?php echo $colorCls; ?>" data-ci="<?php echo $ci; ?>">
+                        <td class="reg-cell reg-col reg-edit <?php echo $colorCls . $selCls; ?>" data-ci="<?php echo $ci; ?>">
                             <select class="reg-sel" data-student="<?php echo $sid; ?>"
                                     data-date="<?php echo e($d); ?>" data-prev="<?php echo e($cur); ?>"
                                     aria-label="<?php echo e($titleAttr); ?>" title="<?php echo e($titleAttr); ?>">

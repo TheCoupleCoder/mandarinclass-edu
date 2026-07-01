@@ -26,6 +26,7 @@ $db  = new Database();
 $pdo = $db->connect();
 
 ensure_class_session_cancellations_table($pdo);
+ensure_class_session_replacements_table($pdo);
 
 $classSessionId = (int)($_POST['class_session_id'] ?? 0);
 $sessionDate    = $_POST['attendance_date'] ?? '';
@@ -77,13 +78,54 @@ $redirectUrl = 'modules/admin/attendance/take.php?class_session_id=' . $classSes
     . '&date=' . rawurlencode($sessionDate);
 
 if ($action === 'uncancel') {
-    $pdo->prepare("
-        DELETE FROM class_session_cancellations
-        WHERE class_session_id = :sid AND session_date = :d
-    ")->execute(['sid' => $classSessionId, 'd' => $sessionDate]);
+    // A replacement only exists to make up for this cancellation, so marking the
+    // session as held again also removes any scheduled makeup — and, like
+    // replacement.php's "remove", clears the attendance recorded for the makeup date
+    // (stored against this session id on the replacement_date) so no orphan is left.
+    $rowStmt = $pdo->prepare("
+        SELECT replacement_date
+        FROM class_session_replacements
+        WHERE original_class_session_id = :sid AND original_date = :d
+        LIMIT 1
+    ");
+    $rowStmt->execute(['sid' => $classSessionId, 'd' => $sessionDate]);
+    $replacementDate = $rowStmt->fetchColumn();
+
+    $clearedRepl = 0;
+
+    $pdo->beginTransaction();
+
+    try {
+        if ($replacementDate !== false) {
+            $clearStmt = $pdo->prepare("
+                DELETE FROM attendance
+                WHERE class_session_id = :sid AND attendance_date = :d
+            ");
+            $clearStmt->execute(['sid' => $classSessionId, 'd' => $replacementDate]);
+            $clearedRepl = $clearStmt->rowCount();
+
+            $pdo->prepare("
+                DELETE FROM class_session_replacements
+                WHERE original_class_session_id = :sid AND original_date = :d
+            ")->execute(['sid' => $classSessionId, 'd' => $sessionDate]);
+        }
+
+        $pdo->prepare("
+            DELETE FROM class_session_cancellations
+            WHERE class_session_id = :sid AND session_date = :d
+        ")->execute(['sid' => $classSessionId, 'd' => $sessionDate]);
+
+        $pdo->commit();
+    } catch (PDOException $e) {
+        $pdo->rollBack();
+        die('Failed to mark session as held.');
+    }
 
     audit_log('SESSION_UNCANCELLED', 'ATTENDANCE',
-        'Marked session ID ' . $classSessionId . ' as held again on ' . $sessionDate);
+        'Marked session ID ' . $classSessionId . ' as held again on ' . $sessionDate
+        . ($replacementDate !== false
+            ? '; removed replacement on ' . $replacementDate . ' and cleared ' . $clearedRepl . ' attendance record(s)'
+            : ''));
 } else {
     $reason = $_POST['reason'] ?? 'CANCELLED';
     if (!in_array($reason, ['CANCELLED', 'HOLIDAY', 'OTHER'], true)) {

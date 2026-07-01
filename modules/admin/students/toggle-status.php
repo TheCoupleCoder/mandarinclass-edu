@@ -39,7 +39,7 @@ $newStatus = $student['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
 
 ensure_enrollment_history_table($pdo); // DDL — outside the transaction
 
-$today = app_today();
+$today = app_today('Y-m-d H:i:s'); // precise join/leave timestamp
 
 try {
     $pdo->beginTransaction();

@@ -1523,10 +1523,10 @@ function ensure_enrollment_history_table(PDO $pdo): void
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS student_enrollment_history (
             id         INT AUTO_INCREMENT PRIMARY KEY,
-            student_id INT  NOT NULL,
-            class_id   INT  NOT NULL,
-            start_date DATE NOT NULL,
-            end_date   DATE NULL,
+            student_id INT      NOT NULL,
+            class_id   INT      NOT NULL,
+            start_date DATETIME NOT NULL,
+            end_date   DATETIME NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             INDEX idx_seh_student (student_id),
             INDEX idx_seh_class (class_id),
@@ -1534,14 +1534,39 @@ function ensure_enrollment_history_table(PDO $pdo): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
 
+    // Self-heal older installs where join/leave were DATE (day only). We now store the
+    // precise moment a student joins/leaves, so widen the columns once — guarded by an
+    // information_schema check so the ALTER runs only when still DATE (never every load).
+    $sehType = $pdo->query("
+        SELECT DATA_TYPE FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE()
+          AND TABLE_NAME   = 'student_enrollment_history'
+          AND COLUMN_NAME  = 'start_date'
+    ")->fetchColumn();
+    if ($sehType !== false && strtolower((string)$sehType) === 'date') {
+        $pdo->exec("
+            ALTER TABLE student_enrollment_history
+                MODIFY start_date DATETIME NOT NULL,
+                MODIFY end_date   DATETIME NULL
+        ");
+    }
+
     // Backfill: open a period for any current enrollment missing an open history row.
     // Idempotent — re-running inserts nothing once history exists.
+    //
+    // MUST stay scoped to ACTIVE students. A deactivated student keeps their roster rows
+    // (student_classes) but their open span is deliberately CLOSED on deactivation. Without
+    // this guard the backfill would re-open a span from their original enrollment_date on the
+    // next page load — retroactively covering the inactive/unenrolled period, so attendance
+    // for that gap wrongly becomes markable again once they return. Only reactivation
+    // (open_enrollment_period) should reopen a period, and it starts from the return date.
     $pdo->exec("
         INSERT INTO student_enrollment_history (student_id, class_id, start_date, end_date)
-        SELECT sc.student_id, sc.class_id, COALESCE(s.enrollment_date, CURDATE()), NULL
+        SELECT sc.student_id, sc.class_id, COALESCE(s.enrollment_date, NOW()), NULL
         FROM student_classes sc
         INNER JOIN students s ON sc.student_id = s.id
-        WHERE NOT EXISTS (
+        WHERE s.status = 'ACTIVE'
+          AND NOT EXISTS (
             SELECT 1 FROM student_enrollment_history h
             WHERE h.student_id = sc.student_id
               AND h.class_id   = sc.class_id
@@ -1570,7 +1595,7 @@ function open_enrollment_period(PDO $pdo, int $studentId, int $classId, ?string 
     ")->execute([
         's'     => $studentId,
         'c'     => $classId,
-        'start' => $startDate ?: date('Y-m-d'),
+        'start' => $startDate ?: date('Y-m-d H:i:s'),
     ]);
 }
 
@@ -1582,7 +1607,7 @@ function close_enrollment_period(PDO $pdo, int $studentId, int $classId, ?string
         SET end_date = :end
         WHERE student_id = :s AND class_id = :c AND end_date IS NULL
     ")->execute([
-        'end' => $endDate ?: date('Y-m-d'),
+        'end' => $endDate ?: date('Y-m-d H:i:s'),
         's'   => $studentId,
         'c'   => $classId,
     ]);
@@ -1711,7 +1736,8 @@ function get_missing_attendance(PDO $pdo, string $startDate, string $endDate, ?i
 
     // 3. Enrolment spans for those classes (a student may have several).
     $enrollStmt = $pdo->prepare("
-        SELECT h.student_id, h.class_id, h.start_date, h.end_date,
+        SELECT h.student_id, h.class_id,
+               DATE(h.start_date) AS start_date, DATE(h.end_date) AS end_date,
                s.student_code, u.full_name
         FROM student_enrollment_history h
         INNER JOIN students s ON h.student_id = s.id
@@ -1993,7 +2019,8 @@ function get_class_session_register(PDO $pdo, int $classSessionId, string $start
 
     // Enrolment spans for the class (rows + per-cell enrolled-on-date).
     $enrollStmt = $pdo->prepare("
-        SELECT h.student_id, h.start_date, h.end_date, s.student_code, s.status, u.full_name
+        SELECT h.student_id, DATE(h.start_date) AS start_date, DATE(h.end_date) AS end_date,
+               s.student_code, s.status, u.full_name
         FROM student_enrollment_history h
         INNER JOIN students s ON h.student_id = s.id
         INNER JOIN users    u ON s.user_id    = u.id
@@ -2033,6 +2060,17 @@ function get_class_session_register(PDO $pdo, int $classSessionId, string $start
         return false;
     };
 
+    // Current roster for this class: a student is a "member" while a student_classes
+    // row exists (removal deletes it). Combined with students.status this tells us who
+    // may currently be marked — mirroring cell-save.php's guard. A student who has left
+    // (unenrolled) or been deactivated is shown read-only until they rejoin/reactivate.
+    $memStmt = $pdo->prepare("SELECT student_id FROM student_classes WHERE class_id = :cid");
+    $memStmt->execute(['cid' => $classId]);
+    $currentMembers = [];
+    foreach ($memStmt->fetchAll() as $r) {
+        $currentMembers[(int)$r['student_id']] = true;
+    }
+
     // Keep a student row only if they overlap the shown window (enrolled on some
     // shown date, or have attendance in range). With no columns, show all enrolled.
     $students = [];
@@ -2048,11 +2086,15 @@ function get_class_session_register(PDO $pdo, int $classSessionId, string $start
         if (!$overlaps && empty($withAtt[$sid]) && !empty($colDateList)) {
             continue;
         }
+        $isMember = isset($currentMembers[$sid]);
         $students[] = [
-            'id'           => $sid,
-            'full_name'    => $m['full_name'],
-            'student_code' => $m['student_code'],
-            'status'       => $m['status'],
+            'id'                => $sid,
+            'full_name'         => $m['full_name'],
+            'student_code'      => $m['student_code'],
+            'status'            => $m['status'],
+            'is_enrolled_member'=> $isMember,
+            // May be marked now only if currently rostered AND active (matches cell-save.php).
+            'is_active_member'  => $isMember && $m['status'] === 'ACTIVE',
         ];
         $enrolled[$sid] = $rowEnrolled;
     }

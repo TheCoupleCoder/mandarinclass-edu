@@ -50,7 +50,7 @@ if ($checkStmt->fetch()) {
 
         $pdo->prepare("DELETE FROM student_classes WHERE student_id = :s AND class_id = :c")
             ->execute(['s' => $studentId, 'c' => $classId]);
-        close_enrollment_period($pdo, $studentId, $classId, app_today());
+        close_enrollment_period($pdo, $studentId, $classId, app_today('Y-m-d H:i:s'));
 
         $pdo->commit();
 

@@ -534,8 +534,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                     <br><small><?php echo e($period['class_code']); ?></small>
                                 </td>
                                 <td data-label="Branch"><?php echo e($period['branch_name']); ?></td>
-                                <td data-label="Joined"><?php echo e($period['start_date']); ?></td>
-                                <td data-label="Left"><?php echo e($period['end_date'] ?: '—'); ?></td>
+                                <td data-label="Joined"><?php echo e(date('Y-m-d H:i', strtotime($period['start_date']))); ?></td>
+                                <td data-label="Left"><?php echo e($period['end_date'] ? date('Y-m-d H:i', strtotime($period['end_date'])) : '—'); ?></td>
                                 <td data-label="Status">
                                     <?php if ($period['end_date'] === null): ?>
                                         <span class="pill pill-success">Active</span>

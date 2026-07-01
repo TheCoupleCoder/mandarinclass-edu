@@ -44,8 +44,8 @@ $sql = "
             SELECT 1 FROM student_enrollment_history h
             WHERE h.student_id = a.student_id
               AND h.class_id   = a.class_id
-              AND a.attendance_date >= h.start_date
-              AND (h.end_date IS NULL OR a.attendance_date <= h.end_date)
+              AND a.attendance_date >= DATE(h.start_date)
+              AND (h.end_date IS NULL OR a.attendance_date <= DATE(h.end_date))
         ) AS enrolled_on_date
     FROM attendance a
     INNER JOIN students s ON a.student_id = s.id
@@ -77,8 +77,8 @@ if ($onlyFlagged) {
             SELECT 1 FROM student_enrollment_history h2
             WHERE h2.student_id = a.student_id
               AND h2.class_id   = a.class_id
-              AND a.attendance_date >= h2.start_date
-              AND (h2.end_date IS NULL OR a.attendance_date <= h2.end_date)
+              AND a.attendance_date >= DATE(h2.start_date)
+              AND (h2.end_date IS NULL OR a.attendance_date <= DATE(h2.end_date))
         )
     ";
 }

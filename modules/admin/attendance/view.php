@@ -141,10 +141,27 @@ $regOptions = [
 // "Not held" occurrences in range, each with any scheduled replacement (manager below).
 $cancelledCols = [];
 foreach ($register['dates'] as $col) {
-    if (!$col['is_replacement'] && $col['is_cancelled']) {
+    // Every "not held" date needs its management row (undo + remove/schedule replacement),
+    // including one whose makeup falls on the same day — that column also carries the
+    // is_replacement flag, so gating on !is_replacement would wrongly hide it.
+    if ($col['is_cancelled']) {
         $col['replacement'] = get_session_replacement($pdo, $classSessionId, $col['date']);
         $cancelledCols[] = $col;
     }
+}
+
+// The register column to highlight: the occurrence the user opened. The exact ?date= /
+// ?makeup_date= wins when it's a real column (covers makeup dates and exact occurrences);
+// otherwise fall back to that week's regular weekday occurrence (board links pass the
+// board's selected day, which may differ from the class's weekday). Null = glow nothing.
+$regSelectedDate = null;
+$regColDates     = array_column($register['dates'], 'date');
+$regSeedExact    = ($seed !== '' && strtotime($seed) !== false) ? date('Y-m-d', strtotime($seed)) : '';
+$regSeedOcc      = getSessionDateForSelectedWeek($regSeedExact !== '' ? $regSeedExact : app_today(), $session['day_of_week']);
+if ($regSeedExact !== '' && in_array($regSeedExact, $regColDates, true)) {
+    $regSelectedDate = $regSeedExact;
+} elseif (in_array($regSeedOcc, $regColDates, true)) {
+    $regSelectedDate = $regSeedOcc;
 }
 
 $statusColors = [
@@ -253,7 +270,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <input type="hidden" name="action" value="cancel">
                             <label style="font-weight:600;">Class didn't run on a date?</label>
                             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;">
-                                <input type="date" name="attendance_date" required class="filter-input" value="<?php echo e($endDate); ?>">
+                                <input type="date" name="attendance_date" required class="filter-input" value="<?php echo e($regSelectedDate ?: $endDate); ?>">
                                 <select name="reason" class="filter-input">
                                     <option value="CANCELLED">Class Cancelled</option>
                                     <option value="HOLIDAY">Public Holiday</option>
@@ -273,7 +290,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <strong><?php echo e(date('D, j M Y', strtotime($col['date']))); ?></strong>
                                             — <?php echo e(session_cancellation_label($col['cancel_reason'])); ?>
                                             <form method="post" action="cancel-session.php" style="display:inline;margin-left:8px;"
-                                                  onsubmit="return confirm('Mark this class as held again on <?php echo e($col['date']); ?>?');">
+                                                  onsubmit="return confirm('Mark this class as held again on <?php echo e($col['date']); ?>?<?php echo $repl ? ' This will also remove the scheduled replacement and clear any attendance recorded for it.' : ''; ?>');">
                                                 <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
                                                 <input type="hidden" name="class_session_id" value="<?php echo e($classSessionId); ?>">
                                                 <input type="hidden" name="attendance_date" value="<?php echo e($col['date']); ?>">
