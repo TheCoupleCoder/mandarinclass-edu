@@ -522,7 +522,7 @@ function ensure_role_permissions_table(PDO $pdo): void
  */
 function reconcile_role_permission_defaults(PDO $pdo): void
 {
-    $target = 4;
+    $target = 5;
 
     $current = $pdo->query("
         SELECT can_view FROM role_permissions
@@ -588,6 +588,26 @@ function reconcile_role_permission_defaults(PDO $pdo): void
                 'role' => ROLE_STUDENT, 'mk' => $mk,
             ]);
         }
+    }
+
+    // v5 — Teacher Attendance wired in. The teacher row for module_attendance was seeded
+    // all-zero before attendance was permission-enforced, so teachers couldn't mark (or
+    // even view) attendance for their own classes. Grant the built-in teacher defaults
+    // (view/create/edit; delete stays off) for that one row. The attendance screens already
+    // scope teachers to c.teacher_id, so this enables marking only for classes assigned to
+    // them. Leaves admin customisations and every other row untouched.
+    if ($current < 5) {
+        $d = default_role_permission(ROLE_TEACHER, 'module_attendance');
+        $pdo->prepare("
+            UPDATE role_permissions
+            SET can_view = :v, can_create = :c, can_edit = :e
+            WHERE role = :role AND module_key = 'module_attendance'
+        ")->execute([
+            'v'    => $d['view']   ? 1 : 0,
+            'c'    => $d['create'] ? 1 : 0,
+            'e'    => $d['edit']   ? 1 : 0,
+            'role' => ROLE_TEACHER,
+        ]);
     }
 
     $pdo->prepare("
