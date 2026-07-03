@@ -164,6 +164,19 @@ if ($regSeedExact !== '' && in_array($regSeedExact, $regColDates, true)) {
     $regSelectedDate = $regSeedOcc;
 }
 
+// When the opened occurrence is itself a replacement (makeup) class, the "mark as not
+// held" control is hidden — a replacement can't be cancelled or replaced again. To undo
+// it, mark the original date as held (which removes the makeup) from that date's row below.
+$viewingReplacement = false;
+if ($regSelectedDate !== null) {
+    foreach ($register['dates'] as $rc) {
+        if ($rc['date'] === $regSelectedDate && !empty($rc['is_replacement'])) {
+            $viewingReplacement = true;
+            break;
+        }
+    }
+}
+
 $statusColors = [
     'PRESENT' => '#166534',
     'ABSENT'  => '#991b1b',
@@ -263,6 +276,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php if (!$classActive): ?>
                         <p class="muted-text">Class is inactive — session management is disabled.</p>
                     <?php else: ?>
+                        <?php if ($viewingReplacement): ?>
+                            <p class="muted-text" style="margin:0 0 4px;">
+                                This is a <strong>replacement class</strong> — it can't be marked as not held.
+                                To undo it, mark the original date as held (removing the makeup) from its row below.
+                            </p>
+                        <?php else: ?>
                         <form method="post" action="cancel-session.php"
                               onsubmit="return confirm('Mark this class as NOT held on the chosen date? Any attendance recorded for that date will be cleared.');">
                             <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
@@ -280,6 +299,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <button type="submit" class="btn-dark">Mark as not held</button>
                             </div>
                         </form>
+                        <?php endif; ?>
 
                         <?php if (!empty($cancelledCols)): ?>
                             <div style="margin-top:18px;">
