@@ -67,4 +67,5 @@ $pdo->prepare("
 audit_log('CLOSE_CLASS', 'TEACHER_CLASSES',
     'Teacher closed class ID ' . $id . ' (' . $class['class_code'] . ' ' . $class['class_name'] . '), end date ' . $endDate);
 
-redirect('modules/teacher/classes/index.php?closed=1');
+flash_set('success', 'Class closed and archived.');
+redirect('modules/teacher/classes/index.php');

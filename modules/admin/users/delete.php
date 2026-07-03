@@ -22,8 +22,8 @@ if ($id <= 0) {
 }
 
 if ((int)($_SESSION['user_id'] ?? 0) === $id) {
-    $msg = urlencode('You cannot delete your own account.');
-    redirect('modules/admin/users/index.php?error=' . $msg);
+    flash_set('error', 'You cannot delete your own account.');
+    redirect('modules/admin/users/index.php');
 }
 
 $db  = new Database();
@@ -41,16 +41,16 @@ $hasTeacher = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :uid LIMIT 
 $hasTeacher->execute(['uid' => $id]);
 
 if ($hasTeacher->fetch()) {
-    $msg = urlencode('Cannot delete "' . $user['full_name'] . '" — they have a linked Teacher profile. Remove the teacher record first.');
-    redirect('modules/admin/users/index.php?error=' . $msg);
+    flash_set('error', 'Cannot delete "' . $user['full_name'] . '" — they have a linked Teacher profile. Remove the teacher record first.');
+    redirect('modules/admin/users/index.php');
 }
 
 $hasStudent = $pdo->prepare("SELECT id FROM students WHERE user_id = :uid LIMIT 1");
 $hasStudent->execute(['uid' => $id]);
 
 if ($hasStudent->fetch()) {
-    $msg = urlencode('Cannot delete "' . $user['full_name'] . '" — they have a linked Student profile. Remove the student record first.');
-    redirect('modules/admin/users/index.php?error=' . $msg);
+    flash_set('error', 'Cannot delete "' . $user['full_name'] . '" — they have a linked Student profile. Remove the student record first.');
+    redirect('modules/admin/users/index.php');
 }
 
 // Clean up profile picture (file + row) if present
@@ -71,4 +71,5 @@ $pdo->prepare("DELETE FROM users WHERE id = :id")->execute(['id' => $id]);
 
 audit_log('DELETE_USER', 'USERS', 'Deleted user ID ' . $id . ' (' . $user['full_name'] . ')');
 
-redirect('modules/admin/users/index.php?deleted=1');
+flash_set('success', 'User deleted successfully.');
+redirect('modules/admin/users/index.php');

@@ -54,24 +54,24 @@ $hasStudents = $pdo->prepare("SELECT student_id FROM student_classes WHERE class
 $hasStudents->execute(['id' => $id]);
 
 if ($hasStudents->fetch()) {
-    $msg = urlencode('Cannot delete "' . $class['class_name'] . '" — students are enrolled. Remove all enrollments first.');
-    redirect('modules/teacher/classes/index.php?error=' . $msg);
+    flash_set('error', 'Cannot delete "' . $class['class_name'] . '" — students are enrolled. Remove all enrollments first.');
+    redirect('modules/teacher/classes/index.php');
 }
 
 $hasPayments = $pdo->prepare("SELECT id FROM student_class_payments WHERE class_id = :id LIMIT 1");
 $hasPayments->execute(['id' => $id]);
 
 if ($hasPayments->fetch()) {
-    $msg = urlencode('Cannot delete "' . $class['class_name'] . '" — billing records exist for this class.');
-    redirect('modules/teacher/classes/index.php?error=' . $msg);
+    flash_set('error', 'Cannot delete "' . $class['class_name'] . '" — billing records exist for this class.');
+    redirect('modules/teacher/classes/index.php');
 }
 
 $hasAttendance = $pdo->prepare("SELECT id FROM attendance WHERE class_id = :id LIMIT 1");
 $hasAttendance->execute(['id' => $id]);
 
 if ($hasAttendance->fetch()) {
-    $msg = urlencode('Cannot delete "' . $class['class_name'] . '" — attendance records exist for this class.');
-    redirect('modules/teacher/classes/index.php?error=' . $msg);
+    flash_set('error', 'Cannot delete "' . $class['class_name'] . '" — attendance records exist for this class.');
+    redirect('modules/teacher/classes/index.php');
 }
 
 ensure_enrollment_history_table($pdo);
@@ -88,10 +88,11 @@ try {
     $pdo->commit();
 } catch (PDOException $e) {
     $pdo->rollBack();
-    $msg = urlencode('Failed to delete class. Please try again.');
-    redirect('modules/teacher/classes/index.php?error=' . $msg);
+    flash_set('error', 'Failed to delete class. Please try again.');
+    redirect('modules/teacher/classes/index.php');
 }
 
 audit_log('DELETE_CLASS', 'CLASSES', 'Teacher deleted class ID ' . $id . ' (' . $class['class_code'] . ' ' . $class['class_name'] . ')');
 
-redirect('modules/teacher/classes/index.php?deleted=1');
+flash_set('success', 'Class deleted successfully.');
+redirect('modules/teacher/classes/index.php');

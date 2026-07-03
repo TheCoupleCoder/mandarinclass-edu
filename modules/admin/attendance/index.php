@@ -120,7 +120,7 @@ if ($isTeacher) {
     $teacher = $stmt->fetch();
 
     if (!$teacher) {
-        die('Teacher profile not found.');
+        render_error_page('Teacher profile not found.', 404);
     }
     $teacherId = $teacher['id'];
 

@@ -84,6 +84,109 @@ function dashboard_path_by_role(string $role): string
     }
 }
 
+/* =========================
+   Flash messages (one-shot, session-based)
+   Queue feedback before a redirect with flash_set(); the target page prints it
+   once via flash_render(). Unlike ?deleted=1-style URL params, a message never
+   re-appears on refresh and stale alerts can't be bookmarked.
+========================= */
+
+/** Queue a one-shot message for the next rendered page. $type: success|error|warning. */
+function flash_set(string $type, string $message): void
+{
+    $_SESSION['flash'][] = ['type' => $type, 'message' => $message];
+}
+
+/** All queued flash messages, clearing the queue. */
+function flash_get(): array
+{
+    $flashes = $_SESSION['flash'] ?? [];
+    unset($_SESSION['flash']);
+    return is_array($flashes) ? $flashes : [];
+}
+
+/** Echo queued flash messages as alert divs. Call at the top of .page-content. */
+function flash_render(): void
+{
+    $classMap = [
+        'success' => 'alert-success',
+        'error'   => 'alert-error',
+        'warning' => 'alert-warning',
+    ];
+    foreach (flash_get() as $flash) {
+        $cls = $classMap[$flash['type'] ?? ''] ?? 'alert-warning';
+        echo '<div class="' . $cls . '">' . e($flash['message'] ?? '') . '</div>' . "\n";
+    }
+}
+
+/**
+ * Branded, user-facing fatal error page — replaces bare die() so the user
+ * always keeps navigation. Handles both moments a fatal can occur:
+ *   • before any output (POST handlers) → standalone styled page + status code;
+ *   • mid-page after header.php opened the layout → styled card, document closed.
+ * Never returns.
+ */
+function render_error_page(string $message, int $statusCode = 400): void
+{
+    $loggedIn = !empty($_SESSION['user_id']) && function_exists('current_user_role');
+    $backPath = $loggedIn ? dashboard_path_by_role((string)current_user_role()) : 'login.php';
+    $backUrl  = BASE_URL . '/' . ltrim($backPath, '/');
+    $backText = $loggedIn ? '← Back to my dashboard' : '← Back to login';
+    $msg      = e($message);
+    $app      = e(defined('APP_NAME') ? APP_NAME : 'Portal');
+
+    if (!headers_sent()) {
+        http_response_code($statusCode);
+        echo <<<HTML
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Something went wrong | {$app}</title>
+<style>
+    body{margin:0;font-family:'Inter',Arial,sans-serif;background:#f9f3ec;color:#2c160d;
+         min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;}
+    .err-card{background:#fff;border:1px solid #e8dccc;border-radius:14px;
+              box-shadow:0 10px 30px rgba(44,22,13,.08);max-width:460px;width:100%;
+              padding:36px 32px;text-align:center;}
+    .err-card h1{font-size:22px;margin:0 0 10px;}
+    .err-card p{color:#6d584a;font-size:15px;line-height:1.5;margin:0 0 24px;}
+    .err-btn{display:inline-block;background:#8b451e;color:#fff;text-decoration:none;
+             font-weight:700;font-size:15px;padding:12px 22px;border-radius:10px;}
+    .err-btn:hover{background:#6e3415;}
+</style>
+</head>
+<body>
+<div class="err-card">
+    <h1>Something went wrong</h1>
+    <p>{$msg}</p>
+    <a class="err-btn" href="{$backUrl}">{$backText}</a>
+</div>
+</body>
+</html>
+HTML;
+    } else {
+        // header.php already opened <body> and .app-wrapper (sidebar not yet
+        // included) — render a self-contained card and close the document.
+        echo <<<HTML
+<main class="main-content">
+    <div class="page-content">
+        <div class="content-card" style="max-width:560px;">
+            <h2 style="margin-top:0;">Something went wrong</h2>
+            <div class="alert-error">{$msg}</div>
+            <p style="margin-bottom:0;"><a href="{$backUrl}">{$backText}</a></p>
+        </div>
+    </div>
+</main>
+</div>
+</body>
+</html>
+HTML;
+    }
+    exit;
+}
+
 /**
  * Cloudflare's published edge IP ranges (https://www.cloudflare.com/ips/).
  * If the site ever moves off Cloudflare, this list is simply never matched —
@@ -243,7 +346,7 @@ function enforce_csrf_protection(): void
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!verify_csrf_token()) {
             http_response_code(403);
-            die('Invalid security token. Please go back, refresh the page, and try again.');
+            render_error_page('Invalid security token. Please go back, refresh the page, and try again.', 403);
         }
     }
 }

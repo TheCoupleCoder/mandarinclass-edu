@@ -22,12 +22,10 @@ $studentStmt->execute(['user_id' => $_SESSION['user_id']]);
 $student = $studentStmt->fetch();
 
 if (!$student) {
-    die('Student profile not found.');
+    render_error_page('Student profile not found.', 404);
 }
 $studentId = $student['id'];
 
-$flashError   = $_GET['error']   ?? '';
-$flashSuccess = $_GET['success'] ?? '';
 
 // Active online classes with a free seat that the student isn't already in.
 $classesStmt = $pdo->prepare("
@@ -78,12 +76,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
 
-        <?php if ($flashError): ?>
-            <div class="alert-error"><?php echo e($flashError); ?></div>
-        <?php endif; ?>
-        <?php if ($flashSuccess): ?>
-            <div class="alert-success"><?php echo e($flashSuccess); ?></div>
-        <?php endif; ?>
+        <?php flash_render(); ?>
 
         <div class="content-card">
             <div class="page-title-row">

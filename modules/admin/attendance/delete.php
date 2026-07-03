@@ -38,10 +38,10 @@ $pdo->prepare("DELETE FROM attendance WHERE id = :id")->execute(['id' => $attend
 
 audit_log('DELETE_ATTENDANCE', 'ATTENDANCE', 'Deleted attendance record ID ' . $attendanceId);
 
+flash_set('success', 'Attendance record deleted.');
 $qs = http_build_query([
     'class_session_id' => $classSessionId,
     'start_date'       => $startDate,
     'end_date'         => $endDate,
-    'deleted'          => '1',
 ]);
 redirect('modules/admin/attendance/view.php?' . $qs);

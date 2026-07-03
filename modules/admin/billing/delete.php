@@ -80,8 +80,8 @@ try {
     $pdo->commit();
 } catch (PDOException $e) {
     $pdo->rollBack();
-    $msg = urlencode('Failed to delete the billing record. Please try again.');
-    redirect('modules/admin/billing/index.php?error=' . $msg);
+    flash_set('error', 'Failed to delete the billing record. Please try again.');
+    redirect('modules/admin/billing/index.php');
 }
 
 // Best-effort proof-file cleanup (after commit). basename() guards the path.
@@ -99,4 +99,5 @@ audit_log('DELETE_BILLING', 'BILLING',
     . ', paid RM' . number_format((float)$billing['amount_paid'], 2)
     . ', status ' . $billing['payment_status']);
 
-redirect('modules/admin/billing/index.php?deleted=1');
+flash_set('success', 'Billing record deleted.');
+redirect('modules/admin/billing/index.php');

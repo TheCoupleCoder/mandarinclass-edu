@@ -28,7 +28,7 @@ $studentStmt->execute(['user_id' => $_SESSION['user_id']]);
 $student = $studentStmt->fetch();
 
 if (!$student) {
-    die('Student profile not found.');
+    render_error_page('Student profile not found.', 404);
 }
 $studentId = $student['id'];
 
@@ -37,7 +37,8 @@ $classId = (int)($_POST['class_id'] ?? 0);
 /** Bounce back to browse with a flash message. */
 function bookingRedirect(string $type, string $message): void
 {
-    redirect('modules/student/online-classes/browse.php?' . $type . '=' . rawurlencode($message));
+    flash_set($type, $message);
+    redirect('modules/student/online-classes/browse.php');
 }
 
 if ($classId <= 0) {

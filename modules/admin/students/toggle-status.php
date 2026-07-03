@@ -70,7 +70,8 @@ try {
     $pdo->commit();
 } catch (PDOException $e) {
     $pdo->rollBack();
-    redirect('modules/admin/students/index.php?error=' . urlencode('Could not update student status. Please try again.'));
+    flash_set('error', 'Could not update student status. Please try again.');
+    redirect('modules/admin/students/index.php');
 }
 
 audit_log('TOGGLE_STUDENT_STATUS', 'STUDENTS', 'Student ID ' . $id . ' status changed to ' . $newStatus);
@@ -88,7 +89,7 @@ if ($newStatus === 'INACTIVE') {
         $owedStmt->execute(['s' => $id]);
         $owe = $owedStmt->fetch();
         if ($owe && (float)$owe['owed'] > 0) {
-            $redirectUrl .= '?notice=' . urlencode(
+            flash_set('warning',
                 'Student deactivated — note they still have RM' . number_format((float)$owe['owed'], 2)
                 . ' outstanding across ' . (int)$owe['n'] . ' unpaid invoice' . ((int)$owe['n'] === 1 ? '' : 's') . '.'
             );

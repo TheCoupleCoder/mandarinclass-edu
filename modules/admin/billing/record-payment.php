@@ -139,7 +139,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 );
             }
 
-            redirect('modules/admin/billing/view.php?id=' . $id);
+            flash_set('success', 'Payment recorded.'); redirect('modules/admin/billing/view.php?id=' . $id);
         } catch (PDOException $e) {
             $pdo->rollBack();
             $error = 'Failed to record payment.';

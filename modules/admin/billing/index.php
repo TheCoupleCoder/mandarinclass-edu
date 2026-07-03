@@ -170,8 +170,6 @@ function status_pill(string $status): string
 }
 
 $isSuperAdmin = current_user_role() === ROLE_SUPER_ADMIN;
-$flashDeleted = isset($_GET['deleted']);
-$flashError   = isset($_GET['error']) ? urldecode($_GET['error']) : '';
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -187,12 +185,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
 
-        <?php if ($flashDeleted): ?>
-            <div class="alert-success">Billing record deleted.</div>
-        <?php endif; ?>
-        <?php if ($flashError): ?>
-            <div class="alert-error"><?php echo e($flashError); ?></div>
-        <?php endif; ?>
+        <?php flash_render(); ?>
 
         <?php if ($showCreditDebt && $creditDebtStudents > 0): ?>
         <div class="content-card" style="border-left:6px solid var(--danger);background:#fff5f5;">

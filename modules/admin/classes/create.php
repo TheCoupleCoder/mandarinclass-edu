@@ -39,7 +39,7 @@ if ($isTeacher) {
     $tStmt->execute(['uid' => $_SESSION['user_id']]);
     $tRow = $tStmt->fetch();
     if (!$tRow) {
-        die('Teacher profile not found.');
+        render_error_page('Teacher profile not found.', 404);
     }
     $selfTeacherId = (int)$tRow['id'];
 } else {

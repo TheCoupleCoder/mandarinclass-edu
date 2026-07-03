@@ -45,7 +45,7 @@ if ($isTeacher) {
     $teacher = $teacherStmt->fetch();
 
     if (!$teacher) {
-        die('Teacher profile not found.');
+        render_error_page('Teacher profile not found.', 404);
     }
 
     $sessStmt = $pdo->prepare("
@@ -118,7 +118,7 @@ if ($action === 'uncancel') {
         $pdo->commit();
     } catch (PDOException $e) {
         $pdo->rollBack();
-        die('Failed to mark session as held.');
+        render_error_page('Failed to mark session as held. Please try again.', 500);
     }
 
     audit_log('SESSION_UNCANCELLED', 'ATTENDANCE',
@@ -162,7 +162,7 @@ if ($action === 'uncancel') {
         $pdo->commit();
     } catch (PDOException $e) {
         $pdo->rollBack();
-        die('Failed to mark session as not held.');
+        render_error_page('Failed to mark session as not held. Please try again.', 500);
     }
 
     audit_log('SESSION_CANCELLED', 'ATTENDANCE',

@@ -38,4 +38,5 @@ $pdo->prepare("DELETE FROM packages WHERE id = :id")->execute(['id' => $id]);
 
 audit_log('DELETE_PACKAGE', 'PACKAGES', 'Deleted package ID ' . $id . ' (' . $package['label'] . ')');
 
-redirect('modules/admin/packages/index.php?deleted=1');
+flash_set('success', 'Package deleted successfully.');
+redirect('modules/admin/packages/index.php');

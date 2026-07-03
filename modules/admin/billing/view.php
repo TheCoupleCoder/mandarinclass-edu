@@ -35,8 +35,6 @@ $transactions = $transactionsStmt->fetchAll();
 
 $balance = (float)$payment['amount_due'] - (float)$payment['amount_paid'];
 
-$flashSuccess = isset($_GET['deleted_tx']) ? 'Transaction deleted and billing updated.' : '';
-$flashError   = isset($_GET['error'])      ? urldecode($_GET['error'])                  : '';
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -135,12 +133,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <h2>Payment Transactions</h2>
 
-            <?php if ($flashSuccess): ?>
-                <div class="alert-success"><?php echo e($flashSuccess); ?></div>
-            <?php endif; ?>
-            <?php if ($flashError): ?>
-                <div class="alert-error"><?php echo e($flashError); ?></div>
-            <?php endif; ?>
+        <?php flash_render(); ?>
 
             <div class="table-scroll">
                 <table>

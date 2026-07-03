@@ -54,7 +54,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($ok) {
                 audit_log('GRANT_CREDITS', 'PACKAGES',
                     'Granted package ID ' . $packageId . ' credits to student ID ' . $studentId);
-                redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId . '&saved=1');
+                flash_set('success', 'Credits updated.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
             }
             $error = 'That package no longer exists.';
         }
@@ -81,13 +81,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $current = credit_balance($pdo, $studentId, $branchId, $levelId);
             $delta   = $target - $current;
             if ($delta === 0) {
-                redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId . '&nochange=1');
+                flash_set('success', 'No change — the balance was already at that value.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
             }
             credit_record($pdo, $studentId, $branchId, $levelId, $delta, $reason, ['note' => $note]);
             audit_log('ADJUST_CREDITS', 'PACKAGES',
                 'Set balance to ' . $target . ' (delta ' . ($delta > 0 ? '+' : '') . $delta . ', ' . $reason
                 . ') for student ID ' . $studentId . ' branch ' . $branchId . ' level ' . $levelId);
-            redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId . '&saved=1');
+            flash_set('success', 'Credits updated.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
         }
     } elseif ($action === 'adjust') {
         require_permission('edit', 'module_packages');
@@ -109,7 +109,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             audit_log('ADJUST_CREDITS', 'PACKAGES',
                 'Adjusted credits by ' . $delta . ' (' . $reason . ') for student ID ' . $studentId
                 . ' branch ' . $branchId . ' level ' . $levelId);
-            redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId . '&saved=1');
+            flash_set('success', 'Credits updated.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
         }
     }
 }
@@ -164,8 +164,6 @@ $ledger = $pdo->prepare("
 $ledger->execute(['s' => $studentId]);
 $ledgerRows = $ledger->fetchAll();
 
-$saved    = isset($_GET['saved']);
-$nochange = isset($_GET['nochange']);
 
 $canEditCredits  = can('edit', 'module_packages');
 $canGrantPackage = can('create', 'module_packages');
@@ -200,12 +198,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
         <p><a href="credits.php">&larr; Back to Student Credits</a></p>
 
-        <?php if ($saved): ?>
-            <div class="alert-success">Credits updated.</div>
-        <?php endif; ?>
-        <?php if ($nochange): ?>
-            <div class="alert-success">No change — the balance was already at that value.</div>
-        <?php endif; ?>
+        <?php flash_render(); ?>
         <?php if ($error): ?>
             <div class="alert-error"><?php echo e($error); ?></div>
         <?php endif; ?>

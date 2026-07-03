@@ -187,7 +187,6 @@ if ($role === ROLE_STUDENT) {
 }
 
 $avatarFile   = get_user_avatar($pdo, $targetUserId);
-$flashSuccess = ($isSelf && isset($_GET['uploaded'])) ? 'Profile picture updated successfully.' : '';
 
 // Teacher intro video (feature-gated). render_teacher_video() returns a sandboxed
 // iframe for a YouTube/Vimeo link, a <video> tag for an uploaded file, or ''.
@@ -218,9 +217,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
     <div class="page-content">
 
-        <?php if ($flashSuccess): ?>
-            <div class="alert-success"><?php echo e($flashSuccess); ?></div>
-        <?php endif; ?>
+        <?php flash_render(); ?>
 
         <div class="content-card">
             <div class="page-title-row">

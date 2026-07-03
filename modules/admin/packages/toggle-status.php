@@ -41,4 +41,5 @@ $pdo->prepare("UPDATE packages SET status = :status WHERE id = :id")
 
 audit_log('TOGGLE_PACKAGE_STATUS', 'PACKAGES', 'Package ID ' . $id . ' status changed to ' . $newStatus);
 
-redirect('modules/admin/packages/index.php?toggled=1');
+flash_set('success', 'Package status updated.');
+redirect('modules/admin/packages/index.php');

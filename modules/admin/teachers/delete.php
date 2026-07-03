@@ -42,8 +42,8 @@ $hasClasses = $pdo->prepare("SELECT id FROM classes WHERE teacher_id = :id LIMIT
 $hasClasses->execute(['id' => $id]);
 
 if ($hasClasses->fetch()) {
-    $msg = urlencode('Cannot delete "' . $teacher['full_name'] . '" — they are assigned to one or more classes. Unassign them from all classes first.');
-    redirect('modules/admin/teachers/index.php?error=' . $msg);
+    flash_set('error', 'Cannot delete "' . $teacher['full_name'] . '" — they are assigned to one or more classes. Unassign them from all classes first.');
+    redirect('modules/admin/teachers/index.php');
 }
 
 try {
@@ -53,10 +53,11 @@ try {
     $pdo->commit();
 } catch (PDOException $e) {
     $pdo->rollBack();
-    $msg = urlencode('Failed to delete teacher profile. Please try again.');
-    redirect('modules/admin/teachers/index.php?error=' . $msg);
+    flash_set('error', 'Failed to delete teacher profile. Please try again.');
+    redirect('modules/admin/teachers/index.php');
 }
 
 audit_log('DELETE_TEACHER', 'TEACHERS', 'Deleted teacher profile ID ' . $id . ' (' . $teacher['employee_code'] . ' ' . $teacher['full_name'] . ')');
 
-redirect('modules/admin/teachers/index.php?deleted=1');
+flash_set('success', 'Teacher profile deleted successfully.');
+redirect('modules/admin/teachers/index.php');

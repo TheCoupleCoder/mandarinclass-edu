@@ -20,7 +20,7 @@ $studentStmt->execute(['user_id' => $_SESSION['user_id']]);
 $student = $studentStmt->fetch();
 
 if (!$student) {
-    die('Student profile not found.');
+    render_error_page('Student profile not found.', 404);
 }
 $studentId = $student['id'];
 
@@ -60,9 +60,6 @@ $balance        = (float)$payment['amount_due'] - (float)$payment['amount_paid']
 $isSettled      = in_array($payment['payment_status'], ['PAID', 'WAIVED']);
 $hasPendingProof = !$isSettled && array_filter($proofs, fn($p) => $p['status'] === 'PENDING');
 
-$flashProofSubmitted = isset($_GET['proof_submitted']);
-$flashProofError     = isset($_GET['proof_error']) ? urldecode($_GET['proof_error']) : '';
-
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -76,15 +73,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
 
-        <?php if ($flashProofSubmitted): ?>
-            <div class="alert-success" style="margin-bottom:20px;">
-                Your proof of payment has been submitted and is pending review. We'll update your record once it's confirmed.
-            </div>
-        <?php endif; ?>
-
-        <?php if ($flashProofError): ?>
-            <div class="alert-error" style="margin-bottom:20px;"><?php echo e($flashProofError); ?></div>
-        <?php endif; ?>
+        <?php flash_render(); ?>
 
         <div class="content-card">
             <div class="page-title-row">

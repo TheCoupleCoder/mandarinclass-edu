@@ -84,7 +84,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                             audit_log('UPLOAD_AVATAR', 'ACCOUNT', 'User updated their profile picture.');
 
-                            redirect('modules/account/profile.php?uploaded=1');
+                            flash_set('success', 'Profile picture updated successfully.');
+                            redirect('modules/account/profile.php');
                         }
                     }
                 }

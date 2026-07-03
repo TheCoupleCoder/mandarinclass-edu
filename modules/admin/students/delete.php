@@ -42,8 +42,8 @@ $hasBilling = $pdo->prepare("SELECT id FROM student_class_payments WHERE student
 $hasBilling->execute(['id' => $id]);
 
 if ($hasBilling->fetch()) {
-    $msg = urlencode('Cannot delete "' . $student['full_name'] . '" — billing records exist. Delete the billing records first.');
-    redirect('modules/admin/students/index.php?error=' . $msg);
+    flash_set('error', 'Cannot delete "' . $student['full_name'] . '" — billing records exist. Delete the billing records first.');
+    redirect('modules/admin/students/index.php');
 }
 
 ensure_enrollment_history_table($pdo);
@@ -60,10 +60,11 @@ try {
     $pdo->commit();
 } catch (PDOException $e) {
     $pdo->rollBack();
-    $msg = urlencode('Failed to delete student. Please try again.');
-    redirect('modules/admin/students/index.php?error=' . $msg);
+    flash_set('error', 'Failed to delete student. Please try again.');
+    redirect('modules/admin/students/index.php');
 }
 
 audit_log('DELETE_STUDENT', 'STUDENTS', 'Deleted student ID ' . $id . ' (' . $student['student_code'] . ' ' . $student['full_name'] . ')');
 
-redirect('modules/admin/students/index.php?deleted=1');
+flash_set('success', 'Student deleted successfully.');
+redirect('modules/admin/students/index.php');

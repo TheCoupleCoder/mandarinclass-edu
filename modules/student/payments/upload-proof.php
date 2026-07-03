@@ -86,7 +86,8 @@ if (!$payment) {
                 'Student ID ' . $studentId . ' uploaded proof for billing ID ' . $paymentId .
                 ' — RM' . number_format($amount, 2));
 
-            redirect('modules/student/payments/view.php?id=' . $paymentId . '&proof_submitted=1');
+            flash_set('success', "Your proof of payment has been submitted and is pending review. We'll update your record once it's confirmed.");
+            redirect('modules/student/payments/view.php?id=' . $paymentId);
 
         } catch (RuntimeException $e) {
             $errorParam = $e->getMessage();
@@ -94,5 +95,5 @@ if (!$payment) {
     }
 }
 
-redirect('modules/student/payments/view.php?id=' . $paymentId .
-         '&proof_error=' . rawurlencode($errorParam));
+flash_set('error', $errorParam);
+redirect('modules/student/payments/view.php?id=' . $paymentId);

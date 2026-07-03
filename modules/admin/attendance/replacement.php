@@ -44,7 +44,7 @@ if ($isTeacher) {
     $teacher = $teacherStmt->fetch();
 
     if (!$teacher) {
-        die('Teacher profile not found.');
+        render_error_page('Teacher profile not found.', 404);
     }
 
     $sessStmt = $pdo->prepare("
@@ -111,7 +111,7 @@ if ($action === 'remove') {
         $pdo->commit();
     } catch (PDOException $e) {
         $pdo->rollBack();
-        die('Failed to remove replacement.');
+        render_error_page('Failed to remove replacement. Please try again.', 500);
     }
 
     audit_log('REPLACEMENT_REMOVED', 'ATTENDANCE',
@@ -130,11 +130,13 @@ $note            = trim($_POST['note'] ?? '');
 $validDate = $replacementDate !== '' && strtotime($replacementDate) !== false;
 
 if (!$validDate || $startTime === '' || $endTime === '') {
-    redirect($backUrl . '&repl_error=1');
+    flash_set('error', 'Please provide a valid replacement date and a start time earlier than the end time.');
+    redirect($backUrl);
 }
 
 if ($startTime >= $endTime) {
-    redirect($backUrl . '&repl_error=1');
+    flash_set('error', 'Please provide a valid replacement date and a start time earlier than the end time.');
+    redirect($backUrl);
 }
 
 $pdo->prepare("

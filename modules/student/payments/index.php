@@ -22,7 +22,7 @@ $studentStmt->execute(['user_id' => $_SESSION['user_id']]);
 $student = $studentStmt->fetch();
 
 if (!$student) {
-    die('Student profile not found.');
+    render_error_page('Student profile not found.', 404);
 }
 $studentId = $student['id'];
 

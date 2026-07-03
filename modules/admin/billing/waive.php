@@ -57,4 +57,5 @@ try {
     // Ignore and redirect back
 }
 
+flash_set('success', 'Invoice waived.');
 redirect('modules/admin/billing/view.php?id=' . $id);

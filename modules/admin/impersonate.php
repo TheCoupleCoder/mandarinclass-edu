@@ -66,7 +66,7 @@ function imp_deny(string $reason): void
         'Blocked impersonation by user id ' . ($_SESSION['user_id'] ?? '?') .
         ' (' . (current_user_role() ?? 'none') . '): ' . $reason);
     http_response_code(403);
-    die('Forbidden.');
+    render_error_page('Forbidden.', 403);
 }
 
 $action         = $_POST['action'] ?? 'start';

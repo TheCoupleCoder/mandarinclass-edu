@@ -23,7 +23,7 @@ $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
 $teacher = $teacherStmt->fetch();
 
 if (!$teacher) {
-    die('Teacher profile not found.');
+    render_error_page('Teacher profile not found.', 404);
 }
 
 $teacherId = $teacher['id'];
@@ -60,9 +60,6 @@ $classesStmt = $pdo->prepare("
 $classesStmt->execute(['teacher_id' => $teacherId]);
 $classes = $classesStmt->fetchAll();
 
-$flashSuccess = isset($_GET['deleted']) ? 'Class deleted successfully.'
-    : (isset($_GET['closed']) ? 'Class closed and archived.' : '');
-$flashError   = isset($_GET['error'])   ? urldecode($_GET['error'])     : '';
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -77,12 +74,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
-        <?php if ($flashSuccess): ?>
-            <div class="alert-success"><?php echo e($flashSuccess); ?></div>
-        <?php endif; ?>
-        <?php if ($flashError): ?>
-            <div class="alert-error"><?php echo e($flashError); ?></div>
-        <?php endif; ?>
+        <?php flash_render(); ?>
         <div class="content-card">
             <div class="filter-form">
                 <div>

@@ -32,7 +32,7 @@ $userStmt->execute(['id' => $userId]);
 $user = $userStmt->fetch();
 
 if (!$user) {
-    die('User profile not found.');
+    render_error_page('User profile not found.', 404);
 }
 
 $teacherStmt = $pdo->prepare("

@@ -71,7 +71,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
             audit_log('CREATE_PACKAGE', 'PACKAGES',
                 'Created package "' . $label . '" (' . $classCount . ' credits, RM' . number_format($monthly, 2) . ')');
-            redirect('modules/admin/packages/index.php?saved=1');
+            flash_set('success', 'Package saved successfully.');
+            redirect('modules/admin/packages/index.php');
         } catch (PDOException $e) {
             $error = 'Failed to save. This branch already has a package for that level and class count.';
         }

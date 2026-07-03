@@ -101,9 +101,6 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $classes = $stmt->fetchAll();
 
-$flashSuccess = isset($_GET['deleted']) ? 'Class deleted successfully.'
-    : (isset($_GET['closed']) ? 'Class closed and archived.' : '');
-$flashError   = isset($_GET['error'])   ? urldecode($_GET['error'])    : '';
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -118,12 +115,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
-        <?php if ($flashSuccess): ?>
-            <div class="alert-success"><?php echo e($flashSuccess); ?></div>
-        <?php endif; ?>
-        <?php if ($flashError): ?>
-            <div class="alert-error"><?php echo e($flashError); ?></div>
-        <?php endif; ?>
+        <?php flash_render(); ?>
         <div class="content-card">
             <div class="page-title-row">
                 <div>

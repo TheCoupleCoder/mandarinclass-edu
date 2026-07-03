@@ -39,7 +39,7 @@ $studentStmt->execute([
 $student = $studentStmt->fetch();
 
 if (!$student) {
-    die('Student profile not found.');
+    render_error_page('Student profile not found.', 404);
 }
 
 $studentId = $student['student_id'];
@@ -91,6 +91,7 @@ if ($showAttendance) {
 
 $weeklySessionsStmt = $pdo->prepare("
     SELECT
+        cs.id AS class_session_id,
         cs.day_of_week,
         cs.start_time,
         cs.end_time,
@@ -127,36 +128,127 @@ foreach ($weeklySessions as $s) {
     $sessionsByDay[$s['day_of_week']][] = $s;
 }
 
+// "Not held" dates and scheduled makeups for the student's sessions, so the
+// Next Class card agrees with the attendance register: a cancelled occurrence
+// is skipped, and an upcoming makeup competes as a candidate. 8-week horizon.
+ensure_class_session_cancellations_table($pdo);
+ensure_class_session_replacements_table($pdo);
+
+$sessionsById = [];
+foreach ($weeklySessions as $s) {
+    $sessionsById[(int)$s['class_session_id']] = $s;
+}
+
+$cancelledDates = []; // [class_session_id][Y-m-d] => true
+$makeups        = []; // upcoming replacement rows for these sessions
+if ($sessionsById) {
+    $ids     = array_keys($sessionsById);
+    $ph      = implode(',', array_fill(0, count($ids), '?'));
+    $horizon = date('Y-m-d', strtotime('+56 days'));
+
+    $cxStmt = $pdo->prepare("
+        SELECT class_session_id, session_date
+        FROM class_session_cancellations
+        WHERE session_date BETWEEN ? AND ? AND class_session_id IN ($ph)
+    ");
+    $cxStmt->execute(array_merge([$today, $horizon], $ids));
+    foreach ($cxStmt->fetchAll() as $c) {
+        $cancelledDates[(int)$c['class_session_id']][$c['session_date']] = true;
+    }
+
+    $repStmt = $pdo->prepare("
+        SELECT original_class_session_id, original_date, replacement_date, start_time, end_time
+        FROM class_session_replacements
+        WHERE replacement_date >= ? AND original_class_session_id IN ($ph)
+    ");
+    $repStmt->execute(array_merge([$today], $ids));
+    $makeups = $repStmt->fetchAll();
+}
+
+// Reflect this week's reality on the weekly board too: a makeup within the
+// next 7 days appears as a card on its weekday, and $makeupByOriginal lets a
+// cancelled occurrence's card point at its scheduled makeup.
+$makeupByOriginal = []; // [sid|original_date] => makeup row
+$weekCutoff = date('Y-m-d', strtotime('+6 days'));
+foreach ($makeups as $r) {
+    $sid = (int)$r['original_class_session_id'];
+    $makeupByOriginal[$sid . '|' . $r['original_date']] = $r;
+
+    $s = $sessionsById[$sid] ?? null;
+    if (!$s || $r['replacement_date'] > $weekCutoff) {
+        continue; // board only shows the rolling week
+    }
+    $s['is_makeup']   = true;
+    $s['makeup_date'] = $r['replacement_date'];
+    $s['start_time']  = $r['start_time'];
+    $s['end_time']    = $r['end_time'];
+    $mDay = $weekDays[(int)date('N', strtotime($r['replacement_date'])) - 1];
+    $s['day_of_week'] = $mDay;
+    $sessionsByDay[$mDay][] = $s;
+}
+
 // Work out the single next class to surface at the top of the dashboard.
 $dayNum = ['MONDAY'=>1,'TUESDAY'=>2,'WEDNESDAY'=>3,'THURSDAY'=>4,'FRIDAY'=>5,'SATURDAY'=>6,'SUNDAY'=>7];
 $nowTs       = time();
 $nextClass   = null;
 $nextBestTs  = null;
 $nextStartTs = null;
-$nextInProgress = false;
+$nextInProgress    = false;
+$nextIsReplacement = false;
 
 foreach ($weeklySessions as $s) {
     if (!isset($dayNum[$s['day_of_week']])) {
         continue;
     }
-    $delta = ($dayNum[$s['day_of_week']] - (int)date('N') + 7) % 7;
+    $sid    = (int)$s['class_session_id'];
+    $delta  = ($dayNum[$s['day_of_week']] - (int)date('N') + 7) % 7;
     $dayStr = date('Y-m-d', strtotime("+{$delta} day"));
-    $start  = strtotime($dayStr . ' ' . $s['start_time']);
-    $end    = strtotime($dayStr . ' ' . $s['end_time']);
-    $inProg = ($nowTs >= $start && $nowTs <= $end);
 
-    // If today's slot already finished, the next occurrence is next week.
-    if ($delta === 0 && $nowTs > $end) {
-        $start  = strtotime('+7 day', $start);
-        $inProg = false;
+    // Walk forward week by week past occurrences that already ended or are
+    // marked "not held" (a session can be cancelled several weeks running).
+    $start = $end = null;
+    for ($i = 0; $i < 8; $i++) {
+        $start = strtotime($dayStr . ' ' . $s['start_time']);
+        $end   = strtotime($dayStr . ' ' . $s['end_time']);
+        if (empty($cancelledDates[$sid][$dayStr]) && $nowTs <= $end) {
+            break;
+        }
+        $dayStr = date('Y-m-d', strtotime($dayStr . ' +7 day'));
     }
+    $inProg = ($nowTs >= $start && $nowTs <= $end);
 
     $effective = $inProg ? $nowTs : $start;
     if ($nextBestTs === null || $effective < $nextBestTs) {
-        $nextBestTs     = $effective;
-        $nextClass      = $s;
-        $nextStartTs    = $start;
-        $nextInProgress = $inProg;
+        $nextBestTs        = $effective;
+        $nextClass         = $s;
+        $nextStartTs       = $start;
+        $nextInProgress    = $inProg;
+        $nextIsReplacement = false;
+    }
+}
+
+// Scheduled makeup classes compete too — a replacement earlier than every
+// regular occurrence becomes the next class, shown with the makeup's times.
+foreach ($makeups as $r) {
+    $s = $sessionsById[(int)$r['original_class_session_id']] ?? null;
+    if (!$s) {
+        continue;
+    }
+    $start = strtotime($r['replacement_date'] . ' ' . $r['start_time']);
+    $end   = strtotime($r['replacement_date'] . ' ' . $r['end_time']);
+    if ($nowTs > $end) {
+        continue; // today's makeup already finished
+    }
+    $inProg    = ($nowTs >= $start);
+    $effective = $inProg ? $nowTs : $start;
+    if ($nextBestTs === null || $effective < $nextBestTs) {
+        $s['start_time']   = $r['start_time']; // card shows the makeup's times
+        $s['end_time']     = $r['end_time'];
+        $nextBestTs        = $effective;
+        $nextClass         = $s;
+        $nextStartTs       = $start;
+        $nextInProgress    = $inProg;
+        $nextIsReplacement = true;
     }
 }
 
@@ -276,6 +368,11 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <h3>Your Next Class</h3>
                 <?php if ($nextClass): ?>
                     <div class="hl-main"><?php echo e($nextClass['class_name']); ?></div>
+                    <?php if ($nextIsReplacement): ?>
+                        <div><span style="display:inline-block;background:#ede9fe;color:#7c3aed;font-size:11px;font-weight:800;
+                                          text-transform:uppercase;letter-spacing:.4px;border-radius:999px;padding:2px 10px;margin:2px 0 6px;"
+                                   title="A makeup session for a class that was marked not held.">Replacement class</span></div>
+                    <?php endif; ?>
                     <div class="hl-sub">
                         <?php if ($nextInProgress): ?>
                             <strong>Happening now</strong>
@@ -367,10 +464,50 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         </div>
 
                         <?php foreach ($sessions as $s): ?>
-                        <?php $accentColor = $cardColors[$s['class_id'] % count($cardColors)]; ?>
-                        <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">
+                        <?php
+                        $accentColor = $cardColors[$s['class_id'] % count($cardColors)];
+                        $isMakeup    = !empty($s['is_makeup']);
+
+                        // Is this session's upcoming occurrence (within the rolling week)
+                        // marked "not held"? If so, does it have a makeup scheduled?
+                        $occCancelled = false;
+                        $occDate      = null;
+                        $occMakeup    = null;
+                        if (!$isMakeup) {
+                            $occSid       = (int)$s['class_session_id'];
+                            $occDelta     = (($dayNum[$s['day_of_week']] ?? 0) - (int)date('N') + 7) % 7;
+                            $occDate      = date('Y-m-d', strtotime("+{$occDelta} day"));
+                            $occCancelled = !empty($cancelledDates[$occSid][$occDate]);
+                            $occMakeup    = $occCancelled ? ($makeupByOriginal[$occSid . '|' . $occDate] ?? null) : null;
+                        } else {
+                            $accentColor = '#7c3aed';
+                        }
+                        ?>
+                        <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;<?php echo $occCancelled ? 'opacity:.78;' : ''; ?>">
                             <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
                             <div class="kanban-card-code"><?php echo e($s['class_code']); ?></div>
+                            <?php if ($isMakeup): ?>
+                                <div style="margin:4px 0;">
+                                    <span style="display:inline-block;background:#ede9fe;color:#7c3aed;font-size:10px;font-weight:800;
+                                                 text-transform:uppercase;letter-spacing:.4px;border-radius:999px;padding:2px 8px;"
+                                          title="A makeup session for a class that was marked not held.">
+                                        Replacement · <?php echo e(date('j M', strtotime($s['makeup_date']))); ?>
+                                    </span>
+                                </div>
+                            <?php elseif ($occCancelled): ?>
+                                <div style="margin:4px 0;">
+                                    <span style="display:inline-block;background:#ececec;color:#666;font-size:10px;font-weight:800;
+                                                 text-transform:uppercase;letter-spacing:.4px;border-radius:999px;padding:2px 8px;">
+                                        Not held · <?php echo e(date('j M', strtotime($occDate))); ?>
+                                    </span>
+                                </div>
+                                <?php if ($occMakeup): ?>
+                                    <div style="font-size:11px;color:#7c3aed;font-weight:700;margin:0 0 4px;">
+                                        Makeup: <?php echo e(date('D, j M', strtotime($occMakeup['replacement_date']))); ?>
+                                        <?php echo e(substr($occMakeup['start_time'], 0, 5)); ?>–<?php echo e(substr($occMakeup['end_time'], 0, 5)); ?>
+                                    </div>
+                                <?php endif; ?>
+                            <?php endif; ?>
                             <div class="kanban-card-meta">
                                 <span style="color:<?php echo $accentColor; ?>;">&#9679;</span>
                                 <?php echo e($s['branch_name']); ?>

@@ -24,7 +24,7 @@ $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
 $teacher = $teacherStmt->fetch();
 
 if (!$teacher) {
-    die('Teacher profile not found.');
+    render_error_page('Teacher profile not found.', 404);
 }
 
 $teacherId = $teacher['id'];

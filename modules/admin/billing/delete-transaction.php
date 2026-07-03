@@ -89,10 +89,11 @@ try {
     $pdo->commit();
 } catch (PDOException $e) {
     $pdo->rollBack();
-    $msg = urlencode('Failed to delete transaction. Please try again.');
-    redirect('modules/admin/billing/view.php?id=' . $billingId . '&error=' . $msg);
+    flash_set('error', 'Failed to delete transaction. Please try again.');
+    redirect('modules/admin/billing/view.php?id=' . $billingId);
 }
 
 audit_log('DELETE_TRANSACTION', 'BILLING', 'Deleted payment transaction ID ' . $txId . ' (RM' . number_format((float)$tx['amount'], 2) . ') from billing ID ' . $billingId);
 
-redirect('modules/admin/billing/view.php?id=' . $billingId . '&deleted_tx=1');
+flash_set('success', 'Transaction deleted and billing updated.');
+redirect('modules/admin/billing/view.php?id=' . $billingId);

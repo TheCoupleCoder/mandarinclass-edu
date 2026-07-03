@@ -60,7 +60,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $today   = date('Y-m-d');
 
     if ($classId <= 0) {
-        redirect($redirectBase . $branchParam . '&err=' . rawurlencode('No class specified.'));
+        flash_set('error', 'No class specified.');
+        redirect($redirectBase . $branchParam);
     }
 
     if ($action === 'enroll') {
@@ -73,15 +74,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $valid = (bool)$vs->fetchColumn();
         }
         if (!$valid) {
-            redirect($redirectBase . $branchParam . '&err=' . rawurlencode('That class is not available for this student.'));
+            flash_set('error', 'That class is not available for this student.');
+            redirect($redirectBase . $branchParam);
         }
         if (in_array($classId, $enrolledIds, true)) {
-            redirect($redirectBase . $branchParam . '&msg=already');
+            flash_set('success', 'The student is already enrolled in that class.');
+            redirect($redirectBase . $branchParam);
         }
         // Don't allow a clashing timetable.
         $conflict = hasClassSessionConflict($pdo, array_merge($enrolledIds, [$classId]));
         if ($conflict !== '') {
-            redirect($redirectBase . $branchParam . '&err=' . rawurlencode('Schedule conflict: ' . $conflict));
+            flash_set('error', 'Schedule conflict: ' . $conflict);
+            redirect($redirectBase . $branchParam);
         }
         try {
             $pdo->beginTransaction();
@@ -92,9 +96,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             audit_log('ENROLL_STUDENT', 'STUDENTS', "Enrolled student ID $id into class ID $classId");
         } catch (PDOException $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
-            redirect($redirectBase . $branchParam . '&err=' . rawurlencode('Could not enrol — please try again.'));
+            flash_set('error', 'Could not enrol — please try again.');
+            redirect($redirectBase . $branchParam);
         }
-        redirect($redirectBase . $branchParam . '&msg=enrolled');
+        flash_set('success', 'Student enrolled in the class.');
+        redirect($redirectBase . $branchParam);
     }
 
     if ($action === 'drop') {
@@ -107,9 +113,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             audit_log('UNENROLL_STUDENT', 'STUDENTS', "Dropped student ID $id from class ID $classId");
         } catch (PDOException $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
-            redirect($redirectBase . $branchParam . '&err=' . rawurlencode('Could not drop — please try again.'));
+            flash_set('error', 'Could not drop — please try again.');
+            redirect($redirectBase . $branchParam);
         }
-        redirect($redirectBase . $branchParam . '&msg=dropped');
+        flash_set('success', 'Student dropped from the class.');
+        redirect($redirectBase . $branchParam);
     }
 
     redirect($redirectBase . $branchParam);
@@ -167,9 +175,6 @@ if (!empty($studentBranchIds)) {
     $available = $availStmt->fetchAll();
 }
 
-$flashMsg = $_GET['msg'] ?? '';
-$flashErr = isset($_GET['err']) ? (string)$_GET['err'] : '';
-
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -183,21 +188,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
 
-        <?php if ($flashErr !== ''): ?>
-            <div class="alert-error" style="margin-bottom:20px;"><?php echo e($flashErr); ?></div>
-        <?php endif; ?>
-        <?php if ($flashMsg !== ''): ?>
-            <?php
-            $flashText = [
-                'enrolled' => 'Student enrolled in the class.',
-                'dropped'  => 'Student dropped from the class.',
-                'already'  => 'The student is already enrolled in that class.',
-            ][$flashMsg] ?? '';
-            ?>
-            <?php if ($flashText !== ''): ?>
-                <div class="alert-success" style="margin-bottom:20px;"><?php echo e($flashText); ?></div>
-            <?php endif; ?>
-        <?php endif; ?>
+        <?php flash_render(); ?>
 
         <div class="content-card">
             <h2 style="margin-top:0;">Classes for <?php echo e($student['full_name']); ?></h2>

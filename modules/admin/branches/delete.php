@@ -36,16 +36,16 @@ $hasClasses = $pdo->prepare("SELECT id FROM classes WHERE branch_id = :id LIMIT 
 $hasClasses->execute(['id' => $id]);
 
 if ($hasClasses->fetch()) {
-    $msg = urlencode('Cannot delete "' . $branch['branch_name'] . '" — classes are assigned to this branch. Reassign or delete the classes first.');
-    redirect('modules/admin/branches/index.php?error=' . $msg);
+    flash_set('error', 'Cannot delete "' . $branch['branch_name'] . '" — classes are assigned to this branch. Reassign or delete the classes first.');
+    redirect('modules/admin/branches/index.php');
 }
 
 $hasStudents = $pdo->prepare("SELECT student_id FROM student_branches WHERE branch_id = :id LIMIT 1");
 $hasStudents->execute(['id' => $id]);
 
 if ($hasStudents->fetch()) {
-    $msg = urlencode('Cannot delete "' . $branch['branch_name'] . '" — students are assigned to this branch.');
-    redirect('modules/admin/branches/index.php?error=' . $msg);
+    flash_set('error', 'Cannot delete "' . $branch['branch_name'] . '" — students are assigned to this branch.');
+    redirect('modules/admin/branches/index.php');
 }
 
 try {
@@ -55,10 +55,11 @@ try {
     $pdo->commit();
 } catch (PDOException $e) {
     $pdo->rollBack();
-    $msg = urlencode('Failed to delete branch. Please try again.');
-    redirect('modules/admin/branches/index.php?error=' . $msg);
+    flash_set('error', 'Failed to delete branch. Please try again.');
+    redirect('modules/admin/branches/index.php');
 }
 
 audit_log('DELETE_BRANCH', 'BRANCHES', 'Deleted branch ID ' . $id . ' (' . $branch['branch_code'] . ' ' . $branch['branch_name'] . ')');
 
-redirect('modules/admin/branches/index.php?deleted=1');
+flash_set('success', 'Branch deleted successfully.');
+redirect('modules/admin/branches/index.php');

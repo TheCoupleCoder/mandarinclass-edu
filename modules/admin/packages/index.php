@@ -62,10 +62,6 @@ foreach ($packages as $row) {
     $grouped[$row['branch_name']][$row['programme_name']][$row['level_name']][] = $row;
 }
 
-$flashSuccess = isset($_GET['saved'])   ? 'Package saved successfully.'
-    : (isset($_GET['deleted']) ? 'Package deleted successfully.'
-    : (isset($_GET['toggled']) ? 'Package status updated.' : ''));
-$flashError   = isset($_GET['error']) ? urldecode($_GET['error']) : '';
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -80,12 +76,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
-        <?php if ($flashSuccess): ?>
-            <div class="alert-success"><?php echo e($flashSuccess); ?></div>
-        <?php endif; ?>
-        <?php if ($flashError): ?>
-            <div class="alert-error"><?php echo e($flashError); ?></div>
-        <?php endif; ?>
+        <?php flash_render(); ?>
 
         <div class="content-card">
             <div class="page-title-row">

@@ -51,7 +51,7 @@ if ($isTeacher) {
     $teacher = $teacherStmt->fetch();
 
     if (!$teacher) {
-        die('Teacher profile not found.');
+        render_error_page('Teacher profile not found.', 404);
     }
 
     $sessionStmt = $pdo->prepare("
@@ -185,7 +185,6 @@ $statusColors = [
     'HOLIDAY' => '#4b5563',
 ];
 
-$flashSuccess = isset($_GET['deleted']) ? 'Attendance record deleted.' : '';
 
 $presetUrl = static function (string $r) use ($classSessionId): string {
     return BASE_URL . '/modules/admin/attendance/view.php?class_session_id=' . (int)$classSessionId . '&range=' . $r;
@@ -222,12 +221,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
     <div class="page-content">
 
-        <?php if ($flashSuccess): ?>
-            <div class="alert-success"><?php echo e($flashSuccess); ?></div>
-        <?php endif; ?>
-        <?php if (isset($_GET['repl_error'])): ?>
-            <div class="alert-error">Please provide a valid replacement date and a start time earlier than the end time.</div>
-        <?php endif; ?>
+        <?php flash_render(); ?>
 
         <div class="content-card">
             <h2><?php echo e($session['class_name']); ?></h2>
