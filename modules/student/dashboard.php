@@ -62,15 +62,18 @@ $showBilling    = is_feature_enabled('module_billing');
 $showAttendance = is_feature_enabled('module_attendance');
 
 $outstandingPayment = 0;
+$outstandingCount   = 0;
 if ($showBilling) {
     $outstandingStmt = $pdo->prepare("
-        SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS total
+        SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS total, COUNT(*) AS n
         FROM student_class_payments
         WHERE student_id = :student_id
           AND payment_status IN ('UNPAID', 'PARTIAL')
     ");
     $outstandingStmt->execute(['student_id' => $studentId]);
-    $outstandingPayment = $outstandingStmt->fetch()['total'] ?? 0;
+    $outstandingRow     = $outstandingStmt->fetch();
+    $outstandingPayment = $outstandingRow['total'] ?? 0;
+    $outstandingCount   = (int)($outstandingRow['n'] ?? 0);
 }
 
 $attendanceSummary = ['PRESENT' => 0, 'ABSENT' => 0, 'LATE' => 0, 'MC' => 0, 'HOLIDAY' => 0];
@@ -279,13 +282,17 @@ $creditBalances = $showCredits ? credit_balances_for_student($pdo, (int)$student
 
 // Value any negative balances as money owed, using the same basis as the admin
 // Student Credits page (shared helper → the two views can never disagree).
-$creditOwed   = ['owed' => 0.0, 'unpriced' => 0, 'price_by_bucket' => [], 'owed_by_bucket' => []];
-$classesOwing = 0; // total negative credits across all levels, as a positive count
+$creditOwed       = ['owed' => 0.0, 'unpriced' => 0, 'price_by_bucket' => [], 'owed_by_bucket' => []];
+$classesOwing     = 0; // total negative credits across all levels, as a positive count
+$creditsRemaining = 0; // total positive credits across all levels
 if ($showCredits && $creditBalances) {
     $creditOwed = credit_owed_from_balances($pdo, $creditBalances);
     foreach ($creditBalances as $cb) {
-        if ((int)$cb['balance'] < 0) {
-            $classesOwing += -(int)$cb['balance'];
+        $bal = (int)$cb['balance'];
+        if ($bal < 0) {
+            $classesOwing += -$bal;
+        } elseif ($bal > 0) {
+            $creditsRemaining += $bal;
         }
     }
 }
@@ -320,11 +327,6 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>Student Dashboard</h1>
-
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Student'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
@@ -333,9 +335,9 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <p class="muted-text">
                 Student Code: <strong><?php echo e($student['student_code']); ?></strong>
                 |
-                Status: <strong><?php echo e($student['status']); ?></strong>
+                Status: <?php echo status_pill($student['status']); ?>
                 |
-                Enrollment Date: <strong><?php echo e($student['enrollment_date']); ?></strong>
+                Enrollment Date: <strong><?php echo friendly_date($student['enrollment_date']); ?></strong>
             </p>
         </div>
 
@@ -406,7 +408,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <div class="hl-main">RM<?php echo number_format((float)$outstandingPayment, 2); ?></div>
                 <div class="hl-sub">
                     <?php if ((float)$outstandingPayment > 0): ?>
-                        Across <?php echo count($outstandingPayments); ?> unpaid invoice<?php echo count($outstandingPayments) !== 1 ? 's' : ''; ?>.
+                        Across <?php echo $outstandingCount; ?> unpaid invoice<?php echo $outstandingCount !== 1 ? 's' : ''; ?>.
                     <?php else: ?>
                         You're all paid up. Thank you!
                     <?php endif; ?>
@@ -422,10 +424,10 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <div class="number"><?php echo e($totalClasses); ?></div>
             </div>
 
-            <?php if ($showBilling): ?>
+            <?php if ($showCredits): ?>
             <div class="dashboard-card">
-                <h3>Outstanding Payment</h3>
-                <div class="number">RM<?php echo number_format((float)$outstandingPayment, 2); ?></div>
+                <h3>Credits Remaining</h3>
+                <div class="number"><?php echo (int)$creditsRemaining; ?></div>
             </div>
             <?php endif; ?>
 
@@ -593,7 +595,13 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         <?php if ($showBilling): ?>
         <div class="content-card">
             <h2>Outstanding Payments</h2>
-            <p class="muted-text">Unpaid or partially paid class fees.</p>
+            <p class="muted-text">
+                Unpaid or partially paid class fees.
+                <?php if ($outstandingCount > count($outstandingPayments)): ?>
+                    Showing <?php echo count($outstandingPayments); ?> of <?php echo $outstandingCount; ?> —
+                    see <a href="<?php echo BASE_URL; ?>/modules/student/payments/index.php">Payment History</a> for the rest.
+                <?php endif; ?>
+            </p>
 
             <div class="table-scroll">
                 <table>
@@ -628,9 +636,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             <td data-label="Branch"><?php echo e($payment['branch_name']); ?></td>
 
                             <td data-label="Period">
-                                <?php echo e($payment['billing_period_start']); ?>
-                                to
-                                <?php echo e($payment['billing_period_end']); ?>
+                                <?php echo friendly_period($payment['billing_period_start'], $payment['billing_period_end']); ?>
                             </td>
 
                             <td data-label="Due">RM<?php echo number_format((float)$payment['amount_due'], 2); ?></td>
@@ -639,7 +645,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
                             <td data-label="Balance">RM<?php echo number_format($balance, 2); ?></td>
 
-                            <td data-label="Status"><?php echo e($payment['payment_status']); ?></td>
+                            <td data-label="Status"><?php echo status_pill($payment['payment_status']); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -674,7 +680,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
                     <?php foreach ($recentAttendance as $attendance): ?>
                         <tr>
-                            <td data-label="Date"><?php echo e($attendance['attendance_date']); ?></td>
+                            <td data-label="Date"><?php echo friendly_date($attendance['attendance_date']); ?></td>
 
                             <td data-label="Class">
                                 <?php echo e($attendance['class_name']); ?><br>

@@ -76,6 +76,17 @@
     .reg-holiday .reg-sel { color:#555; }
     .reg-saved { box-shadow:inset 0 0 0 2px #2d6a4f; }
 
+    /* Failed-save feedback: a small auto-dismissing toast instead of alert(),
+       which is jarring mid-marking on mobile. Fixed so it never shifts layout. */
+    .reg-toast {
+        position:fixed; left:50%; bottom:24px; transform:translateX(-50%) translateY(16px);
+        background:#7a2020; color:#fff; padding:12px 18px; border-radius:10px;
+        font-size:13.5px; font-weight:600; box-shadow:0 6px 20px rgba(0,0,0,.25);
+        max-width:90vw; z-index:9999; opacity:0; pointer-events:none;
+        transition:opacity .2s ease, transform .2s ease;
+    }
+    .reg-toast.reg-toast-show { opacity:1; transform:translateX(-50%) translateY(0); }
+
     /* Mobile-only session navigation (one column at a time). Hidden on desktop. */
     .reg-nav { display:none; }
 
@@ -150,6 +161,8 @@ foreach ($regDates as $rci => $rc) {
         <span class="reg-nav-label"></span>
         <button type="button" class="reg-nav-btn" data-dir="1" aria-label="Next session">›</button>
     </div>
+
+    <div id="regToast" class="reg-toast" role="alert" aria-live="assertive"></div>
 
     <div class="register-wrap">
         <table class="register-table" data-session="<?php echo (int)$classSessionId; ?>" data-cols="<?php echo count($regDates); ?>" data-center="<?php echo (int)$regCenterCi; ?>">
@@ -271,6 +284,18 @@ foreach ($regDates as $rci => $rc) {
             if (COLOR[status]) { td.classList.add(COLOR[status]); }
         }
 
+        var regToastEl = document.getElementById('regToast');
+        var regToastTimer = null;
+        function showToast(msg) {
+            if (!regToastEl) { return; }
+            regToastEl.textContent = msg;
+            regToastEl.classList.add('reg-toast-show');
+            clearTimeout(regToastTimer);
+            regToastTimer = setTimeout(function () {
+                regToastEl.classList.remove('reg-toast-show');
+            }, 3500);
+        }
+
         document.addEventListener('change', function (e) {
             var sel = e.target;
             if (!sel.classList || !sel.classList.contains('reg-sel')) { return; }
@@ -298,13 +323,13 @@ foreach ($regDates as $rci => $rc) {
                         setTimeout(function () { td.classList.remove('reg-saved'); }, 700);
                     } else {
                         sel.value = prev;
-                        alert((d && d.error) ? d.error : 'Could not save attendance.');
+                        showToast((d && d.error) ? d.error : 'Could not save attendance.');
                     }
                 })
                 .catch(function () {
                     sel.disabled = false;
                     sel.value = prev;
-                    alert('Network error — attendance not saved.');
+                    showToast('Network error — attendance not saved.');
                 });
         });
 

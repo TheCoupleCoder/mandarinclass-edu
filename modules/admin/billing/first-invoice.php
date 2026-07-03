@@ -172,12 +172,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>New Student Invoice</h1>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Billing', 'href' => BASE_URL . '/modules/admin/billing/index.php'],
+                ['label' => 'New Student Invoice'],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>New Student Invoice</h1>
+        </div>
     </div>
 
     <div class="page-content">
-        <p><a href="index.php">&larr; Back to Billing</a></p>
-
         <div class="content-card">
             <?php if ($success): ?>
                 <div class="alert-success"><?php echo e($success); ?></div>

@@ -41,7 +41,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>View Billing</h1>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Billing', 'href' => BASE_URL . '/modules/admin/billing/index.php'],
+                ['label' => $payment['student_name']],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>View Billing</h1>
+        </div>
     </div>
 
     <div class="page-content">
@@ -127,7 +136,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php endif; ?>
             </div>
 
-            <a href="index.php">Back to Billing</a>
         </div>
 
         <div class="content-card">

@@ -78,10 +78,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Payment Proofs</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Billing', 'href' => BASE_URL . '/modules/admin/billing/index.php'],
+                ['label' => 'Payment Proofs'],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Payment Proofs</h1>
         </div>
     </div>
 
@@ -109,7 +114,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <h2 style="margin:0 0 2px;"><?php echo ucfirst(strtolower($statusFilter ?: 'All')); ?> Submissions</h2>
                     <p class="muted-text" style="margin:0;"><?php echo count($proofs); ?> record<?php echo count($proofs) === 1 ? '' : 's'; ?></p>
                 </div>
-                <a href="index.php" class="btn-dark">← Back to Billing</a>
             </div>
 
             <?php if (empty($proofs)): ?>

@@ -16,62 +16,27 @@ $pdo = $db->connect();
 
 $search = trim($_GET['search'] ?? '');
 
-if ($search !== '') {
-    $searchParam = '%' . $search . '%';
-    if(current_user_role() == ROLE_SUPER_ADMIN){
-        $stmt = $pdo->prepare("
-            SELECT *
-            FROM users
-            WHERE username LIKE :s1
-            OR email LIKE :s2
-            OR full_name LIKE :s3
-            OR mobile_number LIKE :s4
-            ORDER BY id DESC
-        ");
-        $stmt->execute([
-            's1' => $searchParam,
-            's2' => $searchParam,
-            's3' => $searchParam,
-            's4' => $searchParam,
-        ]);
-    } else {
-        $stmt = $pdo->prepare("
-            SELECT *
-            FROM users
-            WHERE (
-                username LIKE :s1
-                OR email LIKE :s2
-                OR full_name LIKE :s3
-                OR mobile_number LIKE :s4
-            )
-            AND role != 'SUPER_ADMIN'
-            ORDER BY id DESC
-        ");
-        $stmt->execute([
-            's1' => $searchParam,
-            's2' => $searchParam,
-            's3' => $searchParam,
-            's4' => $searchParam,
-        ]);
-    }
-} else {
-    if(current_user_role() == ROLE_SUPER_ADMIN){
-        $stmt = $pdo->query("
-            SELECT *
-            FROM users
-            ORDER BY id DESC
-        ");
-    } else {
-        $stmt = $pdo->query("
-            SELECT *
-            FROM users
-            WHERE ROLE != 'SUPER_ADMIN'
-            ORDER BY id DESC
-        ");
-    }
+$sql    = "SELECT * FROM users WHERE 1 = 1";
+$params = [];
+
+if (current_user_role() !== ROLE_SUPER_ADMIN) {
+    $sql .= " AND role != 'SUPER_ADMIN'";
 }
 
-$users = $stmt->fetchAll();
+if ($search !== '') {
+    $sql .= " AND (username LIKE :s1 OR email LIKE :s2 OR full_name LIKE :s3 OR mobile_number LIKE :s4)";
+    $like = '%' . $search . '%';
+    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like; $params['s4'] = $like;
+}
+
+$page    = max(1, (int)($_GET['page'] ?? 1));
+$perPage = 25;
+$pag = paginate($pdo, $sql, $params, $page, $perPage, 'ORDER BY id DESC');
+
+$users      = $pag['rows'];
+$page       = $pag['page'];
+$totalPages = $pag['totalPages'];
+$total      = $pag['total'];
 
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
@@ -80,10 +45,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>User Management</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
@@ -103,6 +64,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search by name, username, email, mobile..." value="<?php echo e($search); ?>">
                     <button type="submit">Search</button>
+                    <?php if ($search !== ''): ?>
+                        <a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php" class="btn-link">Clear ✕</a>
+                    <?php endif; ?>
                 </div>
             </form>
 
@@ -170,6 +134,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+
+            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
         </div>
     </div>
 

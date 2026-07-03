@@ -78,7 +78,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>View Class</h1>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'My Classes', 'href' => BASE_URL . '/modules/teacher/classes/index.php'],
+                ['label' => $class['class_name']],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>View Class</h1>
+        </div>
     </div>
 
     <div class="page-content">
@@ -179,8 +188,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
             <?php endif; ?>
         </div>
-
-        <a href="index.php">← Back to My Classes</a>
     </div>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

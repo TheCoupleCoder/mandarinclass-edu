@@ -83,9 +83,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Class Details</h1>
-        <div class="user-info">
-            <a href="<?php echo BASE_URL; ?>/modules/student/classes/index.php">← Back to My Classes</a>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'My Classes', 'href' => BASE_URL . '/modules/student/classes/index.php'],
+                ['label' => $class['class_name']],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Class Details</h1>
         </div>
     </div>
 

@@ -91,12 +91,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Programmes</h1>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Packages', 'href' => BASE_URL . '/modules/admin/packages/index.php'],
+                ['label' => 'Programmes'],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Programmes</h1>
+        </div>
     </div>
 
     <div class="page-content">
-        <p><a href="index.php">&larr; Back to Packages</a></p>
-
         <?php if ($error): ?>
             <div class="alert-error"><?php echo e($error); ?></div>
         <?php endif; ?>

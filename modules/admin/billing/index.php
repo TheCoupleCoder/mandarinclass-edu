@@ -54,8 +54,84 @@ $classList = $pdo->query("
     ORDER BY b.branch_name, c.class_name
 ")->fetchAll();
 
-// ── Main query ───────────────────────────────────────────────────────────────
-$sql = "
+// ── Shared FROM/JOIN/WHERE, reused by the aggregate summary and the page query ─
+$fromSql = "
+    FROM student_class_payments scp
+    INNER JOIN students s   ON scp.student_id = s.id
+    INNER JOIN users u      ON s.user_id      = u.id
+    " . billing_item_joins() . "
+    WHERE 1 = 1
+";
+
+$params = [];
+
+if ($search !== '') {
+    $fromSql .= " AND (u.full_name LIKE :s1 OR s.student_code LIKE :s2
+                   OR c.class_name LIKE :s3 OR c.class_code LIKE :s4
+                   OR pk.label LIKE :s5 OR lv.name LIKE :s6
+                   OR b.branch_name LIKE :s7) ";
+    // Distinct placeholders — :search can't be reused with EMULATE_PREPARES=false.
+    $like = '%' . $search . '%';
+    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like;
+    $params['s4'] = $like; $params['s5'] = $like; $params['s6'] = $like;
+    $params['s7'] = $like;
+}
+
+if ($status === 'OVERDUE') {
+    // Distinct placeholder name from the aggregate query's own :agg_today below —
+    // the same $today value appears twice in one prepared statement, and named
+    // placeholders can't repeat with EMULATE_PREPARES=false.
+    $fromSql .= " AND scp.due_date < :where_today AND scp.payment_status IN ('UNPAID','PARTIAL') ";
+    $params['where_today'] = $today;
+} elseif ($status !== '') {
+    $fromSql .= " AND scp.payment_status = :status ";
+    $params['status'] = $status;
+}
+
+if ($period !== '') {
+    $fromSql .= " AND scp.billing_period_start LIKE :period ";
+    $params['period'] = $period . '%';
+}
+
+if ($classId > 0) {
+    $fromSql .= " AND scp.class_id = :class_id ";
+    $params['class_id'] = $classId;
+}
+
+$hasFilter = ($search !== '' || $status !== '' || $period !== '' || $classId > 0);
+
+// ── Filtered summary — one aggregate query over the full filtered set, not a
+//    PHP loop over (now paginated) rows. Math mirrors the old loop exactly.
+$aggStmt = $pdo->prepare("
+    SELECT
+        COUNT(*) AS n,
+        COALESCE(SUM(scp.amount_due), 0)  AS total_due,
+        COALESCE(SUM(scp.amount_paid), 0) AS total_paid,
+        COALESCE(SUM(CASE WHEN scp.payment_status IN ('UNPAID','PARTIAL')
+                           THEN scp.amount_due - scp.amount_paid ELSE 0 END), 0) AS total_outstanding,
+        COALESCE(SUM(CASE WHEN scp.payment_status IN ('UNPAID','PARTIAL')
+                           AND scp.due_date IS NOT NULL AND scp.due_date <> ''
+                           AND scp.due_date < :agg_today
+                           THEN 1 ELSE 0 END), 0) AS overdue_count
+    {$fromSql}
+");
+$aggStmt->execute(array_merge($params, ['agg_today' => $today]));
+$agg = $aggStmt->fetch();
+
+$totalRecords     = (int)$agg['n'];
+$totalDue         = (float)$agg['total_due'];
+$totalPaid        = (float)$agg['total_paid'];
+$totalOutstanding = (float)$agg['total_outstanding'];
+$overdueCount     = (int)$agg['overdue_count'];
+
+// ── Page of records ─────────────────────────────────────────────────────────
+$perPage    = 25;
+$totalPages = max(1, (int)ceil($totalRecords / $perPage));
+$page       = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
+$offset     = ($page - 1) * $perPage;
+$total      = $totalRecords; // alias — includes/partials/pagination.php's contract
+
+$listStmt = $pdo->prepare("
     SELECT
         scp.id,
         scp.student_id,
@@ -72,102 +148,15 @@ $sql = "
         s.student_code,
         u.full_name AS student_name,
         " . billing_item_columns() . "
-    FROM student_class_payments scp
-    INNER JOIN students s   ON scp.student_id = s.id
-    INNER JOIN users u      ON s.user_id      = u.id
-    " . billing_item_joins() . "
-    WHERE 1 = 1
-";
+    {$fromSql}
+    ORDER BY scp.billing_period_start DESC, u.full_name ASC
+    LIMIT {$perPage} OFFSET {$offset}
+");
+$listStmt->execute($params);
+$payments = $listStmt->fetchAll();
 
-$params = [];
-
-if ($search !== '') {
-    $sql .= " AND (u.full_name LIKE :s1 OR s.student_code LIKE :s2
-                   OR c.class_name LIKE :s3 OR c.class_code LIKE :s4
-                   OR pk.label LIKE :s5 OR lv.name LIKE :s6
-                   OR b.branch_name LIKE :s7) ";
-    // Distinct placeholders — :search can't be reused with EMULATE_PREPARES=false.
-    $like = '%' . $search . '%';
-    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like;
-    $params['s4'] = $like; $params['s5'] = $like; $params['s6'] = $like;
-    $params['s7'] = $like;
-}
-
-if ($status === 'OVERDUE') {
-    $sql .= " AND scp.due_date < :today AND scp.payment_status IN ('UNPAID','PARTIAL') ";
-    $params['today'] = $today;
-} elseif ($status !== '') {
-    $sql .= " AND scp.payment_status = :status ";
-    $params['status'] = $status;
-}
-
-if ($period !== '') {
-    $sql .= " AND scp.billing_period_start LIKE :period ";
-    $params['period'] = $period . '%';
-}
-
-if ($classId > 0) {
-    $sql .= " AND scp.class_id = :class_id ";
-    $params['class_id'] = $classId;
-}
-
-$sql .= " ORDER BY scp.billing_period_start DESC, u.full_name ASC ";
-
-$stmt = $pdo->prepare($sql);
-$stmt->execute($params);
-$payments = $stmt->fetchAll();
-
-// ── Compute filtered summary ──────────────────────────────────────────────────
-$totalRecords  = count($payments);
-$totalDue      = 0.0;
-$totalPaid     = 0.0;
-$totalOutstanding = 0.0;
-$overdueCount  = 0;
-
-foreach ($payments as $p) {
-    $totalDue  += (float)$p['amount_due'];
-    $totalPaid += (float)$p['amount_paid'];
-    if (in_array($p['payment_status'], ['UNPAID', 'PARTIAL'])) {
-        $totalOutstanding += (float)$p['amount_due'] - (float)$p['amount_paid'];
-        if (!empty($p['due_date']) && $p['due_date'] < $today) {
-            $overdueCount++;
-        }
-    }
-}
-
-$hasFilter = ($search !== '' || $status !== '' || $period !== '' || $classId > 0);
-
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-/**
- * Returns "Jun 2026" for a full calendar month, otherwise "1 Jun – 30 Jun 2026".
- */
-function friendly_period(string $start, string $end): string
-{
-    if (empty($start) || empty($end)) return e($start) . '–' . e($end);
-    $s    = new DateTime($start);
-    $e    = new DateTime($end);
-    $last = (new DateTime($start))->modify('last day of this month')->format('Y-m-d');
-    if ($s->format('d') === '01' && $end === $last) {
-        return $s->format('M Y');
-    }
-    if ($s->format('Y-m') === $e->format('Y-m')) {
-        return $s->format('j') . '–' . $e->format('j M Y');
-    }
-    return $s->format('j M Y') . ' – ' . $e->format('j M Y');
-}
-
-function status_pill(string $status): string
-{
-    $map = [
-        'UNPAID'  => ['pill-danger',  'Unpaid'],
-        'PARTIAL' => ['pill-warning', 'Partial'],
-        'PAID'    => ['pill-success', 'Paid'],
-        'WAIVED'  => ['pill-neutral', 'Waived'],
-    ];
-    [$cls, $label] = $map[$status] ?? ['pill-neutral', e($status)];
-    return '<span class="pill ' . $cls . '">' . $label . '</span>';
-}
+// friendly_period() and status_pill() now live in includes/functions.php,
+// shared with the student dashboard/payments pages.
 
 $isSuperAdmin = current_user_role() === ROLE_SUPER_ADMIN;
 
@@ -177,10 +166,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>Billing Management</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
@@ -495,6 +480,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+
+            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
 
         </div>
     </div><!-- /.page-content -->

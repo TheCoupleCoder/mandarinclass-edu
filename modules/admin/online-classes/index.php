@@ -75,10 +75,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>Online Classes</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
@@ -93,7 +89,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <form method="get">
                 <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search class, subject, teacher..." value="<?php echo e($search); ?>">
-                    <select name="status" class="filter-input">
+                    <select name="status" class="filter-input" onchange="this.form.submit()">
                         <option value="">All statuses</option>
                         <?php foreach ($statuses as $st): ?>
                             <option value="<?php echo $st; ?>" <?php echo $statusFilt === $st ? 'selected' : ''; ?>>
@@ -102,8 +98,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php endforeach; ?>
                     </select>
                     <button type="submit">Filter</button>
+                    <?php if ($search !== '' || $statusFilt !== ''): ?>
+                        <a href="<?php echo BASE_URL; ?>/modules/admin/online-classes/index.php" class="btn-link">Clear ✕</a>
+                    <?php endif; ?>
                 </div>
             </form>
+
+            <p class="muted-text" style="margin:0 0 10px;">
+                <?php echo count($classes); ?> class<?php echo count($classes) === 1 ? '' : 'es'; ?>
+                <?php echo ($search !== '' || $statusFilt !== '') ? 'matching your filters' : 'total'; ?>
+            </p>
 
             <div class="table-scroll">
                 <table>

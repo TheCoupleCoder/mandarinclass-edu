@@ -347,10 +347,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>Attendance Board</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'User'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
@@ -361,7 +357,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <form method="get" class="branch-filter">
                     <?php if (count($branches) > 1): ?>
                         <label><strong>Branch:</strong></label>
-                        <select name="branch_id">
+                        <select name="branch_id" onchange="this.form.submit()">
                             <?php foreach ($branches as $branch): ?>
                                 <option value="<?php echo e($branch['id']); ?>" <?php echo (int)$branch['id'] === $selectedBranchId ? 'selected' : ''; ?>>
                                     <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)

@@ -16,7 +16,7 @@ $pdo = $db->connect();
 
 ensure_package_billing_columns($pdo); // DDL — package invoice columns
 
-$stmt = $pdo->query("
+$sql = "
     SELECT
         pt.*,
         u.full_name AS student_name,
@@ -29,10 +29,16 @@ $stmt = $pdo->query("
     INNER JOIN students s ON scp.student_id = s.id
     INNER JOIN users u ON s.user_id = u.id
     " . billing_item_joins() . "
-    ORDER BY pt.payment_date DESC, pt.id DESC
-");
+";
 
-$transactions = $stmt->fetchAll();
+$page    = max(1, (int)($_GET['page'] ?? 1));
+$perPage = 25;
+$pag = paginate($pdo, $sql, [], $page, $perPage, 'ORDER BY pt.payment_date DESC, pt.id DESC');
+
+$transactions = $pag['rows'];
+$page         = $pag['page'];
+$totalPages   = $pag['totalPages'];
+$total        = $pag['total'];
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -92,6 +98,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+
+            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
         </div>
     </div>
 

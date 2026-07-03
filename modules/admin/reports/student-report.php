@@ -89,7 +89,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <form method="get" class="filter-form">
                 <div>
                     <label>Status</label>
-                    <select name="status" class="filter-input">
+                    <select name="status" class="filter-input" onchange="this.form.submit()">
                         <option value="">All</option>
                         <option value="ACTIVE" <?php echo $status === 'ACTIVE' ? 'selected' : ''; ?>>ACTIVE</option>
                         <option value="INACTIVE" <?php echo $status === 'INACTIVE' ? 'selected' : ''; ?>>INACTIVE</option>
@@ -98,7 +98,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div>
                     <label>Branch</label>
-                    <select name="branch_id" class="filter-input">
+                    <select name="branch_id" class="filter-input" onchange="this.form.submit()">
                         <option value="">All Branches</option>
                         <?php foreach ($branches as $branch): ?>
                             <option value="<?php echo e($branch['id']); ?>" <?php echo (string)$branchId === (string)$branch['id'] ? 'selected' : ''; ?>>
@@ -110,7 +110,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div>
                     <label>Class</label>
-                    <select name="class_id" class="filter-input">
+                    <select name="class_id" class="filter-input" onchange="this.form.submit()">
                         <option value="">All Classes</option>
                         <?php foreach ($classes as $class): ?>
                             <option value="<?php echo e($class['id']); ?>" <?php echo (string)$classId === (string)$class['id'] ? 'selected' : ''; ?>>

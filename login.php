@@ -131,25 +131,6 @@ body{
     opacity:0.85;
 }
 
-.stats{
-    position:relative;
-    z-index:2;
-    display:flex;
-    gap:50px;
-}
-
-.stat-item h2{
-    font-size:42px;
-    margin-bottom:5px;
-    font-family:'Playfair Display', serif;
-}
-
-.stat-item span{
-    font-size:12px;
-    letter-spacing:1px;
-    opacity:0.75;
-}
-
 /* RIGHT PANEL */
 
 .right-panel{
@@ -215,32 +196,29 @@ body{
     background:white;
 }
 
-.row{
-    display:flex;
-    justify-content:space-between;
-    align-items:center;
-    margin-top:14px;
-    margin-bottom:25px;
+.form-group.has-toggle{
+    position:relative;
 }
 
-.remember{
-    display:flex;
-    align-items:center;
-    gap:10px;
-    color:#6d584a;
-    font-size:14px;
+.form-group.has-toggle input{
+    padding-right:48px;
 }
 
-.remember input{
-    width:16px;
-    height:16px;
+.pw-toggle{
+    position:absolute;
+    right:14px;
+    top:40px;
+    background:none;
+    border:none;
+    cursor:pointer;
+    font-size:18px;
+    line-height:1;
+    padding:6px;
+    color:#8a6d58;
 }
 
-.forgot{
-    text-decoration:none;
-    color:#8b451e;
-    font-size:14px;
-    font-weight:600;
+.pw-toggle:hover{
+    color:#3f2416;
 }
 
 .login-btn{
@@ -267,53 +245,6 @@ body{
     border-radius:10px;
     margin-bottom:20px;
     font-size:14px;
-}
-
-.divider{
-    display:flex;
-    align-items:center;
-    gap:15px;
-    margin:28px 0;
-    color:#9a7e68;
-    font-size:14px;
-}
-
-.divider::before,
-.divider::after{
-    content:'';
-    flex:1;
-    height:1px;
-    background:#dbcbbc;
-}
-
-.sso-btn{
-    width:100%;
-    height:58px;
-    border-radius:10px;
-    border:1px solid #d8cabb;
-    background:#fffaf5;
-    cursor:pointer;
-    font-size:15px;
-    font-weight:600;
-    color:#2f1b11;
-    transition:0.2s;
-}
-
-.sso-btn:hover{
-    background:white;
-}
-
-.register{
-    text-align:center;
-    margin-top:28px;
-    font-size:15px;
-    color:#6f5b4b;
-}
-
-.register a{
-    color:#8b451e;
-    font-weight:700;
-    text-decoration:none;
 }
 
 /* MOBILE */
@@ -351,7 +282,7 @@ body{
 <div class="login-wrapper">
 
     <!-- LEFT SIDE -->
-    <div class="left-panel d-none">
+    <div class="left-panel">
 
         <div class="left-overlay"></div>
 
@@ -406,12 +337,15 @@ body{
                            required>
                 </div>
 
-                <div class="form-group">
+                <div class="form-group has-toggle">
                     <label>PASSWORD</label>
                     <input type="password"
                            name="password"
+                           id="loginPassword"
                            placeholder="••••••••"
                            required>
+                    <button type="button" class="pw-toggle" id="loginPwToggle"
+                            aria-label="Show password" title="Show password">👁</button>
                 </div>
 
                 <button type="submit" class="login-btn">
@@ -419,6 +353,20 @@ body{
                 </button>
 
             </form>
+
+            <script>
+            (function () {
+                var input  = document.getElementById('loginPassword');
+                var toggle = document.getElementById('loginPwToggle');
+                toggle.addEventListener('click', function () {
+                    var showing = input.type === 'text';
+                    input.type = showing ? 'password' : 'text';
+                    toggle.textContent = showing ? '👁' : '🙈';
+                    toggle.setAttribute('aria-label', showing ? 'Show password' : 'Hide password');
+                    toggle.title = showing ? 'Show password' : 'Hide password';
+                });
+            })();
+            </script>
 
         </div>
 

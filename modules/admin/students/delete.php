@@ -38,6 +38,15 @@ if (!$student) {
     redirect('modules/admin/students/index.php');
 }
 
+// The confirm page requires typing the exact student code before this form can
+// submit — re-checked here server-side so the endpoint can't be triggered by a
+// crafted request that skips that page.
+$confirmCode = trim($_POST['confirm_code'] ?? '');
+if ($confirmCode !== $student['student_code']) {
+    flash_set('error', 'Deletion not confirmed — the typed code did not match. Nothing was deleted.');
+    redirect('modules/admin/students/delete-confirm.php?id=' . $id);
+}
+
 $hasBilling = $pdo->prepare("SELECT id FROM student_class_payments WHERE student_id = :id LIMIT 1");
 $hasBilling->execute(['id' => $id]);
 

@@ -98,9 +98,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Online Class Detail</h1>
-        <div class="user-info">
-            <a href="<?php echo BASE_URL; ?>/modules/admin/online-classes/index.php">← Back to Online Classes</a>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Online Classes', 'href' => BASE_URL . '/modules/admin/online-classes/index.php'],
+                ['label' => $class['class_name']],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Online Class Detail</h1>
         </div>
     </div>
 

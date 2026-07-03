@@ -72,9 +72,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>View User</h1>
-        <div class="user-info">
-            <a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php">← Back to Users</a>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Users', 'href' => BASE_URL . '/modules/admin/users/index.php'],
+                ['label' => $user['full_name']],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>View User</h1>
         </div>
     </div>
 

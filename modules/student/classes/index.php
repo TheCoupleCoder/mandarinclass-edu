@@ -84,10 +84,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>My Classes</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Student'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">

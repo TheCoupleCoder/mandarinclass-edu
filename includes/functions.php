@@ -188,6 +188,40 @@ HTML;
 }
 
 /**
+ * Paginate a SELECT: runs a COUNT(*) over $baseSql (no ORDER BY/LIMIT — GROUP BY
+ * is fine, COUNT(*) wraps it as a derived table so it counts post-group rows),
+ * clamps $page to the resulting range, then re-runs $baseSql with $orderBy and
+ * LIMIT/OFFSET appended for that page. $perPage/$offset are cast ints, embedded
+ * directly (not bound) since PDO's EMULATE_PREPARES=false makes LIMIT/OFFSET
+ * placeholders awkward — safe here as both are server-computed integers.
+ * Returns ['rows' => [...], 'total' => int, 'page' => int, 'perPage' => int, 'totalPages' => int].
+ */
+function paginate(PDO $pdo, string $baseSql, array $params, int $page, int $perPage, string $orderBy = ''): array
+{
+    $countStmt = $pdo->prepare('SELECT COUNT(*) FROM (' . $baseSql . ') AS pg_count');
+    $countStmt->execute($params);
+    $total = (int)$countStmt->fetchColumn();
+
+    $totalPages = max(1, (int)ceil($total / $perPage));
+    $page       = max(1, min($totalPages, $page));
+    $offset     = ($page - 1) * $perPage;
+
+    $pageSql = $baseSql
+        . ($orderBy !== '' ? ' ' . $orderBy : '')
+        . ' LIMIT ' . (int)$perPage . ' OFFSET ' . (int)$offset;
+    $pageStmt = $pdo->prepare($pageSql);
+    $pageStmt->execute($params);
+
+    return [
+        'rows'       => $pageStmt->fetchAll(),
+        'total'      => $total,
+        'page'       => $page,
+        'perPage'    => $perPage,
+        'totalPages' => $totalPages,
+    ];
+}
+
+/**
  * Cloudflare's published edge IP ranges (https://www.cloudflare.com/ips/).
  * If the site ever moves off Cloudflare, this list is simply never matched —
  * client_ip() then safely falls back to REMOTE_ADDR. Keep it reasonably current.
@@ -2758,4 +2792,53 @@ function proof_status_pill(string $status): string
     ];
     [$cls, $label] = $map[$status] ?? ['pill-neutral', e($status)];
     return '<span class="pill ' . $cls . '">' . $label . '</span>';
+}
+
+/**
+ * Status pill HTML — billing payment statuses and simple ACTIVE/INACTIVE
+ * entity statuses share one map since neither set collides on label text.
+ */
+function status_pill(string $status): string
+{
+    $map = [
+        'UNPAID'   => ['pill-danger',  'Unpaid'],
+        'PARTIAL'  => ['pill-warning', 'Partial'],
+        'PAID'     => ['pill-success', 'Paid'],
+        'WAIVED'   => ['pill-neutral', 'Waived'],
+        'ACTIVE'   => ['pill-success', 'Active'],
+        'INACTIVE' => ['pill-neutral', 'Inactive'],
+    ];
+    [$cls, $label] = $map[$status] ?? ['pill-neutral', e($status)];
+    return '<span class="pill ' . $cls . '">' . $label . '</span>';
+}
+
+/**
+ * Human-friendly billing period: "Jun 2026" for a full calendar month,
+ * otherwise "1 Jun – 30 Jun 2026" (or "1 Jun 2026 – 5 Jul 2026" across months).
+ */
+function friendly_period(string $start, string $end): string
+{
+    if (empty($start) || empty($end)) {
+        return e($start) . '–' . e($end);
+    }
+    $s    = new DateTime($start);
+    $e    = new DateTime($end);
+    $last = (new DateTime($start))->modify('last day of this month')->format('Y-m-d');
+    if ($s->format('d') === '01' && $end === $last) {
+        return $s->format('M Y');
+    }
+    if ($s->format('Y-m') === $e->format('Y-m')) {
+        return $s->format('j') . '–' . $e->format('j M Y');
+    }
+    return $s->format('j M Y') . ' – ' . $e->format('j M Y');
+}
+
+/** Human-friendly single date ("3 Jul 2026"), or the fallback for empty/unparseable input. */
+function friendly_date(?string $date, string $fallback = '—'): string
+{
+    if (empty($date)) {
+        return $fallback;
+    }
+    $ts = strtotime($date);
+    return $ts !== false ? date('j M Y', $ts) : e($date);
 }

@@ -213,9 +213,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Attendance</h1>
-        <div class="user-info">
-            <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">← Back to Board</a>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Attendance', 'href' => BASE_URL . '/modules/admin/attendance/index.php'],
+                ['label' => $session['class_name']],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Attendance</h1>
         </div>
     </div>
 

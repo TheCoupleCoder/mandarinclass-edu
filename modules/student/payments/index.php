@@ -72,26 +72,12 @@ $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
 $payments = $stmt->fetchAll();
 
-function payment_status_pill(string $status): string
-{
-    switch ($status) {
-        case 'PAID':    return 'pill pill-success';
-        case 'PARTIAL': return 'pill pill-warning';
-        case 'WAIVED':  return 'pill';
-        default:        return 'pill pill-danger'; // UNPAID
-    }
-}
-
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
 <main class="main-content">
     <div class="topbar">
         <h1>Payment History</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Student'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
@@ -158,17 +144,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <small><?php echo !empty($p['package_id']) ? '' : e($p['class_code']) . ' · '; ?><?php echo e($p['branch_name']); ?></small>
                             </td>
                             <td data-label="Period" style="font-size:13px;">
-                                <?php echo e($p['billing_period_start']); ?><br>→ <?php echo e($p['billing_period_end']); ?>
+                                <?php echo friendly_period($p['billing_period_start'], $p['billing_period_end']); ?>
                             </td>
-                            <td data-label="Due Date"><?php echo e($p['due_date'] ?: '—'); ?></td>
+                            <td data-label="Due Date"><?php echo friendly_date($p['due_date']); ?></td>
                             <td data-label="Due">RM<?php echo number_format((float)$p['amount_due'], 2); ?></td>
                             <td data-label="Paid">RM<?php echo number_format((float)$p['amount_paid'], 2); ?></td>
                             <td data-label="Balance">RM<?php echo number_format($balance, 2); ?></td>
-                            <td data-label="Status">
-                                <span class="<?php echo payment_status_pill($p['payment_status']); ?>">
-                                    <?php echo e($p['payment_status']); ?>
-                                </span>
-                            </td>
+                            <td data-label="Status"><?php echo status_pill($p['payment_status']); ?></td>
                             <td data-label="" class="no-wrap">
                                 <a href="view.php?id=<?php echo e($p['id']); ?>">View</a>
                             </td>

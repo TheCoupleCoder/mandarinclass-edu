@@ -16,30 +16,25 @@ $pdo = $db->connect();
 
 $search = trim($_GET['search'] ?? '');
 
+$sql    = "SELECT * FROM branches WHERE 1 = 1";
+$params = [];
+
 if ($search !== '') {
-    $stmt = $pdo->prepare("
-        SELECT *
-        FROM branches
-        WHERE branch_code LIKE :s1
-           OR branch_name LIKE :s2
-           OR contact_number LIKE :s3
-           OR email LIKE :s4
-        ORDER BY id DESC
-    ");
     // Distinct placeholders — :search can't be reused with EMULATE_PREPARES=false.
+    $sql .= " AND (branch_code LIKE :s1 OR branch_name LIKE :s2
+                   OR contact_number LIKE :s3 OR email LIKE :s4)";
     $like = '%' . $search . '%';
-    $stmt->execute([
-        's1' => $like, 's2' => $like, 's3' => $like, 's4' => $like,
-    ]);
-} else {
-    $stmt = $pdo->query("
-        SELECT *
-        FROM branches
-        ORDER BY id DESC
-    ");
+    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like; $params['s4'] = $like;
 }
 
-$branches = $stmt->fetchAll();
+$page    = max(1, (int)($_GET['page'] ?? 1));
+$perPage = 25;
+$pag = paginate($pdo, $sql, $params, $page, $perPage, 'ORDER BY id DESC');
+
+$branches   = $pag['rows'];
+$page       = $pag['page'];
+$totalPages = $pag['totalPages'];
+$total      = $pag['total'];
 
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
@@ -48,10 +43,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>Branch Management</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
@@ -68,6 +59,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search by code, name, contact, email..." value="<?php echo e($search); ?>">
                     <button type="submit">Search</button>
+                    <?php if ($search !== ''): ?>
+                        <a href="<?php echo BASE_URL; ?>/modules/admin/branches/index.php" class="btn-link">Clear ✕</a>
+                    <?php endif; ?>
                 </div>
             </form>
 
@@ -125,6 +119,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+
+            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
         </div>
     </div>
 

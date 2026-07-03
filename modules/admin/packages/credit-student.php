@@ -192,12 +192,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Credits — <?php echo e($student['full_name']); ?></h1>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Student Credits', 'href' => BASE_URL . '/modules/admin/packages/credits.php'],
+                ['label' => $student['full_name']],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Credits — <?php echo e($student['full_name']); ?></h1>
+        </div>
     </div>
 
     <div class="page-content">
-        <p><a href="credits.php">&larr; Back to Student Credits</a></p>
-
         <?php flash_render(); ?>
         <?php if ($error): ?>
             <div class="alert-error"><?php echo e($error); ?></div>

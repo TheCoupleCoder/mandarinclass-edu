@@ -105,9 +105,15 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Profile Picture</h1>
-        <div class="user-info">
-            <a href="<?php echo BASE_URL; ?>/modules/account/profile.php">← Back to Profile</a>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'My Profile', 'href' => BASE_URL . '/modules/account/profile.php'],
+                ['label' => 'Profile Picture'],
+            ];
+            require __DIR__ . '/../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Profile Picture</h1>
         </div>
     </div>
 

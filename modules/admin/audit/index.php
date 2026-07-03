@@ -52,11 +52,14 @@ if ($module !== '') {
     $params['module'] = $module;
 }
 
-$sql .= " ORDER BY al.created_at DESC LIMIT 300";
+$page    = max(1, (int)($_GET['page'] ?? 1));
+$perPage = 50; // audit rows are compact — reads well denser than the 25/page default
+$pag = paginate($pdo, $sql, $params, $page, $perPage, 'ORDER BY al.created_at DESC');
 
-$stmt = $pdo->prepare($sql);
-$stmt->execute($params);
-$logs = $stmt->fetchAll();
+$logs       = $pag['rows'];
+$page       = $pag['page'];
+$totalPages = $pag['totalPages'];
+$total      = $pag['total'];
 
 $moduleStmt = $pdo->query("
     SELECT DISTINCT module
@@ -71,18 +74,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>Audit Logs</h1>
-
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
         <div class="content-card">
             <h2>System Activity Logs</h2>
             <p class="muted-text">
-                View recent important system actions. Showing latest 300 records.
+                View important system actions.
             </p>
 
             <form method="get" class="filter-form">
@@ -94,7 +92,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     class="filter-input"
                 >
 
-                <select name="module" class="filter-input">
+                <select name="module" class="filter-input" onchange="this.form.submit()">
                     <option value="">All Modules</option>
                     <?php foreach ($modules as $moduleRow): ?>
                         <option value="<?php echo e($moduleRow['module']); ?>" <?php echo $module === $moduleRow['module'] ? 'selected' : ''; ?>>
@@ -106,6 +104,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <button type="submit" class="primary-btn">
                     Filter
                 </button>
+                <?php if ($search !== '' || $module !== ''): ?>
+                    <a href="<?php echo BASE_URL; ?>/modules/admin/audit/index.php" class="btn-link">Clear ✕</a>
+                <?php endif; ?>
             </form>
 
             <div class="table-scroll">
@@ -147,6 +148,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+
+            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
         </div>
     </div>
 

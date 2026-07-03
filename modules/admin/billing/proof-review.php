@@ -217,10 +217,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Review Payment Proof</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Billing', 'href' => BASE_URL . '/modules/admin/billing/index.php'],
+                ['label' => 'Payment Proofs', 'href' => BASE_URL . '/modules/admin/billing/proofs.php'],
+                ['label' => $proof['student_name']],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Review Payment Proof</h1>
         </div>
     </div>
 

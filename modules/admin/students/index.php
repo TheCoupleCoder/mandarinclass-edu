@@ -50,11 +50,16 @@ if ($search !== '') {
     $params['s4'] = $like;
 }
 
-$sql .= " GROUP BY s.id ORDER BY s.id DESC";
+$sql .= " GROUP BY s.id";
 
-$stmt = $pdo->prepare($sql);
-$stmt->execute($params);
-$students = $stmt->fetchAll();
+$page    = max(1, (int)($_GET['page'] ?? 1));
+$perPage = 25;
+$pag = paginate($pdo, $sql, $params, $page, $perPage, 'ORDER BY s.id DESC');
+
+$students   = $pag['rows'];
+$page       = $pag['page'];
+$totalPages = $pag['totalPages'];
+$total      = $pag['total'];
 
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
@@ -63,10 +68,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>Student Management</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
@@ -87,6 +88,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search student..." value="<?php echo e($search); ?>">
                     <button type="submit">Search</button>
+                    <?php if ($search !== ''): ?>
+                        <a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php" class="btn-link">Clear ✕</a>
+                    <?php endif; ?>
                 </div>
             </form>
 
@@ -111,7 +115,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Email"><?php echo e($student['email']); ?></td>
                             <td data-label="Branches"><?php echo e($student['branches']); ?></td>
                             <td data-label="Classes"><?php echo e($student['classes']); ?></td>
-                            <td data-label="Status"><?php echo e($student['status']); ?></td>
+                            <td data-label="Status"><?php echo status_pill($student['status']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
                                     <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?student_id=<?php echo e($student['id']); ?>">View</a>
@@ -126,11 +130,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     </form>
                                     <?php endif; ?>
                                     <?php if (can('delete', 'module_students')): ?>
-                                    <form method="post" action="delete.php" style="display:contents;" onsubmit="return confirm('Permanently delete this student? Attendance records will also be removed. This cannot be undone.');">
-                                        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
-                                        <input type="hidden" name="id" value="<?php echo e($student['id']); ?>">
-                                        <button type="submit" class="btn-link action-danger">Delete</button>
-                                    </form>
+                                    <a href="delete-confirm.php?id=<?php echo e($student['id']); ?>" class="btn-link action-danger">Delete</a>
                                     <?php endif; ?>
                                 </div>
                             </td>
@@ -145,6 +145,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+
+            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
         </div>
     </div>
 

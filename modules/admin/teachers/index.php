@@ -45,14 +45,16 @@ if ($search !== '') {
     $params['s4'] = $searchParam;
 }
 
-$sql .= "
-    GROUP BY t.id
-    ORDER BY t.id DESC
-";
+$sql .= " GROUP BY t.id";
 
-$stmt = $pdo->prepare($sql);
-$stmt->execute($params);
-$teachers = $stmt->fetchAll();
+$page    = max(1, (int)($_GET['page'] ?? 1));
+$perPage = 25;
+$pag = paginate($pdo, $sql, $params, $page, $perPage, 'ORDER BY t.id DESC');
+
+$teachers   = $pag['rows'];
+$page       = $pag['page'];
+$totalPages = $pag['totalPages'];
+$total      = $pag['total'];
 
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
@@ -61,10 +63,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1>Teacher Management</h1>
-        <div class="user-info">
-            Welcome, <?php echo e($_SESSION['full_name'] ?? 'Admin'); ?>
-            <a href="<?php echo BASE_URL; ?>/logout.php">Logout</a>
-        </div>
     </div>
 
     <div class="page-content">
@@ -83,6 +81,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search teacher..." value="<?php echo e($search); ?>">
                     <button type="submit">Search</button>
+                    <?php if ($search !== ''): ?>
+                        <a href="<?php echo BASE_URL; ?>/modules/admin/teachers/index.php" class="btn-link">Clear ✕</a>
+                    <?php endif; ?>
                 </div>
             </form>
 
@@ -150,6 +151,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+
+            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
         </div>
     </div>
 

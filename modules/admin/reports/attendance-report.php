@@ -188,7 +188,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div>
                     <label>Status</label>
-                    <select name="status" class="filter-input">
+                    <select name="status" class="filter-input" onchange="this.form.submit()">
                         <option value="">All</option>
                         <?php foreach (['PRESENT', 'ABSENT', 'LATE', 'MC', 'HOLIDAY'] as $option): ?>
                             <option value="<?php echo $option; ?>" <?php echo $status === $option ? 'selected' : ''; ?>>
@@ -200,7 +200,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div>
                     <label>Branch</label>
-                    <select name="branch_id" class="filter-input">
+                    <select name="branch_id" class="filter-input" onchange="this.form.submit()">
                         <option value="">All Branches</option>
                         <?php foreach ($branches as $branch): ?>
                             <option value="<?php echo e($branch['id']); ?>" <?php echo (string)$branchId === (string)$branch['id'] ? 'selected' : ''; ?>>

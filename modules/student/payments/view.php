@@ -65,9 +65,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Payment Details</h1>
-        <div class="user-info">
-            <a href="<?php echo BASE_URL; ?>/modules/student/payments/index.php">← Back to Payment History</a>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Payment History', 'href' => BASE_URL . '/modules/student/payments/index.php'],
+                ['label' => billing_item_label($payment)],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Payment Details</h1>
         </div>
     </div>
 
@@ -81,18 +87,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <h2><?php echo e(billing_item_label($payment)); ?></h2>
                     <p class="muted-text"><?php echo !empty($payment['package_id']) ? '' : e($payment['class_code']) . ' · '; ?><?php echo e($payment['branch_name']); ?></p>
                 </div>
-                <span class="<?php
-                    echo $payment['payment_status'] === 'PAID' ? 'pill pill-success'
-                       : ($payment['payment_status'] === 'PARTIAL' ? 'pill pill-warning'
-                       : ($payment['payment_status'] === 'WAIVED' ? 'pill' : 'pill pill-danger'));
-                ?>"><?php echo e($payment['payment_status']); ?></span>
+                <?php echo status_pill($payment['payment_status']); ?>
             </div>
 
             <div class="info-grid">
                 <div>
                     <p><strong>Fee Type:</strong> <?php echo e(fee_type_label($payment['fee_type'])); ?></p>
-                    <p><strong>Billing Period:</strong> <?php echo e($payment['billing_period_start']); ?> → <?php echo e($payment['billing_period_end']); ?></p>
-                    <p><strong>Due Date:</strong> <?php echo e($payment['due_date'] ?: '—'); ?></p>
+                    <p><strong>Billing Period:</strong> <?php echo friendly_period($payment['billing_period_start'], $payment['billing_period_end']); ?></p>
+                    <p><strong>Due Date:</strong> <?php echo friendly_date($payment['due_date']); ?></p>
                 </div>
                 <div>
                     <p><strong>Amount Due:</strong> RM<?php echo number_format((float)$payment['amount_due'], 2); ?></p>

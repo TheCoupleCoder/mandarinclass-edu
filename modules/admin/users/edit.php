@@ -230,7 +230,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Edit User</h1>
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Users', 'href' => BASE_URL . '/modules/admin/users/index.php'],
+                ['label' => $user['full_name']],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Edit User</h1>
+        </div>
     </div>
 
     <div class="page-content">
