@@ -1,0 +1,734 @@
+-- =============================================================================
+-- database/schema.sql — full current-state schema snapshot
+-- DB: mandari1_portal
+--
+-- Purpose: stand up a BRAND NEW environment in one shot, instead of replaying
+-- 13+ historical migrations. This file is a SNAPSHOT, not history — it always
+-- represents "what the schema looks like today", nothing more.
+--
+-- database/migrations/*.sql remains the append-only historical changelog for
+-- upgrading an EXISTING install. Do not delete or replace it. The two files
+-- serve different jobs:
+--   - migrations/   -> upgrade an existing database, one change at a time
+--   - schema.sql     -> create a brand new database at today's shape, in one run
+--
+-- HOW TO REGENERATE THIS FILE AFTER A NEW MIGRATION LANDS (do this, don't hand-
+-- append to it):
+--   1) Write the new migration as usual in database/migrations/YYYY-MM-DD_*.sql.
+--   2) Add the same CREATE/ALTER statements to the correct section below, in
+--      dependency order (a table must exist before another references it).
+--   3) If it's a genuinely new table with its own ensure_*_table() in
+--      includes/functions.php, add a new section for it in the same order the
+--      app would create it.
+--   4) Test by running this whole file against an EMPTY database and diffing
+--      `SHOW CREATE TABLE` output for every table against a fully-migrated
+--      reference database — they must match exactly.
+--
+-- Idempotent throughout: every statement is guarded (CREATE TABLE IF NOT
+-- EXISTS, or an information_schema check + PREPARE/EXECUTE for ALTERs), so
+-- this file is also safe to re-run against a partially-set-up database.
+-- =============================================================================
+
+SET NAMES utf8mb4;
+SET FOREIGN_KEY_CHECKS = 0;
+
+-- =============================================================================
+-- SECTION 1 — Legacy base tables
+--
+-- users, students, teachers, classes, class_sessions, student_classes,
+-- student_branches, teacher_branches, attendance, student_class_payments,
+-- payment_transactions, audit_logs, branches
+--
+-- These predate this project's migrations/ folder — their CREATE TABLE
+-- statements do not exist anywhere in the repo, only in the live production
+-- database. Generate them with:
+--
+--   mysqldump -u USERNAME -p --no-data --skip-add-drop-table --routines=false \
+--     mandari1_portal users students teachers classes class_sessions \
+--     student_classes student_branches teacher_branches attendance \
+--     student_class_payments payment_transactions audit_logs branches \
+--     > legacy_base_tables.sql
+--
+-- Then paste the output below, replacing this placeholder block. All 13
+-- tables must end up ENGINE=InnoDB (converted in
+-- database/migrations/2026-06-15_innodb_and_drop_dead_tables.sql; a fresh
+-- mysqldump from current production will already show InnoDB).
+-- =============================================================================
+
+-- >>> PASTE mysqldump OUTPUT FOR THE 13 LEGACY TABLES HERE <<<
+
+
+-- =============================================================================
+-- SECTION 2 — Release feature flags
+-- Mirrors: database/migrations/2026-06-16_release_feature_flags.sql
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS feature_flags (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    flag_key    VARCHAR(100)  NOT NULL UNIQUE,
+    label       VARCHAR(255)  NOT NULL,
+    description VARCHAR(500)  NOT NULL DEFAULT '',
+    category    VARCHAR(100)  NOT NULL DEFAULT 'General',
+    is_enabled  TINYINT(1)    NOT NULL DEFAULT 1,
+    updated_at  TIMESTAMP     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO feature_flags (flag_key, label, description, category, is_enabled) VALUES
+  ('module_users',          'User Management',    'Create, edit and manage system user accounts.',                                'Admin Modules',  1),
+  ('module_teachers',       'Teacher Management', 'View and manage teacher records.',                                             'Admin Modules',  1),
+  ('module_branches',       'Branch Management',  'Create and manage school branches.',                                           'Admin Modules',  1),
+  ('module_classes',        'Class Management',   'Create and manage classes and weekly sessions.',                               'Admin Modules',  1),
+  ('module_online_classes', 'Online Classes',     'Teachers publish weekly availability; students book a recurring online slot.', 'Online Classes', 1),
+  ('portal_teacher',        'Teacher Portal',     'Allow teachers to log in and access their dashboard.',                         'Portals',        1),
+  ('module_students',       'Student Management', 'View and manage student records.',                                             'Admin Modules',  0),
+  ('module_attendance',     'Attendance',         'Take and review attendance for class sessions.',                               'Admin Modules',  0),
+  ('module_billing',        'Billing',            'Generate invoices, record payments, and waive fees.',                          'Admin Modules',  0),
+  ('module_reports',        'Reports',            'View attendance, billing, and student reports.',                               'Admin Modules',  0),
+  ('module_audit',          'Audit Logs',         'View system activity and login audit trail.',                                  'Admin Modules',  0),
+  ('portal_student',        'Student Portal',     'Allow students to log in and access their dashboard.',                         'Portals',        0),
+  ('module_backup',         'Database Backup',    'Download a full database backup.',                                             'Admin Modules',  1),
+  ('feature_teacher_videos', 'Teacher Intro Videos',
+        'Let teachers add a self-introduction video (embed link or upload) to their profile.', 'Portals', 0)
+ON DUPLICATE KEY UPDATE is_enabled = VALUES(is_enabled);
+
+
+-- =============================================================================
+-- SECTION 3 — Role-based permissions
+-- Mirrors: includes/functions.php ensure_role_permissions_table()
+-- (No dedicated migration file exists for this table.)
+--
+-- NOTE: table only — the default role/module rows are seeded by the app the
+-- first time any page runs (ensure_role_permissions_table() loops over
+-- permission_roles() / permission_modules() and INSERT IGNOREs). No static
+-- SQL seed here; leave the table empty and let the app populate it on first
+-- load.
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS role_permissions (
+    id         INT AUTO_INCREMENT PRIMARY KEY,
+    role       VARCHAR(20)  NOT NULL,
+    module_key VARCHAR(100) NOT NULL,
+    can_view   TINYINT(1)   NOT NULL DEFAULT 0,
+    can_create TINYINT(1)   NOT NULL DEFAULT 0,
+    can_edit   TINYINT(1)   NOT NULL DEFAULT 0,
+    can_delete TINYINT(1)   NOT NULL DEFAULT 0,
+    updated_at TIMESTAMP    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_role_module (role, module_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- =============================================================================
+-- SECTION 4 — Teacher: public-visibility consent flag
+-- Mirrors: database/migrations/2026-06-16_teacher_public_visibility.sql
+-- Depends on: legacy `teachers` table (Section 1)
+-- =============================================================================
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teachers' AND COLUMN_NAME = 'is_public');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE teachers ADD COLUMN is_public TINYINT(1) NOT NULL DEFAULT 0 AFTER status',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- Fresh installs have no existing teachers to backfill; harmless no-op if empty.
+UPDATE teachers SET is_public = 1 WHERE is_public = 0;
+
+
+-- =============================================================================
+-- SECTION 5 — Teacher: self-introduction video columns
+-- Mirrors: database/migrations/2026-06-22_teacher_intro_video.sql
+-- Depends on: legacy `teachers` table (Section 1), feature_flags (Section 2)
+-- =============================================================================
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teachers' AND COLUMN_NAME = 'intro_video_url');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE teachers ADD COLUMN intro_video_url VARCHAR(500) NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teachers' AND COLUMN_NAME = 'intro_video_file');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE teachers ADD COLUMN intro_video_file VARCHAR(255) NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+
+-- =============================================================================
+-- SECTION 6 — User & Branch address: City & State
+-- Mirrors: deployemnt_folder/sql/07_user_address_city_state.sql,
+--          deployemnt_folder/sql/08_branch_address_city_state.sql
+-- Depends on: legacy `users` / `branches` tables (Section 1)
+-- =============================================================================
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'city');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE users ADD COLUMN city VARCHAR(100) NULL AFTER address4',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'state');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE users ADD COLUMN state VARCHAR(100) NULL AFTER city',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'branches' AND COLUMN_NAME = 'city');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE branches ADD COLUMN city VARCHAR(100) NULL AFTER address4',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'branches' AND COLUMN_NAME = 'state');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE branches ADD COLUMN state VARCHAR(100) NULL AFTER city',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+
+-- =============================================================================
+-- SECTION 7 — Classes: online-class columns
+-- Mirrors: includes/functions.php ensure_online_class_columns()
+-- (No dedicated migration file exists for this — self-heals at runtime only.)
+-- Depends on: legacy `classes` table (Section 1)
+-- =============================================================================
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'is_online');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN is_online TINYINT(1) NOT NULL DEFAULT 0',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'capacity');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN capacity INT UNSIGNED NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'subject');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN subject VARCHAR(255) NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'meeting_provider');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN meeting_provider VARCHAR(20) NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'meeting_id');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN meeting_id VARCHAR(255) NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'meeting_link');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN meeting_link VARCHAR(500) NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'meeting_password');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN meeting_password VARCHAR(100) NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'start_date');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN start_date DATE NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'end_date');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN end_date DATE NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+
+-- =============================================================================
+-- SECTION 8 — Packages, Levels & Credits — Phase 1 (package setup)
+-- Mirrors: database/migrations/2026-06-19_packages_levels_credits.sql
+-- Depends on: legacy `branches` table (Section 1), feature_flags (Section 2)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS programmes (
+    id            INT AUTO_INCREMENT PRIMARY KEY,
+    name          VARCHAR(120)  NOT NULL,
+    audience      ENUM('ADULTS','CHILDREN','GENERAL') NOT NULL DEFAULT 'GENERAL',
+    materials_fee DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    status        ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+    created_at    TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_programme_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS levels (
+    id           INT AUTO_INCREMENT PRIMARY KEY,
+    programme_id INT          NOT NULL,
+    name         VARCHAR(120) NOT NULL,
+    sort_order   INT          NOT NULL DEFAULT 0,
+    status       ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+    created_at   TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_level (programme_id, name),
+    INDEX idx_levels_programme (programme_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS packages (
+    id               INT AUTO_INCREMENT PRIMARY KEY,
+    branch_id        INT           NOT NULL,
+    level_id         INT           NOT NULL,
+    label            VARCHAR(120)  NOT NULL,
+    class_count      INT           NOT NULL,
+    price_per_class  DECIMAL(10,2) NOT NULL,
+    monthly_price    DECIMAL(10,2) NOT NULL,
+    requires_deposit TINYINT(1)    NOT NULL DEFAULT 1,
+    status           ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+    created_at       TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+    updated_at       TIMESTAMP     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_branch_level_classcount (branch_id, level_id, class_count),
+    INDEX idx_packages_branch (branch_id),
+    INDEX idx_packages_level (level_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+INSERT INTO feature_flags (flag_key, label, description, category, is_enabled) VALUES
+  ('module_packages', 'Packages & Credits', 'Set up course packages by programme, level, credits, and price.', 'Admin Modules', 1)
+ON DUPLICATE KEY UPDATE is_enabled = VALUES(is_enabled);
+
+
+-- =============================================================================
+-- SECTION 9 — Packages seed data (2026 Marketing Kit) — OPTIONAL
+-- Mirrors: database/migrations/2026-06-19_packages_seed_pdf.sql
+-- Only run this section if you want the client's catalogue pre-populated;
+-- admins can otherwise build it from the UI. Remove this section for a blank
+-- catalogue.
+-- =============================================================================
+
+INSERT IGNORE INTO programmes (name, audience, materials_fee) VALUES
+  ('Great Wall Chinese', 'ADULTS',   124.00),
+  ('Odonata',            'CHILDREN',  70.00);
+
+INSERT IGNORE INTO levels (programme_id, name, sort_order)
+SELECT p.id, x.name, x.sort_order
+FROM programmes p
+JOIN (
+    SELECT 'Level 1'   AS name, 1 AS sort_order
+    UNION ALL SELECT 'Level 2-3', 2
+    UNION ALL SELECT 'Level 4-6', 3
+) x
+WHERE p.name = 'Great Wall Chinese';
+
+INSERT IGNORE INTO levels (programme_id, name, sort_order)
+SELECT p.id, x.name, x.sort_order
+FROM programmes p
+JOIN (
+    SELECT '100 - 200 words'           AS name, 1 AS sort_order
+    UNION ALL SELECT '300 - 400 words',           2
+    UNION ALL SELECT '500 - 800 words & above',   3
+) x
+WHERE p.name = 'Odonata';
+
+INSERT IGNORE INTO packages (branch_id, level_id, label, class_count, price_per_class, monthly_price, requires_deposit)
+SELECT br.id,
+       l.id,
+       CONCAT(d.class_count, ' classes / month'),
+       d.class_count,
+       d.price_per_class,
+       d.class_count * d.price_per_class,
+       d.requires_deposit
+FROM (
+    SELECT 'Great Wall Chinese' AS prog, 'Level 1'   AS lvl,  4 AS class_count, 45.00 AS price_per_class, 1 AS requires_deposit
+    UNION ALL SELECT 'Great Wall Chinese', 'Level 1',    8, 40.00, 1
+    UNION ALL SELECT 'Great Wall Chinese', 'Level 1',   10, 40.00, 0
+    UNION ALL SELECT 'Great Wall Chinese', 'Level 2-3',  4, 50.00, 1
+    UNION ALL SELECT 'Great Wall Chinese', 'Level 2-3',  8, 45.00, 1
+    UNION ALL SELECT 'Great Wall Chinese', 'Level 2-3', 10, 45.00, 0
+    UNION ALL SELECT 'Great Wall Chinese', 'Level 4-6',  4, 55.00, 1
+    UNION ALL SELECT 'Great Wall Chinese', 'Level 4-6',  8, 50.00, 1
+    UNION ALL SELECT 'Great Wall Chinese', 'Level 4-6', 10, 50.00, 0
+    UNION ALL SELECT 'Odonata', '100 - 200 words',          4, 45.00, 1
+    UNION ALL SELECT 'Odonata', '100 - 200 words',          8, 40.00, 1
+    UNION ALL SELECT 'Odonata', '100 - 200 words',         10, 40.00, 0
+    UNION ALL SELECT 'Odonata', '300 - 400 words',          4, 50.00, 1
+    UNION ALL SELECT 'Odonata', '300 - 400 words',          8, 45.00, 1
+    UNION ALL SELECT 'Odonata', '300 - 400 words',         10, 45.00, 0
+    UNION ALL SELECT 'Odonata', '500 - 800 words & above',  4, 55.00, 1
+    UNION ALL SELECT 'Odonata', '500 - 800 words & above',  8, 50.00, 1
+    UNION ALL SELECT 'Odonata', '500 - 800 words & above', 10, 50.00, 0
+) d
+JOIN programmes p  ON p.name = d.prog
+JOIN levels     l  ON l.programme_id = p.id AND l.name = d.lvl
+JOIN branches   br ON br.status = 'ACTIVE';
+
+
+-- =============================================================================
+-- SECTION 10 — Credits Engine — Phase 2
+-- Mirrors: database/migrations/2026-06-19_credits_engine.sql
+-- Depends on: Section 8 (packages), legacy `classes` table (Section 1)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS credit_ledger (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    student_id  INT          NOT NULL,
+    branch_id   INT          NOT NULL,
+    level_id    INT          NOT NULL,
+    delta       INT          NOT NULL,
+    reason      ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND') NOT NULL DEFAULT 'ADJUSTMENT',
+    package_id  INT          NULL,
+    source_type VARCHAR(40)  NOT NULL DEFAULT 'manual',
+    source_id   INT          NULL,
+    note        VARCHAR(255) NOT NULL DEFAULT '',
+    created_by  INT          NULL,
+    created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_cl_balance (student_id, branch_id, level_id),
+    INDEX idx_cl_student (student_id),
+    INDEX idx_cl_source  (source_type, source_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS student_subscriptions (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    student_id  INT          NOT NULL,
+    package_id  INT          NOT NULL,
+    branch_id   INT          NOT NULL,
+    level_id    INT          NOT NULL,
+    period      CHAR(7)      NOT NULL,
+    status      ENUM('ACTIVE','CANCELLED') NOT NULL DEFAULT 'ACTIVE',
+    created_by  INT          NULL,
+    created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_student_level_period (student_id, level_id, period),
+    INDEX idx_subs_student (student_id),
+    INDEX idx_subs_branch  (branch_id),
+    INDEX idx_subs_package (package_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'level_id');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE classes ADD COLUMN level_id INT NULL AFTER branch_id, ADD INDEX idx_classes_level (level_id)',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+
+-- =============================================================================
+-- SECTION 11 — Package Billing — Phase 3
+-- Mirrors: database/migrations/2026-06-19_package_billing.sql
+-- Depends on: legacy `student_class_payments` table (Section 1)
+-- =============================================================================
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND COLUMN_NAME = 'package_id');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE student_class_payments
+        ADD COLUMN package_id      INT NULL AFTER class_id,
+        ADD COLUMN subscription_id INT NULL AFTER package_id,
+        ADD COLUMN branch_id       INT NULL AFTER subscription_id,
+        ADD COLUMN level_id        INT NULL AFTER branch_id,
+        ADD INDEX idx_scp_package (package_id),
+        ADD INDEX idx_scp_level (level_id)',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @class_nullable := (SELECT IS_NULLABLE FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND COLUMN_NAME = 'class_id');
+SET @sql := IF(@class_nullable = 'NO',
+    'ALTER TABLE student_class_payments MODIFY class_id INT NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+
+-- =============================================================================
+-- SECTION 12 — One-time Fee Catalogue — Phase 4
+-- Mirrors: database/migrations/2026-06-19_fee_catalog.sql
+-- Depends on: Section 11 (student_class_payments.level_id must already exist)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS fee_catalog (
+    id         INT AUTO_INCREMENT PRIMARY KEY,
+    name       VARCHAR(120)  NOT NULL,
+    category   ENUM('REGISTRATION','MATERIALS','DEPOSIT','EXAM','OTHER') NOT NULL DEFAULT 'OTHER',
+    amount     DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    refundable TINYINT(1)    NOT NULL DEFAULT 0,
+    status     ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
+    created_at TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_fee_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND COLUMN_NAME = 'item_label');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE student_class_payments ADD COLUMN item_label VARCHAR(160) NULL AFTER level_id',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+INSERT IGNORE INTO fee_catalog (name, category, amount, refundable) VALUES
+  ('Registration',                 'REGISTRATION',  0.00, 0),
+  ('Deposit (refundable)',         'DEPOSIT',       0.00, 1),
+  ('Materials - Great Wall Chinese','MATERIALS',  124.00, 0),
+  ('Materials - Odonata',          'MATERIALS',    70.00, 0),
+  ('HSK 1',                        'EXAM',        170.00, 0),
+  ('HSK 2',                        'EXAM',        200.00, 0),
+  ('HSK 3 & HSKK 1',               'EXAM',        350.00, 0),
+  ('HSK 4 & HSKK 2',               'EXAM',        420.00, 0),
+  ('HSK 5 & HSKK 3',               'EXAM',        480.00, 0),
+  ('HSK 6 & HSKK 3',               'EXAM',        510.00, 0);
+
+
+-- =============================================================================
+-- SECTION 13 — User avatars
+-- Mirrors: includes/functions.php ensure_avatar_table()
+-- (No dedicated migration file exists for this table.)
+-- Depends on: legacy `users` table (Section 1)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS user_avatars (
+    user_id    INT PRIMARY KEY,
+    filename   VARCHAR(255) NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- =============================================================================
+-- SECTION 14 — Student enrollment history
+-- Mirrors: includes/functions.php ensure_enrollment_history_table()
+--          (base table has no migration file; column widening does:
+--          database/migrations/2026-07-01_enrollment_history_datetime.sql)
+-- Depends on: legacy `students` / `classes` tables (Section 1)
+--
+-- Created directly with DATETIME columns (today's shape) — the historical
+-- DATE-to-DATETIME widening step is not needed for a fresh install.
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS student_enrollment_history (
+    id         INT AUTO_INCREMENT PRIMARY KEY,
+    student_id INT      NOT NULL,
+    class_id   INT      NOT NULL,
+    start_date DATETIME NOT NULL,
+    end_date   DATETIME NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_seh_student (student_id),
+    INDEX idx_seh_class (class_id),
+    INDEX idx_seh_open (student_id, class_id, end_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- =============================================================================
+-- SECTION 15 — Payment proofs
+-- Mirrors: includes/functions.php ensure_payment_proofs_table()
+-- (No dedicated migration file exists for this table.)
+-- Depends on: legacy `student_class_payments` / `students` tables (Section 1)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS payment_proofs (
+    id                       INT AUTO_INCREMENT PRIMARY KEY,
+    student_class_payment_id INT          NOT NULL,
+    student_id               INT          NOT NULL,
+    filename                 VARCHAR(255) NOT NULL,
+    original_name            VARCHAR(255) NOT NULL,
+    amount                   DECIMAL(10,2) NOT NULL,
+    notes                    TEXT         NULL,
+    status                   ENUM('PENDING','APPROVED','REJECTED') NOT NULL DEFAULT 'PENDING',
+    admin_notes              TEXT         NULL,
+    reviewed_by              INT          NULL,
+    reviewed_at              DATETIME     NULL,
+    uploaded_at              TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_pp_payment (student_class_payment_id),
+    INDEX idx_pp_student (student_id),
+    INDEX idx_pp_status  (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- =============================================================================
+-- SECTION 16 — Class session "not held" (cancellations) & replacements
+-- Mirrors: database/migrations/2026-06-16_class_session_cancellations.sql,
+--          database/migrations/2026-06-16_class_session_replacements.sql
+-- Depends on: legacy `classes` / `class_sessions` tables (Section 1)
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS class_session_cancellations (
+    id               INT AUTO_INCREMENT PRIMARY KEY,
+    class_session_id INT          NOT NULL,
+    class_id         INT          NOT NULL,
+    session_date     DATE         NOT NULL,
+    reason           VARCHAR(20)  NOT NULL DEFAULT 'CANCELLED',
+    note             VARCHAR(255) NOT NULL DEFAULT '',
+    created_by       INT          NULL,
+    created_at       TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_session_date (class_session_id, session_date),
+    INDEX idx_csc_class (class_id),
+    INDEX idx_csc_date (session_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS class_session_replacements (
+    id                        INT AUTO_INCREMENT PRIMARY KEY,
+    class_id                  INT          NOT NULL,
+    original_class_session_id INT          NOT NULL,
+    original_date             DATE         NOT NULL,
+    replacement_date          DATE         NOT NULL,
+    start_time                TIME         NOT NULL,
+    end_time                  TIME         NOT NULL,
+    note                      VARCHAR(255) NOT NULL DEFAULT '',
+    created_by                INT          NULL,
+    created_at                TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_original (original_class_session_id, original_date),
+    INDEX idx_csr_class (class_id),
+    INDEX idx_csr_date (replacement_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- =============================================================================
+-- SECTION 17 — Performance indexes on legacy base tables
+-- Mirrors: database/migrations/2026-07-03_performance_indexes.sql
+-- Run LAST — depends on every column added in Sections 1-16 existing.
+-- =============================================================================
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'idx_users_role');
+SET @sql := IF(@idx = 0, 'ALTER TABLE users ADD INDEX idx_users_role (role)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'idx_users_status');
+SET @sql := IF(@idx = 0, 'ALTER TABLE users ADD INDEX idx_users_status (status)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND INDEX_NAME = 'idx_students_user');
+SET @sql := IF(@idx = 0, 'ALTER TABLE students ADD INDEX idx_students_user (user_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND INDEX_NAME = 'idx_students_status');
+SET @sql := IF(@idx = 0, 'ALTER TABLE students ADD INDEX idx_students_status (status)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teachers' AND INDEX_NAME = 'idx_teachers_user');
+SET @sql := IF(@idx = 0, 'ALTER TABLE teachers ADD INDEX idx_teachers_user (user_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teachers' AND INDEX_NAME = 'idx_teachers_status');
+SET @sql := IF(@idx = 0, 'ALTER TABLE teachers ADD INDEX idx_teachers_status (status)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND INDEX_NAME = 'idx_classes_branch');
+SET @sql := IF(@idx = 0, 'ALTER TABLE classes ADD INDEX idx_classes_branch (branch_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND INDEX_NAME = 'idx_classes_teacher');
+SET @sql := IF(@idx = 0, 'ALTER TABLE classes ADD INDEX idx_classes_teacher (teacher_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND INDEX_NAME = 'idx_classes_status');
+SET @sql := IF(@idx = 0, 'ALTER TABLE classes ADD INDEX idx_classes_status (status)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND INDEX_NAME = 'idx_classes_is_online');
+SET @sql := IF(@idx = 0, 'ALTER TABLE classes ADD INDEX idx_classes_is_online (is_online)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'class_sessions' AND INDEX_NAME = 'idx_cs_class');
+SET @sql := IF(@idx = 0, 'ALTER TABLE class_sessions ADD INDEX idx_cs_class (class_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'class_sessions' AND INDEX_NAME = 'idx_cs_status');
+SET @sql := IF(@idx = 0, 'ALTER TABLE class_sessions ADD INDEX idx_cs_status (status)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_classes' AND INDEX_NAME = 'idx_sc_student');
+SET @sql := IF(@idx = 0, 'ALTER TABLE student_classes ADD INDEX idx_sc_student (student_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_classes' AND INDEX_NAME = 'idx_sc_class');
+SET @sql := IF(@idx = 0, 'ALTER TABLE student_classes ADD INDEX idx_sc_class (class_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_branches' AND INDEX_NAME = 'idx_sb_student');
+SET @sql := IF(@idx = 0, 'ALTER TABLE student_branches ADD INDEX idx_sb_student (student_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_branches' AND INDEX_NAME = 'idx_sb_branch');
+SET @sql := IF(@idx = 0, 'ALTER TABLE student_branches ADD INDEX idx_sb_branch (branch_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teacher_branches' AND INDEX_NAME = 'idx_tb_teacher');
+SET @sql := IF(@idx = 0, 'ALTER TABLE teacher_branches ADD INDEX idx_tb_teacher (teacher_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teacher_branches' AND INDEX_NAME = 'idx_tb_branch');
+SET @sql := IF(@idx = 0, 'ALTER TABLE teacher_branches ADD INDEX idx_tb_branch (branch_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance' AND INDEX_NAME = 'idx_att_session_date');
+SET @sql := IF(@idx = 0, 'ALTER TABLE attendance ADD INDEX idx_att_session_date (class_session_id, attendance_date)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance' AND INDEX_NAME = 'idx_att_student');
+SET @sql := IF(@idx = 0, 'ALTER TABLE attendance ADD INDEX idx_att_student (student_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND INDEX_NAME = 'idx_scp_student_status');
+SET @sql := IF(@idx = 0, 'ALTER TABLE student_class_payments ADD INDEX idx_scp_student_status (student_id, payment_status)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND INDEX_NAME = 'idx_scp_class');
+SET @sql := IF(@idx = 0, 'ALTER TABLE student_class_payments ADD INDEX idx_scp_class (class_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND INDEX_NAME = 'idx_scp_due');
+SET @sql := IF(@idx = 0, 'ALTER TABLE student_class_payments ADD INDEX idx_scp_due (due_date)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'payment_transactions' AND INDEX_NAME = 'idx_pt_payment_date');
+SET @sql := IF(@idx = 0, 'ALTER TABLE payment_transactions ADD INDEX idx_pt_payment_date (student_class_payment_id, payment_date)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND INDEX_NAME = 'idx_al_created');
+SET @sql := IF(@idx = 0, 'ALTER TABLE audit_logs ADD INDEX idx_al_created (created_at)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND INDEX_NAME = 'idx_al_module');
+SET @sql := IF(@idx = 0, 'ALTER TABLE audit_logs ADD INDEX idx_al_module (module)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND INDEX_NAME = 'idx_al_user');
+SET @sql := IF(@idx = 0, 'ALTER TABLE audit_logs ADD INDEX idx_al_user (user_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET FOREIGN_KEY_CHECKS = 1;

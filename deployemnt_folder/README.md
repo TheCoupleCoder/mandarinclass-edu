@@ -244,3 +244,54 @@ ALTER TABLE classes DROP COLUMN level_id;   -- only if it was added by this rele
 | File | Purpose | Required? |
 |------|---------|-----------|
 | `sql/03_credits_engine.sql` | Creates `credit_ledger`, `student_subscriptions`, adds `classes.level_id` | Yes (or rely on runtime auto-create) |
+
+---
+
+## 2026-07-03 — Performance Indexes on Base Tables
+
+### What this release adds
+No new tables or columns — **indexes only**, on the original base tables that
+predate this project's migrations/ folder (`users`, `students`, `teachers`,
+`classes`, `class_sessions`, `student_classes`, `student_branches`,
+`teacher_branches`, `attendance`, `student_class_payments`,
+`payment_transactions`, `audit_logs`). Every newer table already got proper
+indexes when it was created; these never had. Columns were chosen from actual
+`WHERE`/`JOIN`/`ORDER BY` usage across the app, not guessed — the two biggest
+wins are `attendance` (filtered by `class_session_id` + date range on every
+register view, and by `student_id` on every student dashboard) and
+`student_class_payments` (filtered by `student_id` + `payment_status` on every
+payment history page) — both tables grow without bound and were doing full
+table scans. `audit_logs` (append-only, always sorted by `created_at DESC`)
+gets the same treatment.
+
+27 indexes across 11 tables — full list and reasoning in the migration file's
+header comment.
+
+### Deploy steps
+1. Pull the source code (git) as usual — no PHP/CSS/JS changed by this release,
+   this step is just to stay current.
+2. Run the migration:
+   ```
+   mysql -u <user> -p <database> < sql/09_performance_indexes.sql
+   ```
+   No runtime PHP equivalent — unlike a missing column, a missing index only
+   makes a query slower, never wrong, so there's nothing to self-heal at
+   request time. The SQL file must be run manually (once).
+3. **Verify**: `SHOW INDEX FROM attendance;` and `SHOW INDEX FROM student_class_payments;`
+   should each list the new `idx_*` names. Load the Audit Logs page and a
+   student's Payment History — both should feel the same or faster, never
+   slower; nothing changes visibly since this is a backend-only change.
+
+### Rollback
+Purely additive (no data changed, no column added) — if ever needed, drop the
+named indexes, e.g.:
+```sql
+ALTER TABLE attendance DROP INDEX idx_att_session_date, DROP INDEX idx_att_student;
+ALTER TABLE student_class_payments DROP INDEX idx_scp_student_status, DROP INDEX idx_scp_class, DROP INDEX idx_scp_due;
+-- (see the migration file for the remaining idx_* names per table)
+```
+
+### Files
+| File | Purpose | Required? |
+|------|---------|-----------|
+| `sql/09_performance_indexes.sql` | Adds 27 indexes across 11 base tables | Recommended (safe to skip — app works identically, just slower on large tables) |
