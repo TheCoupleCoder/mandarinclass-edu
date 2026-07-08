@@ -207,7 +207,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
         </div>
         <?php if ($unpricedTotal > 0): ?>
-            <p class="muted-text" style="margin:-6px 0 0;font-size:12px;">
+            <p class="muted-text mt-1" style="font-size:12px;">
                 * Some negative credits are at a branch/level with no active package price, so they can't be valued and are excluded from the amount owed.
             </p>
         <?php endif; ?>

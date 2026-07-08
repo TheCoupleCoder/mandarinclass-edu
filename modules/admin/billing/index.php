@@ -110,7 +110,7 @@ $aggStmt = $pdo->prepare("
         COALESCE(SUM(CASE WHEN scp.payment_status IN ('UNPAID','PARTIAL')
                            THEN scp.amount_due - scp.amount_paid ELSE 0 END), 0) AS total_outstanding,
         COALESCE(SUM(CASE WHEN scp.payment_status IN ('UNPAID','PARTIAL')
-                           AND scp.due_date IS NOT NULL AND scp.due_date <> ''
+                           AND scp.due_date IS NOT NULL
                            AND scp.due_date < :agg_today
                            THEN 1 ELSE 0 END), 0) AS overdue_count
     {$fromSql}
