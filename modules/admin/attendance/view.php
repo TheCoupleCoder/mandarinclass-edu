@@ -56,7 +56,8 @@ if ($isTeacher) {
 
     $sessionStmt = $pdo->prepare("
         SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
-               c.id AS class_id, c.class_name, c.class_code, c.status AS class_status, b.branch_name
+               c.id AS class_id, c.class_name, c.class_code, c.status AS class_status,
+               c.branch_id, c.level_id, b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
         INNER JOIN branches b ON c.branch_id = b.id
@@ -67,7 +68,8 @@ if ($isTeacher) {
 } else {
     $sessionStmt = $pdo->prepare("
         SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
-               c.id AS class_id, c.class_name, c.class_code, c.status AS class_status, b.branch_name
+               c.id AS class_id, c.class_name, c.class_code, c.status AS class_status,
+               c.branch_id, c.level_id, b.branch_name
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
         INNER JOIN branches b ON c.branch_id = b.id
@@ -95,6 +97,23 @@ if ($endDate < $startDate) {
 
 $classActive       = (($session['class_status'] ?? '') === 'ACTIVE');
 $canTakeAttendance = can('create', 'module_attendance');
+
+// Credit balance per student for this class's branch+level, shown in the register
+// next to each name so the marker can see who's run out. Only meaningful with a level.
+$classLevelId    = (int)($session['level_id'] ?? 0);
+$creditByStudent = [];
+if ($classLevelId > 0) {
+    $cb = $pdo->prepare("
+        SELECT student_id, COALESCE(SUM(delta), 0) AS bal
+        FROM credit_ledger
+        WHERE branch_id = :b AND level_id = :l
+        GROUP BY student_id
+    ");
+    $cb->execute(['b' => (int)$session['branch_id'], 'l' => $classLevelId]);
+    foreach ($cb->fetchAll() as $r) {
+        $creditByStudent[(int)$r['student_id']] = (int)$r['bal'];
+    }
+}
 
 // Detailed (chronological) records for the list below the matrix.
 $recordsStmt = $pdo->prepare("

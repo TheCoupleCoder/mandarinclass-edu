@@ -8,6 +8,9 @@
  *   $classSessionId    int
  *   $canTakeAttendance bool    (whether inline editing is offered)
  *   $classActive       bool
+ * Optional (shows a credit balance badge next to each name when both are set):
+ *   $classLevelId      int    class's level_id (0/absent = no level, badge hidden)
+ *   $creditByStudent   array  student_id => balance, for this class's branch+level
  * Used by attendance/take.php and attendance/view.php. Outputs its own CSS + JS.
  */
 ?>
@@ -27,6 +30,11 @@
     .register-table thead .reg-name { z-index:4; background:var(--page-bg); }
     .reg-name .nm { font-weight:700; color:var(--text-main); }
     .reg-name .cd { display:block; font-size:11px; color:var(--text-muted); }
+    .reg-credit-badge {
+        display:inline-block; margin-top:3px; font-size:10px; font-weight:800;
+        color:#1c7a3d; background:#e3f5e8; padding:1px 7px; border-radius:999px; white-space:nowrap;
+    }
+    .reg-credit-badge.reg-credit-badge-zero { color:#b00020; background:#ffe4e4; }
 
     /* Students who have left the class or been deactivated: row is read-only (muted) with
        a small badge next to their name explaining why attendance can't be taken. */
@@ -201,6 +209,11 @@ foreach ($regDates as $rci => $rc) {
                     <td class="reg-name">
                         <span class="nm"><?php echo e($st['full_name']); ?></span>
                         <span class="cd"><?php echo e($st['student_code']); ?></span>
+                        <?php if (!empty($classLevelId)): $regBal = $creditByStudent[$sid] ?? 0; ?>
+                            <span class="reg-credit-badge<?php echo $regBal <= 0 ? ' reg-credit-badge-zero' : ''; ?>" title="Credit balance for this class's level">
+                                <?php echo $regBal; ?> credit<?php echo $regBal === 1 ? '' : 's'; ?>
+                            </span>
+                        <?php endif; ?>
                         <?php if ($stLockLabel !== ''): ?>
                             <span class="reg-lock-badge" title="This student has left or been deactivated, so attendance can't be taken until they rejoin."><?php echo e($stLockLabel); ?></span>
                         <?php endif; ?>
@@ -321,6 +334,15 @@ foreach ($regDates as $rci => $rc) {
                         sel.setAttribute('data-prev', val);
                         td.classList.add('reg-saved');
                         setTimeout(function () { td.classList.remove('reg-saved'); }, 700);
+
+                        if (typeof d.credit_balance === 'number') {
+                            var row = td.closest('tr');
+                            var badge = row ? row.querySelector('.reg-credit-badge') : null;
+                            if (badge) {
+                                badge.textContent = d.credit_balance + ' credit' + (d.credit_balance === 1 ? '' : 's');
+                                badge.classList.toggle('reg-credit-badge-zero', d.credit_balance <= 0);
+                            }
+                        }
                     } else {
                         sel.value = prev;
                         showToast((d && d.error) ? d.error : 'Could not save attendance.');

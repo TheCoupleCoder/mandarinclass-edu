@@ -155,4 +155,11 @@ audit_log(
     'Set student ' . $studentId . ' to ' . $status . ' for class session ' . $classSessionId . ' on ' . $date
 );
 
-echo json_encode(['ok' => true, 'status' => $status]);
+// Report back the student's fresh balance for this class's level so the register
+// can update the credit badge live, without a page reload.
+$creditBalance = null;
+if (!empty($session['level_id']) && !empty($session['branch_id'])) {
+    $creditBalance = credit_balance($pdo, $studentId, (int)$session['branch_id'], (int)$session['level_id']);
+}
+
+echo json_encode(['ok' => true, 'status' => $status, 'credit_balance' => $creditBalance]);
