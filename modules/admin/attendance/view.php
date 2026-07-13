@@ -19,6 +19,8 @@ $db  = new Database();
 $pdo = $db->connect();
 
 ensure_credits_schema($pdo); // credit_ledger used when marking from the matrix
+ensure_class_session_teacher_assignments_table($pdo);
+ensure_attendance_flex_columns($pdo);
 
 $classSessionId = (int)($_GET['class_session_id'] ?? 0);
 
@@ -44,6 +46,7 @@ if ($rangeParam === 'custom' || $hasCustom) {
 }
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
+$teacher   = null;
 
 if ($isTeacher) {
     $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
@@ -53,36 +56,29 @@ if ($isTeacher) {
     if (!$teacher) {
         render_error_page('Teacher profile not found.', 404);
     }
-
-    $sessionStmt = $pdo->prepare("
-        SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
-               c.id AS class_id, c.class_name, c.class_code, c.status AS class_status,
-               c.branch_id, c.level_id, b.branch_name
-        FROM class_sessions cs
-        INNER JOIN classes c ON cs.class_id = c.id
-        INNER JOIN branches b ON c.branch_id = b.id
-        WHERE cs.id = :class_session_id AND c.teacher_id = :teacher_id
-        LIMIT 1
-    ");
-    $sessionStmt->execute(['class_session_id' => $classSessionId, 'teacher_id' => $teacher['id']]);
-} else {
-    $sessionStmt = $pdo->prepare("
-        SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
-               c.id AS class_id, c.class_name, c.class_code, c.status AS class_status,
-               c.branch_id, c.level_id, b.branch_name
-        FROM class_sessions cs
-        INNER JOIN classes c ON cs.class_id = c.id
-        INNER JOIN branches b ON c.branch_id = b.id
-        WHERE cs.id = :class_session_id
-        LIMIT 1
-    ");
-    $sessionStmt->execute(['class_session_id' => $classSessionId]);
 }
 
+$sessionStmt = $pdo->prepare("
+    SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
+           c.id AS class_id, c.class_name, c.class_code, c.status AS class_status,
+           c.branch_id, c.level_id, b.branch_name
+    FROM class_sessions cs
+    INNER JOIN classes c ON cs.class_id = c.id
+    INNER JOIN branches b ON c.branch_id = b.id
+    WHERE cs.id = :class_session_id
+    LIMIT 1
+");
+$sessionStmt->execute(['class_session_id' => $classSessionId]);
 $session = $sessionStmt->fetch();
 
 if (!$session) {
     redirect('modules/admin/attendance/index.php');
+}
+
+// Classes no longer have one fixed teacher — any teacher assigned to the class's
+// branch (teacher_branches) may view/take attendance for it.
+if ($isTeacher && !teacher_can_teach_branch($pdo, (int)$teacher['id'], (int)$session['branch_id'])) {
+    render_error_page('You are not assigned to this class\'s branch.', 403);
 }
 
 if ($range === 'recent') {
@@ -97,23 +93,6 @@ if ($endDate < $startDate) {
 
 $classActive       = (($session['class_status'] ?? '') === 'ACTIVE');
 $canTakeAttendance = can('create', 'module_attendance');
-
-// Credit balance per student for this class's branch+level, shown in the register
-// next to each name so the marker can see who's run out. Only meaningful with a level.
-$classLevelId    = (int)($session['level_id'] ?? 0);
-$creditByStudent = [];
-if ($classLevelId > 0) {
-    $cb = $pdo->prepare("
-        SELECT student_id, COALESCE(SUM(delta), 0) AS bal
-        FROM credit_ledger
-        WHERE branch_id = :b AND level_id = :l
-        GROUP BY student_id
-    ");
-    $cb->execute(['b' => (int)$session['branch_id'], 'l' => $classLevelId]);
-    foreach ($cb->fetchAll() as $r) {
-        $creditByStudent[(int)$r['student_id']] = (int)$r['bal'];
-    }
-}
 
 // Detailed (chronological) records for the list below the matrix.
 $recordsStmt = $pdo->prepare("
@@ -144,6 +123,22 @@ $records = $recordsStmt->fetchAll();
 // upcoming sessions and dates outside the nominal class period (attendance may be
 // taken there). Cells stay gated by enrolment and "not held".
 $register = get_class_session_register($pdo, $classSessionId, $startDate, $endDate, false, false);
+
+// Credit balance per student, shown in the register next to each name so the
+// marker can see who's run out. Level belongs to the STUDENT now, not the class
+// — each one's own active subscription (if exactly one for this branch)
+// determines which (branch, level) bucket to show. Ambiguous (0 or 2+ active
+// levels) students show no badge here; resolved per-row at save time instead.
+$creditByStudent  = [];
+$studentLevelName = [];
+foreach ($register['students'] as $st) {
+    $sid        = (int)$st['id'];
+    $candidates = student_level_candidates($pdo, $sid, (int)$session['branch_id']);
+    if (count($candidates) === 1) {
+        $studentLevelName[$sid] = $candidates[0]['level_name'];
+        $creditByStudent[$sid]  = credit_balance($pdo, $sid, (int)$session['branch_id'], (int)$candidates[0]['level_id']);
+    }
+}
 
 $regCell = [
     'PRESENT' => ['P',  'reg-present'],
@@ -195,6 +190,11 @@ if ($regSelectedDate !== null) {
         }
     }
 }
+
+// Who taught (or is scheduled to teach) the currently opened occurrence, plus the
+// pool of teachers eligible to be picked (any teacher assigned to this branch).
+$occTeacher      = $regSelectedDate !== null ? get_session_teacher($pdo, $classSessionId, $regSelectedDate) : null;
+$branchTeachers  = teachers_for_branch($pdo, (int)$session['branch_id']);
 
 $statusColors = [
     'PRESENT' => '#166534',
@@ -283,6 +283,167 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </div>
                 </form>
             </div>
+
+            <?php if ($canTakeAttendance && $classActive && $regSelectedDate !== null): ?>
+                <div style="margin:0 0 16px;">
+                    <label style="font-weight:600;">Teacher for <?php echo e(date('D, j M Y', strtotime($regSelectedDate))); ?></label>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;">
+                        <select id="occTeacherSel" class="filter-input">
+                            <option value="">— Not set —</option>
+                            <?php foreach ($branchTeachers as $bt): ?>
+                                <option value="<?php echo (int)$bt['id']; ?>" <?php echo (!empty($occTeacher) && (int)$occTeacher['teacher_id'] === (int)$bt['id']) ? 'selected' : ''; ?>>
+                                    <?php echo e($bt['full_name']); ?>
+                                </option>
+                            <?php endforeach; ?>
+                        </select>
+                        <span id="occTeacherStatus" class="muted-text"></span>
+                    </div>
+                </div>
+                <script>
+                (function () {
+                    var sel = document.getElementById('occTeacherSel');
+                    if (!sel) { return; }
+                    sel.addEventListener('change', function () {
+                        var status = document.getElementById('occTeacherStatus');
+                        if (!sel.value) { return; }
+                        var body = new FormData();
+                        body.append('csrf_token', '<?php echo e(csrf_token()); ?>');
+                        body.append('class_session_id', '<?php echo e($classSessionId); ?>');
+                        body.append('date', '<?php echo e($regSelectedDate); ?>');
+                        body.append('teacher_id', sel.value);
+                        sel.disabled = true;
+                        fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/set-teacher.php', {
+                            method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
+                        })
+                            .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+                            .then(function (d) {
+                                sel.disabled = false;
+                                status.textContent = (d && d.ok) ? 'Saved.' : ((d && d.error) || 'Could not save.');
+                            })
+                            .catch(function () {
+                                sel.disabled = false;
+                                status.textContent = 'Network error.';
+                            });
+                    });
+                })();
+                </script>
+            <?php endif; ?>
+
+            <?php if ($canTakeAttendance && $classActive && $regSelectedDate !== null): ?>
+                <div style="margin:0 0 16px;">
+                    <label style="font-weight:600;">Add a student for <?php echo e(date('D, j M Y', strtotime($regSelectedDate))); ?></label>
+                    <p class="muted-text" style="margin:2px 0 6px;">
+                        Students aren't locked into a fixed weekly roster — search and book anyone in for this date.
+                    </p>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <div style="position:relative;min-width:240px;">
+                            <input type="text" id="walkInSearch" class="filter-input" style="width:100%;"
+                                   placeholder="Search by name or code..." autocomplete="off">
+                            <div id="walkInResults" style="display:none;position:absolute;z-index:20;top:100%;left:0;right:0;
+                                 background:var(--card-bg);border:1px solid var(--border);border-radius:8px;margin-top:4px;
+                                 max-height:220px;overflow-y:auto;box-shadow:0 6px 18px rgba(0,0,0,.12);"></div>
+                        </div>
+                        <button type="button" id="walkInBtn" class="btn-dark" disabled>Add to this date</button>
+                        <span id="walkInStatus" class="muted-text"></span>
+                    </div>
+                </div>
+                <script>
+                (function () {
+                    var searchInput = document.getElementById('walkInSearch');
+                    var results     = document.getElementById('walkInResults');
+                    var btn         = document.getElementById('walkInBtn');
+                    var status      = document.getElementById('walkInStatus');
+                    if (!searchInput || !btn) { return; }
+
+                    var selectedCode = null;
+                    var debounceTimer = null;
+                    var currentQuery = 0;
+
+                    function clearSelection() {
+                        selectedCode = null;
+                        btn.disabled = true;
+                    }
+
+                    function hideResults() {
+                        results.style.display = 'none';
+                        results.innerHTML = '';
+                    }
+
+                    function renderResults(items) {
+                        results.innerHTML = '';
+                        if (!items.length) {
+                            results.style.display = 'none';
+                            return;
+                        }
+                        items.forEach(function (s) {
+                            var row = document.createElement('div');
+                            row.textContent = s.full_name + ' (' + s.student_code + ')';
+                            row.style.cssText = 'padding:8px 12px;cursor:pointer;';
+                            row.addEventListener('mouseenter', function () { row.style.background = 'var(--page-bg)'; });
+                            row.addEventListener('mouseleave', function () { row.style.background = ''; });
+                            row.addEventListener('click', function () {
+                                searchInput.value = s.full_name + ' (' + s.student_code + ')';
+                                selectedCode = s.student_code;
+                                btn.disabled = false;
+                                hideResults();
+                            });
+                            results.appendChild(row);
+                        });
+                        results.style.display = 'block';
+                    }
+
+                    searchInput.addEventListener('input', function () {
+                        clearSelection();
+                        var q = searchInput.value.trim();
+                        clearTimeout(debounceTimer);
+                        if (q.length < 2) { hideResults(); return; }
+                        debounceTimer = setTimeout(function () {
+                            var myQuery = ++currentQuery;
+                            fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/search-students.php?q=' + encodeURIComponent(q), {
+                                headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
+                            })
+                                .then(function (r) { return r.json().catch(function () { return []; }); })
+                                .then(function (items) {
+                                    if (myQuery !== currentQuery) { return; } // a newer keystroke already superseded this
+                                    renderResults(items);
+                                })
+                                .catch(function () { hideResults(); });
+                        }, 250);
+                    });
+
+                    document.addEventListener('click', function (e) {
+                        if (e.target !== searchInput && !results.contains(e.target)) { hideResults(); }
+                    });
+
+                    btn.addEventListener('click', function () {
+                        if (!selectedCode) { return; }
+                        var body = new FormData();
+                        body.append('csrf_token', '<?php echo e(csrf_token()); ?>');
+                        body.append('class_session_id', '<?php echo e($classSessionId); ?>');
+                        body.append('date', '<?php echo e($regSelectedDate); ?>');
+                        body.append('student_code', selectedCode);
+                        btn.disabled = true;
+                        fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/book-student.php', {
+                            method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
+                        })
+                            .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+                            .then(function (d) {
+                                if (d && d.ok) {
+                                    status.textContent = 'Added ' + d.student_name + ' — reloading...';
+                                    setTimeout(function () { window.location.reload(); }, 600);
+                                } else {
+                                    btn.disabled = false;
+                                    status.textContent = (d && d.error) || 'Could not add student.';
+                                }
+                            })
+                            .catch(function () {
+                                btn.disabled = false;
+                                status.textContent = 'Network error.';
+                            });
+                    });
+                })();
+                </script>
+            <?php endif; ?>
 
             <h3 style="margin:4px 0 8px;">Register</h3>
             <?php require __DIR__ . '/../../../includes/partials/attendance_register.php'; ?>

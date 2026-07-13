@@ -35,10 +35,10 @@ $teacherId = $teacher['id'];
 $action  = $_POST['action'] ?? '';
 $classId = (int)($_POST['class_id'] ?? 0);
 
-// Must be this teacher's own online class.
+// Must be an online class at a branch this teacher is assigned to.
 $classStmt = $pdo->prepare("
     SELECT id, status FROM classes
-    WHERE id = :id AND teacher_id = :teacher_id AND is_online = 1
+    WHERE id = :id AND branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id) AND is_online = 1
     LIMIT 1
 ");
 $classStmt->execute(['id' => $classId, 'teacher_id' => $teacherId]);

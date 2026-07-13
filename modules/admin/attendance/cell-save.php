@@ -42,6 +42,9 @@ $pdo = $db->connect();
 ensure_credits_schema($pdo);
 ensure_class_session_cancellations_table($pdo);
 ensure_class_session_replacements_table($pdo);
+ensure_class_session_teacher_assignments_table($pdo);
+ensure_class_session_bookings_table($pdo);
+ensure_attendance_flex_columns($pdo);
 
 $classSessionId = (int)($_POST['class_session_id'] ?? 0);
 $studentId      = (int)($_POST['student_id'] ?? 0);
@@ -57,8 +60,11 @@ if (
     cell_fail(422, 'Invalid request.');
 }
 
-// Load the session + its class (scoped to the teacher's own classes for teachers).
+// Load the session + its class. Classes no longer have one fixed teacher — any
+// teacher assigned to the class's branch (teacher_branches) may take attendance
+// for it, so the permission check is branch-based rather than classes.teacher_id.
 $isTeacher = current_user_role() === ROLE_TEACHER;
+$teacher   = null;
 
 if ($isTeacher) {
     $tStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :uid LIMIT 1");
@@ -67,28 +73,23 @@ if ($isTeacher) {
     if (!$teacher) {
         cell_fail(403, 'Teacher profile not found.');
     }
-    $sStmt = $pdo->prepare("
-        SELECT cs.id, c.id AS class_id, c.status, c.level_id, c.branch_id, c.start_date, c.end_date
-        FROM class_sessions cs
-        INNER JOIN classes c ON cs.class_id = c.id
-        WHERE cs.id = :sid AND c.teacher_id = :tid
-        LIMIT 1
-    ");
-    $sStmt->execute(['sid' => $classSessionId, 'tid' => $teacher['id']]);
-} else {
-    $sStmt = $pdo->prepare("
-        SELECT cs.id, c.id AS class_id, c.status, c.level_id, c.branch_id, c.start_date, c.end_date
-        FROM class_sessions cs
-        INNER JOIN classes c ON cs.class_id = c.id
-        WHERE cs.id = :sid
-        LIMIT 1
-    ");
-    $sStmt->execute(['sid' => $classSessionId]);
 }
 
+$sStmt = $pdo->prepare("
+    SELECT cs.id, c.id AS class_id, c.status, c.branch_id, c.start_date, c.end_date
+    FROM class_sessions cs
+    INNER JOIN classes c ON cs.class_id = c.id
+    WHERE cs.id = :sid
+    LIMIT 1
+");
+$sStmt->execute(['sid' => $classSessionId]);
 $session = $sStmt->fetch();
 if (!$session) {
     cell_fail(404, 'Class session not found.');
+}
+
+if ($isTeacher && !teacher_can_teach_branch($pdo, (int)$teacher['id'], (int)$session['branch_id'])) {
+    cell_fail(403, 'You are not assigned to this class\'s branch.');
 }
 
 if (($session['status'] ?? '') !== 'ACTIVE') {
@@ -120,17 +121,61 @@ if (!$isMakeup) {
     }
 }
 
-// The student must be active and rostered in this class.
-$vStmt = $pdo->prepare("
-    SELECT 1
-    FROM student_classes sc
-    INNER JOIN students s ON sc.student_id = s.id
-    WHERE sc.class_id = :cid AND sc.student_id = :sid AND s.status = 'ACTIVE'
+// The student must be active and have a seat for this exact occurrence — either
+// an explicit BOOKED row (walk-in) or class enrollment not overridden off for
+// this date (enrolled students are implicit unless removed for this date only;
+// see get_class_session_register() / cancel_class_session_booking()).
+$stStmt = $pdo->prepare("SELECT status FROM students WHERE id = :id LIMIT 1");
+$stStmt->execute(['id' => $studentId]);
+if ($stStmt->fetchColumn() !== 'ACTIVE') {
+    cell_fail(409, 'That student has not booked a seat for this date.');
+}
+
+$bookingStmt = $pdo->prepare("
+    SELECT status FROM class_session_bookings
+    WHERE class_session_id = :sid AND session_date = :d AND student_id = :stu
     LIMIT 1
 ");
-$vStmt->execute(['cid' => $session['class_id'], 'sid' => $studentId]);
-if (!$vStmt->fetchColumn()) {
-    cell_fail(409, 'That student is not an active member of this class.');
+$bookingStmt->execute(['sid' => $classSessionId, 'd' => $date, 'stu' => $studentId]);
+$bookingStatus = $bookingStmt->fetchColumn();
+
+$enrolledStmt = $pdo->prepare("SELECT 1 FROM student_classes WHERE student_id = :s AND class_id = :c LIMIT 1");
+$enrolledStmt->execute(['s' => $studentId, 'c' => (int)$session['class_id']]);
+$isEnrolled = (bool)$enrolledStmt->fetchColumn();
+
+$hasSeat = ($bookingStatus === 'BOOKED') || ($isEnrolled && $bookingStatus !== 'CANCELLED');
+if (!$hasSeat) {
+    cell_fail(409, 'That student has not booked a seat for this date.');
+}
+
+// Who taught this occurrence? A teacher marking their own class self-assigns on
+// first save; an admin must use the "Teacher for this date" picker on the
+// register (set-teacher.php) — leaving it unset is not an error, just untracked.
+$occTeacher = get_session_teacher($pdo, $classSessionId, $date);
+if (!$occTeacher && $isTeacher) {
+    set_session_teacher($pdo, $classSessionId, $date, (int)$teacher['id']);
+    $occTeacher = ['teacher_id' => (int)$teacher['id']];
+}
+
+// Level belongs to the STUDENT, not the class — resolve which (branch, level)
+// credit bucket this student's attendance should spend from. The common case is
+// exactly one active subscription at this branch; zero means no deduction (same
+// silent no-op as the old "class has no level" case); more than one requires an
+// explicit level_id in the request (a mid-transition edge case) — otherwise the
+// mark is still saved, just without a credit deduction.
+$branchId        = (int)($session['branch_id'] ?? 0);
+$levelCandidates = $branchId > 0 ? student_level_candidates($pdo, $studentId, $branchId) : [];
+$levelId         = 0;
+if (count($levelCandidates) === 1) {
+    $levelId = (int)$levelCandidates[0]['level_id'];
+} elseif (count($levelCandidates) > 1) {
+    $requestedLevel = (int)($_POST['level_id'] ?? 0);
+    foreach ($levelCandidates as $lc) {
+        if ((int)$lc['level_id'] === $requestedLevel) {
+            $levelId = $requestedLevel;
+            break;
+        }
+    }
 }
 
 try {
@@ -138,8 +183,9 @@ try {
     save_attendance_cell($pdo, [
         'class_id'         => (int)$session['class_id'],
         'class_session_id' => $classSessionId,
-        'level_id'         => (int)($session['level_id'] ?? 0),
-        'branch_id'        => (int)($session['branch_id'] ?? 0),
+        'level_id'         => $levelId,
+        'branch_id'        => $branchId,
+        'teacher_id'       => $occTeacher['teacher_id'] ?? null,
     ], $studentId, $date, $status);
     $pdo->commit();
 } catch (PDOException $e) {
@@ -155,11 +201,17 @@ audit_log(
     'Set student ' . $studentId . ' to ' . $status . ' for class session ' . $classSessionId . ' on ' . $date
 );
 
-// Report back the student's fresh balance for this class's level so the register
+// Report back the student's fresh balance for the resolved level so the register
 // can update the credit badge live, without a page reload.
 $creditBalance = null;
-if (!empty($session['level_id']) && !empty($session['branch_id'])) {
-    $creditBalance = credit_balance($pdo, $studentId, (int)$session['branch_id'], (int)$session['level_id']);
+if ($levelId > 0 && $branchId > 0) {
+    $creditBalance = credit_balance($pdo, $studentId, $branchId, $levelId);
 }
 
-echo json_encode(['ok' => true, 'status' => $status, 'credit_balance' => $creditBalance]);
+echo json_encode([
+    'ok'               => true,
+    'status'           => $status,
+    'credit_balance'   => $creditBalance,
+    'level_ambiguous'  => count($levelCandidates) > 1 && $levelId === 0,
+    'level_candidates' => count($levelCandidates) > 1 ? $levelCandidates : [],
+]);

@@ -31,40 +31,11 @@ $onlineUrl = $isTeacher ? 'modules/teacher/availability/index.php' : 'modules/ad
 
 $onlineEnabled = is_feature_enabled('module_online_classes');
 
-// Teachers are assigned to their own class; admins pick from the teacher list.
-$selfTeacherId = null;
-$teachers      = [];
-if ($isTeacher) {
-    $tStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :uid LIMIT 1");
-    $tStmt->execute(['uid' => $_SESSION['user_id']]);
-    $tRow = $tStmt->fetch();
-    if (!$tRow) {
-        render_error_page('Teacher profile not found.', 404);
-    }
-    $selfTeacherId = (int)$tRow['id'];
-} else {
-    $teachers = $pdo->query("
-        SELECT t.id, t.employee_code, u.full_name
-        FROM teachers t
-        INNER JOIN users u ON t.user_id = u.id
-        WHERE t.status = 'ACTIVE'
-        ORDER BY u.full_name
-    ")->fetchAll();
-}
-
 $branches = $pdo->query("
     SELECT id, branch_code, branch_name
     FROM branches
     WHERE status = 'ACTIVE'
     ORDER BY branch_name
-")->fetchAll();
-
-$levelOptions = $pdo->query("
-    SELECT l.id, l.name AS level_name, p.name AS programme_name
-    FROM levels l
-    INNER JOIN programmes p ON l.programme_id = p.id
-    WHERE l.status = 'ACTIVE' AND p.status = 'ACTIVE'
-    ORDER BY p.name, l.sort_order, l.name
 ")->fetchAll();
 
 $days = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
@@ -75,14 +46,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $classCode = strtoupper(trim($_POST['class_code'] ?? ''));
     $className = trim($_POST['class_name'] ?? '');
     $branchId  = (int)($_POST['branch_id'] ?? 0);
-    $levelId   = ($_POST['level_id'] ?? '') !== '' ? (int)$_POST['level_id'] : null;
     $feeType   = $_POST['fee_type'] ?? 'MONTHLY';
     $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
-
-    // Teacher: always themselves. Admin: from the selector.
-    $teacherId = $isTeacher
-        ? $selfTeacherId
-        : (($_POST['teacher_id'] ?? '') !== '' ? (int)$_POST['teacher_id'] : null);
 
     $isOnline  = ($onlineEnabled && ($_POST['class_mode'] ?? 'IN_PERSON') === 'ONLINE') ? 1 : 0;
     $subject   = trim($_POST['subject'] ?? ''); // applies to all classes, not just online
@@ -127,18 +92,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $stmt = $pdo->prepare("
                 INSERT INTO classes
-                    (class_code, class_name, branch_id, level_id, teacher_id, fee_type, fee_amount,
+                    (class_code, class_name, branch_id, fee_type, fee_amount,
                      is_online, subject, capacity, start_date, end_date, status)
                 VALUES
-                    (:class_code, :class_name, :branch_id, :level_id, :teacher_id, :fee_type, :fee_amount,
+                    (:class_code, :class_name, :branch_id, :fee_type, :fee_amount,
                      :is_online, :subject, :capacity, :start_date, :end_date, 'ACTIVE')
             ");
             $stmt->execute([
                 'class_code' => $classCode,
                 'class_name' => $className,
                 'branch_id'  => $branchId,
-                'level_id'   => $levelId,
-                'teacher_id' => $teacherId,
                 'fee_type'   => $feeType,
                 'fee_amount' => $feeAmount,
                 'is_online'  => $isOnline,
@@ -242,39 +205,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endforeach; ?>
                 </select>
 
-                <label>Level (for credits)</label>
-                <select name="level_id" class="form-control">
-                    <option value="">-- No level (attendance won't use credits) --</option>
-                    <?php
-                    $lvlGroup = null;
-                    foreach ($levelOptions as $lo):
-                        if ($lo['programme_name'] !== $lvlGroup):
-                            if ($lvlGroup !== null) echo '</optgroup>';
-                            $lvlGroup = $lo['programme_name'];
-                            echo '<optgroup label="' . e($lvlGroup) . '">';
-                        endif;
-                    ?>
-                        <option value="<?php echo e($lo['id']); ?>"
-                            <?php echo ((int)($_POST['level_id'] ?? 0) === (int)$lo['id']) ? 'selected' : ''; ?>>
-                            <?php echo e($lo['level_name']); ?>
-                        </option>
-                    <?php endforeach; ?>
-                    <?php if ($lvlGroup !== null) echo '</optgroup>'; ?>
-                </select>
-                <p class="muted-text">Map this class to a level so attendance deducts 1 credit per session attended.</p>
+                <p class="muted-text">A class no longer has one fixed level — students in the same session can be at
+                    different levels. Attendance deducts 1 credit from each student's own level bucket automatically.</p>
 
-                <?php if (!$isTeacher): ?>
-                <label>Teacher</label>
-                <select name="teacher_id" class="form-control">
-                    <option value="">-- No Teacher Assigned --</option>
-                    <?php foreach ($teachers as $teacher): ?>
-                        <option value="<?php echo e($teacher['id']); ?>"
-                            <?php echo (int)($_POST['teacher_id'] ?? 0) === (int)$teacher['id'] ? 'selected' : ''; ?>>
-                            <?php echo e($teacher['full_name']); ?> (<?php echo e($teacher['employee_code']); ?>)
-                        </option>
-                    <?php endforeach; ?>
-                </select>
-                <?php endif; ?>
+                <p class="muted-text">Any teacher assigned to this class's branch can teach a given session — pick who
+                    actually taught it from the attendance screen, per date.</p>
 
                 <h3>Class Period</h3>
 

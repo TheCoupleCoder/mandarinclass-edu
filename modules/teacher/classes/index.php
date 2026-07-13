@@ -53,7 +53,7 @@ $classesStmt = $pdo->prepare("
     LEFT JOIN levels lv ON c.level_id = lv.id
     LEFT JOIN programmes pr ON lv.programme_id = pr.id
     LEFT JOIN class_sessions cs ON c.id = cs.class_id AND cs.status = 'ACTIVE'
-    WHERE c.teacher_id = :teacher_id
+    WHERE c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
     GROUP BY c.id, c.class_code, c.class_name, c.fee_type, c.fee_amount, c.status, b.branch_name, lv.name, pr.name
     ORDER BY c.id DESC
 ");
@@ -75,7 +75,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="filter-form">
                 <div>
                     <h2>Classes</h2>
-                    <p class="muted-text">Classes you are assigned to or have created.</p>
+                    <p class="muted-text">Classes at branches you teach at — any of them may need a teacher for a given session.</p>
                 </div>
                 <?php if (can('create', 'module_classes')): ?>
                 <a href="<?php echo BASE_URL; ?>/modules/admin/classes/create.php" class="primary-btn">+ Create Class</a>

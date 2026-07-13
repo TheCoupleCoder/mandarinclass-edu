@@ -38,7 +38,7 @@ $classStmt = $pdo->prepare("
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT  JOIN levels lv    ON c.level_id = lv.id
     LEFT  JOIN programmes pr ON lv.programme_id = pr.id
-    WHERE c.id = :id AND c.teacher_id = :teacher_id
+    WHERE c.id = :id AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
     LIMIT 1
 ");
 $classStmt->execute(['id' => $classId, 'teacher_id' => $teacherId]);

@@ -124,12 +124,16 @@ if ($isTeacher) {
     }
     $teacherId = $teacher['id'];
 
+    // Classes no longer have one fixed teacher — a teacher's board shows every
+    // branch they're assigned to (teacher_branches) that has active classes,
+    // not just classes.teacher_id.
     $branchStmt = $pdo->prepare("
         SELECT DISTINCT b.id, b.branch_name, b.branch_code
         FROM branches b
         INNER JOIN classes c ON b.id = c.branch_id
         INNER JOIN class_sessions cs ON c.id = cs.class_id
-        WHERE c.teacher_id = :teacher_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE' AND b.status = 'ACTIVE'
+        WHERE b.id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
+          AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE' AND b.status = 'ACTIVE'
         ORDER BY b.branch_name
     ");
     $branchStmt->execute(['teacher_id' => $teacherId]);
@@ -174,7 +178,8 @@ if ($selectedBranch) {
             LEFT JOIN users u ON t.user_id = u.id
             LEFT JOIN student_classes sc ON c.id = sc.class_id
             LEFT JOIN students sct ON sc.student_id = sct.id AND sct.status = 'ACTIVE'
-            WHERE c.teacher_id = :teacher_id AND c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
+            WHERE c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
+              AND c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
             GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code, u.full_name
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
         ");
@@ -265,7 +270,7 @@ $replSql = "
       AND c.branch_id = :bid
 ";
 if ($isTeacher) {
-    $replSql .= " AND c.teacher_id = :tid ";
+    $replSql .= " AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :tid) ";
     $replParams['tid'] = $teacherId;
 }
 $replSql .= " ORDER BY r.replacement_date, r.start_time";

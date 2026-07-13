@@ -731,4 +731,64 @@ SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
 SET @sql := IF(@idx = 0, 'ALTER TABLE audit_logs ADD INDEX idx_al_user (user_id)', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+
+-- =============================================================================
+-- SECTION 18 — Flexible classes: any teacher, per-student level, drop-in booking
+-- Mirrors: database/migrations/2026-07-10_flexible_classes.sql
+-- Depends on: legacy `classes` / `class_sessions` / `attendance` tables (Section 1)
+--
+-- classes.teacher_id / classes.level_id are left in place (existing joins keep
+-- working) but stop being authoritative — see includes/functions.php
+-- ensure_flexible_classes_schema()-equivalent helpers (ensure_class_session_
+-- teacher_assignments_table(), ensure_class_session_bookings_table(),
+-- ensure_attendance_flex_columns()).
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS class_session_teacher_assignments (
+    id               INT AUTO_INCREMENT PRIMARY KEY,
+    class_session_id INT      NOT NULL,
+    session_date     DATE     NOT NULL,
+    teacher_id       INT      NOT NULL,
+    created_by       INT      NULL,
+    created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_session_teacher_date (class_session_id, session_date),
+    INDEX idx_csta_teacher (teacher_id),
+    INDEX idx_csta_date (session_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS class_session_bookings (
+    id               INT AUTO_INCREMENT PRIMARY KEY,
+    class_session_id INT      NOT NULL,
+    session_date     DATE     NOT NULL,
+    student_id       INT      NOT NULL,
+    status           ENUM('BOOKED','CANCELLED') NOT NULL DEFAULT 'BOOKED',
+    booked_by        INT      NULL,
+    created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_session_date_student (class_session_id, session_date, student_id),
+    INDEX idx_csb_student (student_id),
+    INDEX idx_csb_date (session_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance' AND COLUMN_NAME = 'teacher_id');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE attendance ADD COLUMN teacher_id INT NULL, ADD INDEX idx_att_teacher (teacher_id)',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance' AND COLUMN_NAME = 'level_id');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE attendance ADD COLUMN level_id INT NULL, ADD INDEX idx_att_level (level_id)',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- v6 role_permissions bump (reconcile_role_permission_defaults): students may
+-- now book(create) a class session seat for a specific date. Fresh installs get
+-- this from the app's own runtime seeding; this UPDATE only matters when
+-- restoring a schema onto an already-provisioned role_permissions table.
+UPDATE role_permissions SET can_create = 1
+    WHERE role = 'STUDENT' AND module_key = 'module_classes';
+
+
 SET FOREIGN_KEY_CHECKS = 1;

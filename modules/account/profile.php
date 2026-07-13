@@ -131,7 +131,8 @@ if ($role === ROLE_TEACHER) {
             INNER JOIN classes c  ON cs.class_id = c.id
             INNER JOIN branches b ON c.branch_id = b.id
             LEFT  JOIN student_classes sc ON c.id = sc.class_id
-            WHERE c.teacher_id = :teacher_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
+            WHERE c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
+              AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
             GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_name, c.class_code, b.branch_name
             ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
         ");

@@ -31,12 +31,13 @@ $teacherId = $teacher['id'];
 
 $classId = (int)($_GET['id'] ?? 0);
 
-// Verify this class belongs to the teacher
+// Classes no longer have one fixed teacher — a teacher may edit any class at a
+// branch they're assigned to (teacher_branches).
 $classStmt = $pdo->prepare("
     SELECT c.*, b.branch_name
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
-    WHERE c.id = :id AND c.teacher_id = :teacher_id
+    WHERE c.id = :id AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
     LIMIT 1
 ");
 $classStmt->execute(['id' => $classId, 'teacher_id' => $teacherId]);
@@ -51,14 +52,6 @@ $branches = $pdo->query("
     FROM branches
     WHERE status = 'ACTIVE'
     ORDER BY branch_name
-")->fetchAll();
-
-$levelOptions = $pdo->query("
-    SELECT l.id, l.name AS level_name, p.name AS programme_name
-    FROM levels l
-    INNER JOIN programmes p ON l.programme_id = p.id
-    WHERE l.status = 'ACTIVE' AND p.status = 'ACTIVE'
-    ORDER BY p.name, l.sort_order, l.name
 ")->fetchAll();
 
 $existingSessionsStmt = $pdo->prepare("
@@ -78,7 +71,6 @@ $success = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $className = trim($_POST['class_name'] ?? '');
     $branchId  = (int)($_POST['branch_id'] ?? 0);
-    $levelId   = ($_POST['level_id'] ?? '') !== '' ? (int)$_POST['level_id'] : null;
     $feeType   = $_POST['fee_type'] ?? 'MONTHLY';
     $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
 
@@ -135,15 +127,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->prepare("
                 UPDATE classes
-                SET class_name = :class_name, branch_id = :branch_id, level_id = :level_id,
+                SET class_name = :class_name, branch_id = :branch_id,
                     fee_type = :fee_type, fee_amount = :fee_amount,
                     subject = :subject, capacity = :capacity,
                     start_date = :start_date, end_date = :end_date
-                WHERE id = :id AND teacher_id = :teacher_id
+                WHERE id = :id AND branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
             ")->execute([
                 'class_name' => $className,
                 'branch_id'  => $branchId,
-                'level_id'   => $levelId,
                 'fee_type'   => $feeType,
                 'fee_amount' => $feeAmount,
                 'subject'    => $subject !== '' ? $subject : null,
@@ -291,26 +282,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endforeach; ?>
                 </select>
 
-                <label>Level (for credits)</label>
-                <select name="level_id" class="form-control">
-                    <option value="">-- No level (attendance won't use credits) --</option>
-                    <?php
-                    $selectedLevel = $_SERVER['REQUEST_METHOD'] === 'POST' ? (int)($_POST['level_id'] ?? 0) : (int)($class['level_id'] ?? 0);
-                    $lvlGroup = null;
-                    foreach ($levelOptions as $lo):
-                        if ($lo['programme_name'] !== $lvlGroup):
-                            if ($lvlGroup !== null) echo '</optgroup>';
-                            $lvlGroup = $lo['programme_name'];
-                            echo '<optgroup label="' . e($lvlGroup) . '">';
-                        endif;
-                    ?>
-                        <option value="<?php echo e($lo['id']); ?>" <?php echo $selectedLevel === (int)$lo['id'] ? 'selected' : ''; ?>>
-                            <?php echo e($lo['level_name']); ?>
-                        </option>
-                    <?php endforeach; ?>
-                    <?php if ($lvlGroup !== null) echo '</optgroup>'; ?>
-                </select>
-                <p class="muted-text">Map this class to a level so attendance deducts 1 credit per session attended.</p>
+                <p class="muted-text">A class no longer has one fixed level — students in the same session can be at
+                    different levels. Attendance deducts 1 credit from each student's own level bucket automatically.</p>
 
                 <h3>Class Period</h3>
 

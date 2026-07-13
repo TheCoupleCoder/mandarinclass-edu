@@ -47,7 +47,7 @@ $classesStmt = $pdo->prepare("
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT JOIN class_sessions cs ON c.id = cs.class_id AND cs.status = 'ACTIVE'
-    WHERE c.teacher_id = :teacher_id
+    WHERE c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
       AND c.is_online = 1
     GROUP BY c.id, c.class_code, c.class_name, c.subject, c.capacity, c.status, c.meeting_link, b.branch_name
     ORDER BY FIELD(c.status, 'ACTIVE', 'INACTIVE'), c.class_name

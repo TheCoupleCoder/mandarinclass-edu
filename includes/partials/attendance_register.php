@@ -8,9 +8,10 @@
  *   $classSessionId    int
  *   $canTakeAttendance bool    (whether inline editing is offered)
  *   $classActive       bool
- * Optional (shows a credit balance badge next to each name when both are set):
- *   $classLevelId      int    class's level_id (0/absent = no level, badge hidden)
- *   $creditByStudent   array  student_id => balance, for this class's branch+level
+ * Optional (shows a credit balance badge next to each name when the student has
+ * an entry — level belongs to the student, not the class, so not every row has one):
+ *   $creditByStudent   array  student_id => balance, for that student's own resolved level
+ *   $studentLevelName  array  student_id => level name, for the badge title
  * Used by attendance/take.php and attendance/view.php. Outputs its own CSS + JS.
  */
 ?>
@@ -72,11 +73,22 @@
     .reg-notheld { background:repeating-linear-gradient(45deg,#f4f4f4,#f4f4f4 6px,#ececec 6px,#ececec 12px); color:#999; }
 
     /* Inline taking: each editable cell is a status picker styled to look like the cell. */
-    .reg-edit { padding:2px; }
+    .reg-edit { position:relative; padding:2px; }
     .reg-sel { border:none; background:transparent; font:inherit; font-weight:800; font-size:14px;
                color:var(--text-muted); text-align:center; cursor:pointer; border-radius:6px;
                -webkit-appearance:none; appearance:none; padding:5px 6px; min-width:44px; }
     .reg-sel:focus { outline:2px solid var(--primary); }
+
+    /* Small remove-from-this-date control, tucked in the cell's corner. Hidden until
+       hover/focus on desktop to keep the matrix uncluttered; a touch device has no
+       hover state so it stays dimly visible there instead. */
+    .reg-remove-btn {
+        position:absolute; top:1px; right:1px; width:16px; height:16px; line-height:15px;
+        border:none; border-radius:50%; background:rgba(122,32,32,0.1); color:#7a2020;
+        font-size:12px; font-weight:800; cursor:pointer; padding:0; opacity:0; transition:opacity .15s;
+    }
+    .reg-edit:hover .reg-remove-btn, .reg-edit:focus-within .reg-remove-btn { opacity:1; }
+    .reg-remove-btn:hover { background:rgba(122,32,32,0.22); }
     .reg-present .reg-sel { color:#1b5e3f; }
     .reg-absent  .reg-sel { color:#a3271b; }
     .reg-late    .reg-sel { color:#9a6700; }
@@ -115,6 +127,7 @@
         .register-table thead th { font-size:11px; }
         .reg-date .wd { font-size:9px; }
         .reg-sel { min-width:42px; font-size:16px; padding:8px 4px; } /* ~44px tap height */
+        .reg-remove-btn { opacity:.55; width:18px; height:18px; line-height:17px; font-size:13px; } /* no hover on touch — stay visible */
 
         /* One session column shown at a time, stepped with the ‹ / › buttons. */
         .reg-nav { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:2px 0 12px; }
@@ -149,6 +162,7 @@ foreach ($regDates as $rci => $rc) {
     <?php if ($canTakeAttendance && $classActive): ?>
         <p class="muted-text" style="margin:0 0 10px;">
             Tap any cell to mark a student — it saves automatically. Choose <strong>·</strong> to clear a mark.
+            Hover (or tap) the corner of a cell for <strong>×</strong> to remove that student from that date only.
         </p>
     <?php elseif (!$classActive): ?>
         <p class="muted-text" style="margin:0 0 10px;">This class is inactive, so attendance is read-only.</p>
@@ -160,7 +174,7 @@ foreach ($regDates as $rci => $rc) {
         <span><span class="reg-chip reg-mc">MC</span> MC</span>
         <span><span class="reg-chip reg-holiday">H</span> Holiday</span>
         <span><span class="reg-chip reg-gap" style="background:#fff;">·</span> Unmarked</span>
-        <span><span class="reg-chip reg-na" style="background:#fff;">–</span> Not enrolled</span>
+        <span><span class="reg-chip reg-na" style="background:#fff;">–</span> Not booked</span>
         <span><span class="reg-chip reg-notheld">&nbsp;</span> Not held</span>
     </div>
 
@@ -209,8 +223,8 @@ foreach ($regDates as $rci => $rc) {
                     <td class="reg-name">
                         <span class="nm"><?php echo e($st['full_name']); ?></span>
                         <span class="cd"><?php echo e($st['student_code']); ?></span>
-                        <?php if (!empty($classLevelId)): $regBal = $creditByStudent[$sid] ?? 0; ?>
-                            <span class="reg-credit-badge<?php echo $regBal <= 0 ? ' reg-credit-badge-zero' : ''; ?>" title="Credit balance for this class's level">
+                        <?php if (isset($creditByStudent[$sid])): $regBal = $creditByStudent[$sid]; ?>
+                            <span class="reg-credit-badge<?php echo $regBal <= 0 ? ' reg-credit-badge-zero' : ''; ?>" title="Credit balance for <?php echo e($studentLevelName[$sid] ?? 'this student\'s level'); ?>">
                                 <?php echo $regBal; ?> credit<?php echo $regBal === 1 ? '' : 's'; ?>
                             </span>
                         <?php endif; ?>
@@ -240,7 +254,7 @@ foreach ($regDates as $rci => $rc) {
                         //     attended and then left the class the same day: the attendance they
                         //     earned stays visible even though they're no longer enrolled.
                         if (!$enrolledOnDate && !$hasMark) {
-                            echo '<td class="reg-cell reg-col reg-na' . $selCls . '" data-ci="' . $ci . '" title="Not enrolled on this date">–</td>';
+                            echo '<td class="reg-cell reg-col reg-na' . $selCls . '" data-ci="' . $ci . '" title="No booking for this date">–</td>';
                             continue;
                         }
 
@@ -253,11 +267,11 @@ foreach ($regDates as $rci => $rc) {
                         // (a historical record shown for reference, never editable).
                         if (!$canTakeAttendance || !$classActive || !$stActiveMember || !$enrolledOnDate) {
                             if ($cur === 'UNMARKED') {
-                                $gapTitle = $stActiveMember ? 'Enrolled but not marked' : 'Cannot mark — student has left or is deactivated';
+                                $gapTitle = $stActiveMember ? 'Booked but not marked' : 'Cannot mark — student is deactivated';
                                 echo '<td class="reg-cell reg-col reg-gap' . $selCls . '" data-ci="' . $ci . '" title="' . e($gapTitle) . '">·</td>';
                             } else {
                                 $t = $cur . ($remark !== '' ? ' — ' . $remark : '')
-                                   . ($enrolledOnDate ? '' : ' — recorded while not enrolled');
+                                   . ($enrolledOnDate ? '' : ' — recorded without a booking on record');
                                 $outCls = $enrolledOnDate ? '' : ' reg-outside';
                                 echo '<td class="reg-cell reg-col ' . $colorCls . $selCls . $outCls . '" data-ci="' . $ci . '" title="' . e($t) . '">' . e($regCell[$cur][0]) . '</td>';
                             }
@@ -274,6 +288,9 @@ foreach ($regDates as $rci => $rc) {
                                     <option value="<?php echo $val; ?>" <?php echo $cur === $val ? 'selected' : ''; ?>><?php echo e($lab); ?></option>
                                 <?php endforeach; ?>
                             </select>
+                            <button type="button" class="reg-remove-btn" data-student="<?php echo $sid; ?>"
+                                    data-date="<?php echo e($d); ?>"
+                                    title="Remove <?php echo e($st['full_name']); ?> from <?php echo e($d); ?> only">&times;</button>
                         </td>
                     <?php endforeach; ?>
                 </tr>
@@ -287,8 +304,9 @@ foreach ($regDates as $rci => $rc) {
         if (window.__regInit) { return; }   // bind once even if the partial is included twice
         window.__regInit = true;
 
-        var SAVE_URL = '<?php echo BASE_URL; ?>/modules/admin/attendance/cell-save.php';
-        var CSRF     = '<?php echo e(csrf_token()); ?>';
+        var SAVE_URL   = '<?php echo BASE_URL; ?>/modules/admin/attendance/cell-save.php';
+        var REMOVE_URL = '<?php echo BASE_URL; ?>/modules/admin/attendance/cancel-booking.php';
+        var CSRF       = '<?php echo e(csrf_token()); ?>';
         var COLOR    = { PRESENT:'reg-present', ABSENT:'reg-absent', LATE:'reg-late', MC:'reg-mc', HOLIDAY:'reg-holiday' };
         var ALL      = ['reg-present', 'reg-absent', 'reg-late', 'reg-mc', 'reg-holiday'];
 
@@ -352,6 +370,41 @@ foreach ($regDates as $rci => $rc) {
                     sel.disabled = false;
                     sel.value = prev;
                     showToast('Network error — attendance not saved.');
+                });
+        });
+
+        document.addEventListener('click', function (e) {
+            var btn = e.target.closest('.reg-remove-btn');
+            if (!btn) { return; }
+
+            var student = btn.getAttribute('data-student');
+            var date    = btn.getAttribute('data-date');
+            var table   = btn.closest('table');
+
+            if (!window.confirm('Remove this student from ' + date + '? This only affects this date — they can still be booked for others.')) {
+                return;
+            }
+
+            var body = new FormData();
+            body.append('csrf_token', CSRF);
+            body.append('class_session_id', table.getAttribute('data-session'));
+            body.append('student_id', student);
+            body.append('date', date);
+
+            btn.disabled = true;
+            fetch(REMOVE_URL, { method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin' })
+                .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'Unexpected server response.' }; }); })
+                .then(function (d) {
+                    if (d && d.ok) {
+                        window.location.reload();
+                    } else {
+                        btn.disabled = false;
+                        showToast((d && d.error) ? d.error : 'Could not remove student.');
+                    }
+                })
+                .catch(function () {
+                    btn.disabled = false;
+                    showToast('Network error — could not remove student.');
                 });
         });
 

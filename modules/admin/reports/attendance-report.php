@@ -14,7 +14,8 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
-ensure_enrollment_history_table($pdo);
+ensure_class_session_bookings_table($pdo);
+ensure_attendance_flex_columns($pdo);
 
 $startDate   = $_GET['start_date'] ?? date('Y-m-01');
 $endDate     = $_GET['end_date'] ?? date('Y-m-t');
@@ -40,12 +41,14 @@ $sql = "
         cs.day_of_week,
         cs.start_time,
         cs.end_time,
+        tu.full_name AS teacher_name,
+        lv.name AS level_name,
         EXISTS (
-            SELECT 1 FROM student_enrollment_history h
-            WHERE h.student_id = a.student_id
-              AND h.class_id   = a.class_id
-              AND a.attendance_date >= DATE(h.start_date)
-              AND (h.end_date IS NULL OR a.attendance_date <= DATE(h.end_date))
+            SELECT 1 FROM class_session_bookings cb
+            WHERE cb.student_id = a.student_id
+              AND cb.class_session_id = a.class_session_id
+              AND cb.session_date = a.attendance_date
+              AND cb.status = 'BOOKED'
         ) AS enrolled_on_date
     FROM attendance a
     INNER JOIN students s ON a.student_id = s.id
@@ -53,6 +56,9 @@ $sql = "
     INNER JOIN classes c ON a.class_id = c.id
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT JOIN class_sessions cs ON a.class_session_id = cs.id
+    LEFT JOIN teachers t2 ON a.teacher_id = t2.id
+    LEFT JOIN users tu ON t2.user_id = tu.id
+    LEFT JOIN levels lv ON a.level_id = lv.id
     WHERE a.attendance_date BETWEEN :start_date AND :end_date
 ";
 
@@ -74,11 +80,11 @@ if ($branchId !== '') {
 if ($onlyFlagged) {
     $sql .= "
         AND NOT EXISTS (
-            SELECT 1 FROM student_enrollment_history h2
-            WHERE h2.student_id = a.student_id
-              AND h2.class_id   = a.class_id
-              AND a.attendance_date >= DATE(h2.start_date)
-              AND (h2.end_date IS NULL OR a.attendance_date <= DATE(h2.end_date))
+            SELECT 1 FROM class_session_bookings cb2
+            WHERE cb2.student_id = a.student_id
+              AND cb2.class_session_id = a.class_session_id
+              AND cb2.session_date = a.attendance_date
+              AND cb2.status = 'BOOKED'
         )
     ";
 }
@@ -154,7 +160,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <div class="dashboard-card" style="<?php echo $flaggedCount > 0 ? 'border-color:#fbbf24;background:#fffbeb;' : ''; ?>">
-                <h3>Outside Enrollment</h3>
+                <h3>No Booking Found</h3>
                 <div class="number" style="<?php echo $flaggedCount > 0 ? 'color:#92400e;' : ''; ?>"><?php echo $flaggedCount; ?></div>
             </div>
 
@@ -167,7 +173,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <?php if ($flaggedCount > 0): ?>
         <div class="alert-warning" style="margin-top:20px;">
             <strong><?php echo $flaggedCount; ?></strong> attendance record<?php echo $flaggedCount !== 1 ? 's' : ''; ?>
-            fall outside the student's enrolled period for that class — i.e. attendance was taken when the student was not actually enrolled.
+            have no matching booking for that student on that date — i.e. attendance was marked without a drop-in booking on record.
             These should usually be excluded from absence calculations.
         </div>
         <?php endif; ?>
@@ -231,15 +237,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Class</th>
                         <th>Branch</th>
                         <th>Session</th>
+                        <th>Teacher</th>
+                        <th>Level</th>
                         <th>Status</th>
-                        <th>Enrollment</th>
+                        <th>Booking</th>
                         <th>Remarks</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td data-label="" colspan="8">No attendance records found.</td>
+                            <td data-label="" colspan="10">No attendance records found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -262,12 +270,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 -
                                 <?php echo e(substr($record['end_time'], 0, 5)); ?>
                             </td>
+                            <td data-label="Teacher"><?php echo $record['teacher_name'] ? e($record['teacher_name']) : '<span class="muted-text">—</span>'; ?></td>
+                            <td data-label="Level"><?php echo $record['level_name'] ? e($record['level_name']) : '<span class="muted-text">—</span>'; ?></td>
                             <td data-label="Status"><?php echo e($record['status']); ?></td>
-                            <td data-label="Enrollment">
+                            <td data-label="Booking">
                                 <?php if ($outside): ?>
-                                    <span class="pill pill-warning">⚠ Outside</span>
+                                    <span class="pill pill-warning">⚠ No booking</span>
                                 <?php else: ?>
-                                    <span class="pill pill-success">In period</span>
+                                    <span class="pill pill-success">Booked</span>
                                 <?php endif; ?>
                             </td>
                             <td data-label="Remarks"><?php echo e($record['remarks']); ?></td>
@@ -281,10 +291,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card" id="missing-attendance">
             <h2>Unmarked / Missing Attendance</h2>
             <p class="muted-text">
-                Enrolled students with <strong>no attendance record</strong> for a session that has
-                already taken place (on or before today), within the date range above. Respects each
-                student's enrolment periods — a student isn't expected during a span when they were
-                deactivated — and skips sessions marked "not held".
+                Students who <strong>booked a seat</strong> but have no attendance record, for a session
+                occurrence that has already taken place (on or before today), within the date range above.
+                Booking is per exact date (drop-in, not a standing weekly roster), and skips sessions
+                marked "not held".
                 <?php if ($status !== ''): ?><br><em>Note: this list ignores the Status filter — unmarked sessions have no status.</em><?php endif; ?>
             </p>
 

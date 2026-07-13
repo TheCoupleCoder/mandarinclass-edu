@@ -47,13 +47,16 @@ if (!$teacher) {
 }
 
 // Public schedule: day + time + subject only (no students, no internal data).
+// Classes no longer have one fixed teacher, so "this teacher's schedule" means
+// online classes at branches they're assigned to (teacher_branches).
 $days = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
 $schStmt = $pdo->prepare("
     SELECT cs.day_of_week, cs.start_time, cs.end_time, c.id AS class_id, c.class_name, b.branch_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     INNER JOIN branches b ON c.branch_id = b.id AND b.status = 'ACTIVE'
-    WHERE c.teacher_id = :tid AND c.is_online = 1 AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
+    WHERE c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :tid)
+      AND c.is_online = 1 AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
     ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
 ");
 $schStmt->execute(['tid' => $id]);

@@ -36,11 +36,11 @@ if (!$teacher) {
 }
 $teacherId = $teacher['id'];
 
-// A teacher may only delete a class they own.
+// A teacher may only delete a class at a branch they're assigned to.
 $classStmt = $pdo->prepare("
     SELECT id, class_name, class_code
     FROM classes
-    WHERE id = :id AND teacher_id = :teacher_id
+    WHERE id = :id AND branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
     LIMIT 1
 ");
 $classStmt->execute(['id' => $id, 'teacher_id' => $teacherId]);

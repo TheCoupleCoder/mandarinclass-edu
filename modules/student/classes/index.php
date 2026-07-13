@@ -91,8 +91,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="filter-form">
                 <div>
                     <h2>Enrolled Classes</h2>
-                    <p class="muted-text">Your current and past classes.</p>
+                    <p class="muted-text">Your current and past classes. Classes aren't a fixed weekly commitment
+                        anymore — book any available session for a specific date.</p>
                 </div>
+                <?php if (can('create', 'module_classes')): ?>
+                <a href="book.php" class="primary-btn">+ Book a Session</a>
+                <?php endif; ?>
             </div>
 
             <div class="table-scroll">

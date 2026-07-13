@@ -36,7 +36,8 @@ if ($classSessionId <= 0 || $sessionDate === '') {
     redirect('modules/admin/attendance/index.php');
 }
 
-// Verify the session exists; teachers may only touch their own classes.
+// Verify the session exists; teachers may only touch classes at a branch they're
+// assigned to (teacher_branches) — classes no longer have one fixed teacher.
 $isTeacher = current_user_role() === ROLE_TEACHER;
 
 if ($isTeacher) {
@@ -47,30 +48,24 @@ if ($isTeacher) {
     if (!$teacher) {
         render_error_page('Teacher profile not found.', 404);
     }
-
-    $sessStmt = $pdo->prepare("
-        SELECT cs.id, c.id AS class_id
-        FROM class_sessions cs
-        INNER JOIN classes c ON cs.class_id = c.id
-        WHERE cs.id = :sid AND c.teacher_id = :tid
-        LIMIT 1
-    ");
-    $sessStmt->execute(['sid' => $classSessionId, 'tid' => $teacher['id']]);
-} else {
-    $sessStmt = $pdo->prepare("
-        SELECT cs.id, c.id AS class_id
-        FROM class_sessions cs
-        INNER JOIN classes c ON cs.class_id = c.id
-        WHERE cs.id = :sid
-        LIMIT 1
-    ");
-    $sessStmt->execute(['sid' => $classSessionId]);
 }
 
+$sessStmt = $pdo->prepare("
+    SELECT cs.id, c.id AS class_id, c.branch_id
+    FROM class_sessions cs
+    INNER JOIN classes c ON cs.class_id = c.id
+    WHERE cs.id = :sid
+    LIMIT 1
+");
+$sessStmt->execute(['sid' => $classSessionId]);
 $sess = $sessStmt->fetch();
 
 if (!$sess) {
     redirect('modules/admin/attendance/index.php');
+}
+
+if ($isTeacher && !teacher_can_teach_branch($pdo, (int)$teacher['id'], (int)$sess['branch_id'])) {
+    render_error_page('You are not assigned to this class\'s branch.', 403);
 }
 
 $classId     = (int)$sess['class_id'];
