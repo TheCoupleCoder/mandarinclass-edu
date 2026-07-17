@@ -14,8 +14,9 @@ require_once __DIR__ . '/../../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
-ensure_packages_schema($pdo); // DDL — outside any transaction
-ensure_credits_schema($pdo);  // DDL — outside any transaction
+ensure_packages_schema($pdo);       // DDL — outside any transaction
+ensure_credits_schema($pdo);        // DDL — outside any transaction
+ensure_student_levels_schema($pdo); // DDL — for student_current_level()
 
 $studentId = (int)($_GET['student_id'] ?? $_POST['student_id'] ?? 0);
 if ($studentId <= 0) {
@@ -34,6 +35,8 @@ $student = $stmt->fetch();
 if (!$student) {
     redirect('modules/admin/packages/credits.php');
 }
+
+$studentLevel = student_current_level($pdo, $studentId);
 
 $error = '';
 
@@ -204,7 +207,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
         <div class="content-card">
             <h2><?php echo e($student['full_name']); ?>
-                <span class="muted-text">(<?php echo e($student['student_code']); ?>)</span></h2>
+                <span class="muted-text">(<?php echo e($student['student_code']); ?>)</span>
+                <?php if ($studentLevel !== null): ?>
+                    <span class="level-badge"><?php echo e($studentLevel['programme_name'] . ' · ' . $studentLevel['level_name']); ?></span>
+                <?php else: ?>
+                    <span class="muted-text">No level</span>
+                <?php endif; ?>
+            </h2>
 
             <h3>Current Balances</h3>
             <?php if ($canEditCredits && !empty($balances)): ?>
@@ -455,6 +464,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
 <style>
+.level-badge {
+    font-size:12px; font-weight:600; color:#6e3415; background:#fff3e8;
+    border:1px solid #e3d3c2; padding:2px 9px; border-radius:999px;
+    white-space:nowrap; vertical-align:middle;
+}
 .credit-edit-toggle {
     background:none; border:1px dashed transparent; cursor:pointer; font:inherit;
     padding:2px 8px; border-radius:6px; display:inline-flex; align-items:center;
