@@ -239,9 +239,12 @@ if ($role === ROLE_STUDENT) {
 // branch with this student — never by the student viewing their own profile
 // (still shown there, read-only). Credits are global too — one balance per
 // level, shown next to the level pill.
-$currentLevel   = null;
-$levelOptions   = [];
-$canManageLevel = $studentProfile && !$isSelf && ($isAdmin || $currentRole === ROLE_TEACHER);
+$currentLevel      = null;
+$levelOptions      = [];
+$levelPricesLow    = [];
+$levelPricesHigh   = [];
+$canManageLevel    = $studentProfile && !$isSelf && ($isAdmin || $currentRole === ROLE_TEACHER);
+$canConvertCredits = can('edit', 'module_packages');
 
 $studentDeposits = [];
 
@@ -262,6 +265,10 @@ if ($studentProfile) {
             WHERE l.status = 'ACTIVE'
             ORDER BY p.name, l.sort_order, l.name
         ")->fetchAll();
+        if ($canConvertCredits) {
+            $levelPricesLow  = level_prices_map($pdo, 'MIN');
+            $levelPricesHigh = level_prices_map($pdo, 'MAX');
+        }
     }
 }
 
@@ -366,7 +373,13 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <span aria-hidden="true">&#9998;</span> Change level
                 </button>
                 <div class="level-edit-row" id="level-edit-global" hidden>
-                    <select class="level-assign-sel form-control" data-student="<?php echo (int)$studentProfile['id']; ?>">
+                    <select class="level-assign-sel form-control"
+                            data-student="<?php echo (int)$studentProfile['id']; ?>"
+                            data-old-level-id="<?php echo $currentLevel ? (int)$currentLevel['level_id'] : ''; ?>"
+                            data-old-level-label="<?php echo $currentLevel ? e($currentLevel['programme_name'] . ' · ' . $currentLevel['level_name']) : ''; ?>"
+                            data-old-balance="<?php echo $currentLevel ? (int)($currentBalance ?? 0) : 0; ?>"
+                            data-old-price-low="<?php echo ($currentLevel && isset($levelPricesLow[(int)$currentLevel['level_id']])) ? e($levelPricesLow[(int)$currentLevel['level_id']]) : ''; ?>"
+                            data-old-price-high="<?php echo ($currentLevel && isset($levelPricesHigh[(int)$currentLevel['level_id']])) ? e($levelPricesHigh[(int)$currentLevel['level_id']]) : ''; ?>">
                         <option value="">— No level —</option>
                         <?php $curProg = null; foreach ($levelOptions as $lo):
                             if ($lo['programme_name'] !== $curProg):
@@ -375,14 +388,18 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                 echo '<optgroup label="' . e($curProg) . '">';
                             endif;
                         ?>
-                            <option value="<?php echo (int)$lo['id']; ?>" <?php echo ($currentLevel && (int)$currentLevel['level_id'] === (int)$lo['id']) ? 'selected' : ''; ?>>
+                            <option value="<?php echo (int)$lo['id']; ?>"
+                                    data-price-low="<?php echo isset($levelPricesLow[(int)$lo['id']]) ? e($levelPricesLow[(int)$lo['id']]) : ''; ?>"
+                                    data-price-high="<?php echo isset($levelPricesHigh[(int)$lo['id']]) ? e($levelPricesHigh[(int)$lo['id']]) : ''; ?>"
+                                    data-label="<?php echo e($lo['programme_name'] . ' · ' . $lo['level_name']); ?>"
+                                    <?php echo ($currentLevel && (int)$currentLevel['level_id'] === (int)$lo['id']) ? 'selected' : ''; ?>>
                                 <?php echo e($lo['level_name']); ?>
                             </option>
                         <?php endforeach; if ($curProg !== null) echo '</optgroup>'; ?>
                     </select>
                     <span class="level-assign-status muted-text"></span>
                 </div>
-                <p class="muted-text" style="margin-top:10px;">Changing this applies at every branch this student attends. It doesn't move existing credit balances between levels.</p>
+                <p class="muted-text" style="margin-top:10px;">Changing this applies at every branch this student attends. <?php echo $canConvertCredits ? 'You\'ll be asked whether to convert the existing credit balance to the new level.' : 'It doesn\'t move existing credit balances between levels.'; ?></p>
             <?php endif; ?>
         </div>
 
@@ -445,6 +462,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         </style>
 
         <?php if ($canManageLevel): ?>
+        <script>window.LEVEL_PROMOTE_CAN_CONVERT = <?php echo $canConvertCredits ? 'true' : 'false'; ?>;</script>
+        <script src="<?php echo BASE_URL; ?>/assets/js/level-promote.js"></script>
         <script>
         (function () {
             document.querySelectorAll('.level-edit-toggle').forEach(function (btn) {
@@ -468,32 +487,40 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     var status = sel.closest('.level-edit-row').querySelector('.level-assign-status');
                     if (!sel.value) { sel.value = prev; return; }
 
-                    var body = new FormData();
-                    body.append('csrf_token', CSRF);
-                    body.append('student_id', sel.getAttribute('data-student'));
-                    body.append('level_id', sel.value);
+                    window.levelPromoteConfirm(sel).then(function (choice) {
+                        if (!choice) { sel.value = prev; return; }
 
-                    sel.disabled = true;
-                    if (status) { status.textContent = 'Saving…'; }
-                    fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/promote-level.php', {
-                        method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
-                    })
-                        .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
-                        .then(function (d) {
-                            if (d && d.ok) {
-                                if (status) { status.textContent = 'Saved — reloading…'; }
-                                window.location.reload();
-                            } else {
+                        var body = new FormData();
+                        body.append('csrf_token', CSRF);
+                        body.append('student_id', sel.getAttribute('data-student'));
+                        body.append('level_id', sel.value);
+                        if (choice.convert) {
+                            body.append('convert', '1');
+                            body.append('price_basis', choice.priceBasis || 'low');
+                        }
+
+                        sel.disabled = true;
+                        if (status) { status.textContent = 'Saving…'; }
+                        fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/promote-level.php', {
+                            method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
+                        })
+                            .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+                            .then(function (d) {
+                                if (d && d.ok) {
+                                    if (status) { status.textContent = 'Saved — reloading…'; }
+                                    window.location.reload();
+                                } else {
+                                    sel.disabled = false;
+                                    sel.value = prev;
+                                    if (status) { status.textContent = (d && d.error) ? d.error : 'Could not save.'; }
+                                }
+                            })
+                            .catch(function () {
                                 sel.disabled = false;
                                 sel.value = prev;
-                                if (status) { status.textContent = (d && d.error) ? d.error : 'Could not save.'; }
-                            }
-                        })
-                        .catch(function () {
-                            sel.disabled = false;
-                            sel.value = prev;
-                            if (status) { status.textContent = 'Network error.'; }
-                        });
+                                if (status) { status.textContent = 'Network error.'; }
+                            });
+                    });
                 });
             });
         })();

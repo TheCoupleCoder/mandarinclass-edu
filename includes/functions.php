@@ -1079,7 +1079,7 @@ function ensure_credits_schema(PDO $pdo): void
             student_id  INT          NOT NULL,
             level_id    INT          NOT NULL,
             delta       INT          NOT NULL,
-            reason      ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND') NOT NULL DEFAULT 'ADJUSTMENT',
+            reason      ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND','CONVERSION') NOT NULL DEFAULT 'ADJUSTMENT',
             package_id  INT          NULL,
             source_type VARCHAR(40)  NOT NULL DEFAULT 'manual',
             source_id   INT          NULL,
@@ -1145,6 +1145,18 @@ function ensure_credits_schema(PDO $pdo): void
     if ($hasSubBranch > 0) {
         $pdo->exec("ALTER TABLE student_subscriptions DROP INDEX idx_subs_branch, DROP COLUMN branch_id");
     }
+
+    // Widen the reason ENUM to include CONVERSION (level-promotion credit conversion —
+    // see promote-level.php) if an older deploy doesn't have it yet. Without this, MySQL
+    // silently coerces an out-of-range ENUM value to '' instead of erroring.
+    $reasonType = $pdo->query("
+        SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'credit_ledger' AND COLUMN_NAME = 'reason'
+    ")->fetchColumn();
+    if ($reasonType !== false && stripos($reasonType, "'CONVERSION'") === false) {
+        $pdo->exec("ALTER TABLE credit_ledger
+            MODIFY reason ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND','CONVERSION') NOT NULL DEFAULT 'ADJUSTMENT'");
+    }
 }
 
 /** Credit reason values as value => display label. */
@@ -1155,6 +1167,7 @@ function credit_reason_options(): array
         'ATTENDANCE' => 'Attendance',
         'ADJUSTMENT' => 'Adjustment',
         'REFUND'     => 'Refund',
+        'CONVERSION' => 'Conversion',
     ];
 }
 
@@ -1216,6 +1229,43 @@ function credit_balance(PDO $pdo, int $studentId, int $levelId): int
     ");
     $stmt->execute(['s' => $studentId, 'l' => $levelId]);
     return (int)$stmt->fetchColumn();
+}
+
+/**
+ * The price-per-credit used to value a level's balance in RM — the lowest
+ * active package price for that level, same convention as
+ * credit_owed_from_balances(). Null if the level has no active package.
+ */
+function level_price_per_class(PDO $pdo, int $levelId, string $basis = 'MIN'): ?float
+{
+    $basis = strtoupper($basis) === 'MAX' ? 'MAX' : 'MIN';
+    $stmt = $pdo->prepare("
+        SELECT $basis(price_per_class) FROM packages
+        WHERE level_id = :l AND status = 'ACTIVE'
+    ");
+    $stmt->execute(['l' => $levelId]);
+    $price = $stmt->fetchColumn();
+    return $price !== false && $price !== null ? (float)$price : null;
+}
+
+/**
+ * Batched form of level_price_per_class() for every level at once: level_id => price.
+ * $basis picks which of a level's own active package price tiers to use when it has
+ * more than one — 'MIN' (default, the existing "lowest active package price" convention
+ * used everywhere else) or 'MAX'.
+ */
+function level_prices_map(PDO $pdo, string $basis = 'MIN'): array
+{
+    $basis = strtoupper($basis) === 'MAX' ? 'MAX' : 'MIN';
+    $map = [];
+    foreach ($pdo->query("
+        SELECT level_id, $basis(price_per_class) AS price
+        FROM packages WHERE status = 'ACTIVE'
+        GROUP BY level_id
+    ") as $r) {
+        $map[(int)$r['level_id']] = (float)$r['price'];
+    }
+    return $map;
 }
 
 /** All non-zero-history credit balances for a student, with level/programme names. */
@@ -1387,14 +1437,7 @@ function student_level_history(PDO $pdo, int $studentId): array
  */
 function credit_owed_from_balances(PDO $pdo, array $balances): array
 {
-    $priceByBucket = [];
-    foreach ($pdo->query("
-        SELECT level_id, MIN(price_per_class) AS price
-        FROM packages WHERE status = 'ACTIVE'
-        GROUP BY level_id
-    ") as $r) {
-        $priceByBucket[(int)$r['level_id']] = (float)$r['price'];
-    }
+    $priceByBucket = level_prices_map($pdo);
 
     $owed = 0.0;
     $unpriced = 0;

@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS credit_ledger (
     student_id  INT          NOT NULL,
     level_id    INT          NOT NULL,
     delta       INT          NOT NULL,                       -- +N granted, -1 attended
-    reason      ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND') NOT NULL DEFAULT 'ADJUSTMENT',
+    reason      ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND','CONVERSION') NOT NULL DEFAULT 'ADJUSTMENT',
     package_id  INT          NULL,                           -- source package for a PURCHASE
     source_type VARCHAR(40)  NOT NULL DEFAULT 'manual',      -- payment / attendance / manual
     source_id   INT          NULL,                           -- id in the source table
@@ -83,5 +83,19 @@ SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_subscriptions' AND COLUMN_NAME = 'branch_id');
 SET @sql := IF(@has_col > 0,
     'ALTER TABLE student_subscriptions DROP INDEX idx_subs_branch, DROP COLUMN branch_id',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- ---------------------------------------------------------------------------
+-- Upgrade (2026-07-17): level-promotion credit conversion (see promote-level.php)
+-- writes CONVERSION ledger rows. Widen the reason ENUM to accept it — without
+-- this, MySQL silently coerces an out-of-range ENUM value to '' instead of
+-- erroring. Idempotent.
+-- ---------------------------------------------------------------------------
+
+SET @reason_type := (SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'credit_ledger' AND COLUMN_NAME = 'reason');
+SET @sql := IF(@reason_type IS NOT NULL AND INSTR(@reason_type, "'CONVERSION'") = 0,
+    "ALTER TABLE credit_ledger MODIFY reason ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND','CONVERSION') NOT NULL DEFAULT 'ADJUSTMENT'",
     'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;

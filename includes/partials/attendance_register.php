@@ -15,8 +15,18 @@
  *   $studentLevelName  array  student_id => level name, for the badge label
  *   $levelOptions      array  every ACTIVE level (id, level_name, programme_name) — required
  *                              whenever $canTakeAttendance, for the level-assign picker
+ *   $canConvertCredits bool   whether the promote-level popup offers converting credits
+ *                              to the new level (module_packages 'edit' — admin only)
+ *   $levelPricesLow    array  level_id => lowest active price_per_class
+ *   $levelPricesHigh   array  level_id => highest active price_per_class
+ *                              (same value in both when a level has one price tier;
+ *                              the conversion popup lets the admin pick between them
+ *                              when they differ)
  * Used by attendance/view.php. Outputs its own CSS + JS.
  */
+$canConvertCredits = $canConvertCredits ?? false;
+$levelPricesLow     = $levelPricesLow ?? [];
+$levelPricesHigh    = $levelPricesHigh ?? [];
 ?>
 <style>
     .reg-legend { display:flex; gap:16px; flex-wrap:wrap; font-size:12px; color:var(--text-body); margin:6px 0 12px; }
@@ -247,7 +257,13 @@ foreach ($regDates as $rci => $rc) {
                                     data-student="<?php echo $sid; ?>" title="Tap to assign or change this student's level">
                                 <?php echo isset($studentLevelName[$sid]) ? e($studentLevelName[$sid]) : 'No level'; ?>
                             </button>
-                            <select class="reg-level-sel" data-student="<?php echo $sid; ?>" hidden>
+                            <select class="reg-level-sel" data-student="<?php echo $sid; ?>"
+                                    data-old-level-id="<?php echo $studentLevelId[$sid] ?? ''; ?>"
+                                    data-old-level-label="<?php echo isset($studentLevelId[$sid]) ? e($studentLevelName[$sid] ?? '') : ''; ?>"
+                                    data-old-balance="<?php echo (int)($creditByStudent[$sid] ?? 0); ?>"
+                                    data-old-price-low="<?php echo (isset($studentLevelId[$sid]) && isset($levelPricesLow[$studentLevelId[$sid]])) ? e($levelPricesLow[$studentLevelId[$sid]]) : ''; ?>"
+                                    data-old-price-high="<?php echo (isset($studentLevelId[$sid]) && isset($levelPricesHigh[$studentLevelId[$sid]])) ? e($levelPricesHigh[$studentLevelId[$sid]]) : ''; ?>"
+                                    hidden>
                                 <option value="">— Choose level —</option>
                                 <?php $regCurProg = null; foreach ($levelOptions as $lo):
                                     if ($lo['programme_name'] !== $regCurProg):
@@ -256,7 +272,11 @@ foreach ($regDates as $rci => $rc) {
                                         echo '<optgroup label="' . e($regCurProg) . '">';
                                     endif;
                                 ?>
-                                    <option value="<?php echo (int)$lo['id']; ?>" <?php echo (isset($studentLevelId[$sid]) && $studentLevelId[$sid] === (int)$lo['id']) ? 'selected' : ''; ?>>
+                                    <option value="<?php echo (int)$lo['id']; ?>"
+                                            data-price-low="<?php echo isset($levelPricesLow[(int)$lo['id']]) ? e($levelPricesLow[(int)$lo['id']]) : ''; ?>"
+                                            data-price-high="<?php echo isset($levelPricesHigh[(int)$lo['id']]) ? e($levelPricesHigh[(int)$lo['id']]) : ''; ?>"
+                                            data-label="<?php echo e($lo['programme_name'] . ' · ' . $lo['level_name']); ?>"
+                                            <?php echo (isset($studentLevelId[$sid]) && $studentLevelId[$sid] === (int)$lo['id']) ? 'selected' : ''; ?>>
                                         <?php echo e($lo['level_name']); ?>
                                     </option>
                                 <?php endforeach; if ($regCurProg !== null) echo '</optgroup>'; ?>
@@ -335,6 +355,8 @@ foreach ($regDates as $rci => $rc) {
         </table>
     </div>
 
+    <script>window.LEVEL_PROMOTE_CAN_CONVERT = <?php echo $canConvertCredits ? 'true' : 'false'; ?>;</script>
+    <script src="<?php echo BASE_URL; ?>/assets/js/level-promote.js"></script>
     <script>
     (function () {
         if (window.__regInit) { return; }   // bind once even if the partial is included twice
@@ -463,42 +485,58 @@ foreach ($regDates as $rci => $rc) {
             var badge   = sel.parentElement.querySelector('.reg-level-badge[data-student="' + sel.getAttribute('data-student') + '"]');
             var levelId = sel.value;
 
-            var body = new FormData();
-            body.append('csrf_token', CSRF);
-            body.append('class_session_id', sel.closest('table').getAttribute('data-session'));
-            body.append('student_id', sel.getAttribute('data-student'));
-            body.append('level_id', levelId);
+            window.levelPromoteConfirm(sel).then(function (choice) {
+                if (!choice) {
+                    sel.value = sel.getAttribute('data-old-level-id') || '';
+                    sel.hidden = true;
+                    if (badge) { badge.hidden = false; }
+                    return;
+                }
 
-            sel.disabled = true;
-            fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/promote-level.php', {
-                method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
-            })
-                .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
-                .then(function (d) {
-                    sel.disabled = false;
-                    sel.hidden = true;
-                    if (badge) { badge.hidden = false; }
-                    if (d && d.ok) {
-                        if (badge) {
-                            badge.textContent = d.level_name;
-                            badge.classList.remove('reg-level-unset');
-                        }
-                        var row   = sel.closest('tr');
-                        var cbadge = row ? row.querySelector('.reg-credit-badge') : null;
-                        if (cbadge && typeof d.credit_balance === 'number') {
-                            cbadge.textContent = d.credit_balance + ' credit' + (d.credit_balance === 1 ? '' : 's');
-                            cbadge.classList.toggle('reg-credit-badge-zero', d.credit_balance <= 0);
-                        }
-                    } else {
-                        showToast((d && d.error) ? d.error : 'Could not save level.');
-                    }
+                var body = new FormData();
+                body.append('csrf_token', CSRF);
+                body.append('class_session_id', sel.closest('table').getAttribute('data-session'));
+                body.append('student_id', sel.getAttribute('data-student'));
+                body.append('level_id', levelId);
+                if (choice.convert) {
+                    body.append('convert', '1');
+                    body.append('price_basis', choice.priceBasis || 'low');
+                }
+
+                sel.disabled = true;
+                fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/promote-level.php', {
+                    method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
                 })
-                .catch(function () {
-                    sel.disabled = false;
-                    sel.hidden = true;
-                    if (badge) { badge.hidden = false; }
-                    showToast('Network error — level not saved.');
-                });
+                    .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+                    .then(function (d) {
+                        sel.disabled = false;
+                        sel.hidden = true;
+                        if (badge) { badge.hidden = false; }
+                        if (d && d.ok) {
+                            if (badge) {
+                                badge.textContent = d.level_name;
+                                badge.classList.remove('reg-level-unset');
+                            }
+                            var row   = sel.closest('tr');
+                            var cbadge = row ? row.querySelector('.reg-credit-badge') : null;
+                            if (cbadge && typeof d.credit_balance === 'number') {
+                                cbadge.textContent = d.credit_balance + ' credit' + (d.credit_balance === 1 ? '' : 's');
+                                cbadge.classList.toggle('reg-credit-badge-zero', d.credit_balance <= 0);
+                            }
+                            if (d.owed > 0) {
+                                showToast('Level saved — invoice created for RM' + d.owed.toFixed(2) + '.');
+                            }
+                        } else {
+                            showToast((d && d.error) ? d.error : 'Could not save level.');
+                        }
+                    })
+                    .catch(function () {
+                        sel.disabled = false;
+                        sel.hidden = true;
+                        if (badge) { badge.hidden = false; }
+                        showToast('Network error — level not saved.');
+                    });
+            });
         });
 
         // Mobile: show one session column at a time, stepped with the ‹ / › buttons.

@@ -20,6 +20,7 @@ $pdo = $db->connect();
 
 ensure_credits_schema($pdo); // credit_ledger used when marking from the matrix
 ensure_student_levels_schema($pdo);
+ensure_packages_schema($pdo); // packages.price_per_class, for the promote-level credit conversion popup
 ensure_class_session_teacher_assignments_table($pdo);
 ensure_attendance_flex_columns($pdo);
 
@@ -151,6 +152,15 @@ $levelOptions = $pdo->query("
     WHERE l.status = 'ACTIVE'
     ORDER BY p.name, l.sort_order, l.name
 ")->fetchAll();
+
+// Only admins may convert a student's credit balance when promoting them (see
+// promote-level.php) — a teacher may still change the level itself. Both price
+// tiers are needed since a level can have several active packages at
+// different price_per_class — the promote popup lets the admin pick which
+// one governs the conversion.
+$canConvertCredits = can('edit', 'module_packages');
+$levelPricesLow     = $canConvertCredits ? level_prices_map($pdo, 'MIN') : [];
+$levelPricesHigh    = $canConvertCredits ? level_prices_map($pdo, 'MAX') : [];
 
 $regCell = [
     'PRESENT' => ['P',  'reg-present'],

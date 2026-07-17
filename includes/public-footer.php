@@ -15,6 +15,7 @@
             <h4>Quick Links</h4>
             <p>
                 <a href="<?php echo BASE_URL; ?>/modules/public/teachers.php#teachers">Our Teachers</a><br>
+                <a href="<?php echo BASE_URL; ?>/modules/public/schedule.php">Class Schedule</a><br>
                 <a href="<?php echo BASE_URL; ?>/modules/public/teachers.php#branches">Branches</a><br>
                 <a href="<?php echo BASE_URL; ?>/login.php">Student / Parent Login</a>
             </p>

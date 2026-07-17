@@ -10,6 +10,22 @@
  * attends may do this; an admin/super admin may always do it. Delegates the
  * write (end old ACTIVE row, insert new one) to assign_student_level(),
  * which also serves as the promotion history.
+ *
+ * Optionally also converts the old level's credit balance into the new level
+ * (convert=1). The credit COUNT never changes — the same balance carries over
+ * 1:1, logged as a pair of CONVERSION ledger entries. If the new level's
+ * price-per-class is higher, the price gap on those credits is billed as a
+ * one-off invoice (a plain student_class_payments ONE_TIME row) that must be
+ * created for the promotion to proceed at all — there's no "promote without
+ * paying" path once a higher-priced conversion has been requested, otherwise
+ * a student could sidestep the price gap entirely by declining. Conversion is
+ * refused outright if the new level is CHEAPER (never lets credits shrink in
+ * value) or if either level's price can't be determined. A level can have
+ * several active packages at different price_per_class — price_basis
+ * ('low'/'high', default 'low') picks whether the lowest or highest active
+ * tier is used, applied to BOTH levels for a consistent comparison. Gated
+ * separately behind module_packages 'edit' — a teacher may promote a level
+ * but not move money-equivalent credits.
  */
 
 require_once __DIR__ . '/../../../includes/auth.php';
@@ -47,11 +63,15 @@ $db  = new Database();
 $pdo = $db->connect();
 
 ensure_student_levels_schema($pdo);
+ensure_packages_schema($pdo);
+ensure_credits_schema($pdo);
+ensure_package_billing_columns($pdo); // student_class_payments.item_label / fee_catalog_id, for the invoice
 
 $classSessionId = (int)($_POST['class_session_id'] ?? 0);
 $studentId      = (int)($_POST['student_id'] ?? 0);
 $levelId        = (int)($_POST['level_id'] ?? 0);
 $note           = trim($_POST['note'] ?? '');
+$convert        = filter_var($_POST['convert'] ?? '', FILTER_VALIDATE_BOOLEAN);
 
 if ($studentId <= 0 || $levelId <= 0) {
     level_fail(422, 'Invalid request.');
@@ -127,13 +147,100 @@ if (!$level) {
     level_fail(404, 'That level was not found.');
 }
 
-assign_student_level($pdo, $studentId, $levelId, $_SESSION['user_id'] ?? null, $note);
+// Captured BEFORE assign_student_level() ends the old ACTIVE row below.
+$oldLevel = student_current_level($pdo, $studentId);
+
+// Everything below is recomputed from the DB, never trusted from the client —
+// the client's job is only to decide whether to ask for convert=1 at all;
+// the server independently derives the balance, prices and owed amount, so a
+// blind/tampered convert=1 always produces the correct real charge (if any),
+// never a smaller one.
+$oldBalance = 0;
+$owed       = 0.0;
+if ($convert) {
+    if (!can('edit', 'module_packages')) {
+        level_fail(403, 'You do not have permission to convert credits.');
+    }
+    if ($oldLevel === null) {
+        level_fail(422, 'No current level to convert credits from.');
+    }
+    if ((int)$oldLevel['level_id'] === $levelId) {
+        level_fail(422, 'Already at that level.');
+    }
+
+    $oldBalance = credit_balance($pdo, $studentId, (int)$oldLevel['level_id']);
+    if ($oldBalance <= 0) {
+        level_fail(422, 'No positive credit balance to convert.');
+    }
+
+    // Which of a level's own active package price tiers to use — a level can
+    // have several at different price_per_class. Applied to both sides so the
+    // comparison stays consistent (never mixing the old level's high tier
+    // against the new level's low tier or vice versa).
+    $priceTier = (($_POST['price_basis'] ?? 'low') === 'high') ? 'MAX' : 'MIN';
+    $priceOld = level_price_per_class($pdo, (int)$oldLevel['level_id'], $priceTier);
+    $priceNew = level_price_per_class($pdo, $levelId, $priceTier);
+    if ($priceOld === null || $priceNew === null) {
+        level_fail(422, 'Price not available for the old or new level — conversion is not possible.');
+    }
+    if ($priceNew < $priceOld) {
+        level_fail(422, 'The new level is cheaper — credits cannot be converted to a lower-priced level.');
+    }
+
+    $owed = round($oldBalance * ($priceNew - $priceOld), 2);
+}
+
+$pdo->beginTransaction();
+try {
+    assign_student_level($pdo, $studentId, $levelId, $_SESSION['user_id'] ?? null, $note);
+
+    if ($convert) {
+        // 1:1 carry-over — the credit COUNT never changes, only which level it sits at.
+        credit_record($pdo, $studentId, (int)$oldLevel['level_id'], -$oldBalance, 'CONVERSION', [
+            'note' => 'Converted to ' . $level['programme_name'] . ' · ' . $level['level_name'] . ' on promotion',
+        ]);
+        credit_record($pdo, $studentId, $levelId, $oldBalance, 'CONVERSION', [
+            'note' => 'Converted from ' . $oldLevel['programme_name'] . ' · ' . $oldLevel['level_name'] . ' on promotion',
+        ]);
+
+        if ($owed > 0) {
+            $today = date('Y-m-d');
+            $pdo->prepare("
+                INSERT INTO student_class_payments
+                    (student_id, class_id, package_id, subscription_id, level_id, item_label, fee_catalog_id,
+                     billing_period_start, billing_period_end, fee_type, amount_due, amount_paid, payment_status, due_date)
+                VALUES
+                    (:s, NULL, NULL, NULL, :l, :label, NULL, :start, :end, 'ONE_TIME', :amt, 0.00, 'UNPAID', NULL)
+            ")->execute([
+                's'     => $studentId,
+                'l'     => $levelId,
+                'label' => 'Credit conversion: ' . $oldLevel['level_name'] . ' → ' . $level['level_name']
+                    . ' (' . $oldBalance . ' credit' . ($oldBalance === 1 ? '' : 's') . ', '
+                    . ($priceTier === 'MAX' ? 'highest' : 'lowest') . ' active price)',
+                'start' => $today,
+                'end'   => $today,
+                'amt'   => $owed,
+            ]);
+        }
+    }
+    $pdo->commit();
+} catch (Throwable $e) {
+    $pdo->rollBack();
+    level_fail(500, 'Could not save the level change.');
+}
 
 audit_log(
     'PROMOTE_STUDENT_LEVEL',
     'ATTENDANCE',
     'Set student ' . $studentId . ' to level ' . $levelId . ' (' . $level['level_name'] . ')'
+    . ($convert ? ' with credit conversion (' . $oldBalance . ' credits carried over' . ($owed > 0 ? ', invoiced RM' . number_format($owed, 2) : '') . ')' : '')
 );
+
+// Picked up by the next page load (profile.php reloads on success) — the
+// register updates its badges in place instead and shows its own toast.
+if ($owed > 0) {
+    flash_set('success', 'Level updated — an invoice for RM' . number_format($owed, 2) . ' was created for the credit conversion.');
+}
 
 echo json_encode([
     'ok'             => true,
@@ -141,4 +248,5 @@ echo json_encode([
     'level_name'     => $level['level_name'],
     'programme_name' => $level['programme_name'],
     'credit_balance' => credit_balance($pdo, $studentId, $levelId),
+    'owed'           => $owed,
 ]);
