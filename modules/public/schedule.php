@@ -101,7 +101,7 @@ function schedBranchCoords(array $branch, array $cityCoords): ?array {
         $branch['branch_name'] ?? '', $branch['city'] ?? '', $branch['state'] ?? '', $branch['address1'] ?? '',
     ])));
     foreach ($cityCoords as $keyword => $coords) {
-        if ($haystack !== '' && str_contains($haystack, $keyword)) {
+        if ($haystack !== '' && strpos($haystack, $keyword) !== false) {
             return $coords;
         }
     }
