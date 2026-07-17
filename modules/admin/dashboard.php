@@ -62,30 +62,20 @@ $todaySessionsStmt = $pdo->prepare("
         cs.id AS class_session_id,
         cs.start_time,
         cs.end_time,
+        c.id AS class_id,
         c.class_name,
         c.class_code,
         c.branch_id,
         b.branch_name,
-        u.full_name AS teacher_name,
-        COUNT(sc.student_id) AS student_count
+        u.full_name AS teacher_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT JOIN teachers t ON c.teacher_id = t.id
     LEFT JOIN users u ON t.user_id = u.id
-    LEFT JOIN student_classes sc ON c.id = sc.class_id
     WHERE cs.day_of_week = :today_day
       AND cs.status = 'ACTIVE'
       AND c.status = 'ACTIVE'
-    GROUP BY
-        cs.id,
-        cs.start_time,
-        cs.end_time,
-        c.class_name,
-        c.class_code,
-        c.branch_id,
-        b.branch_name,
-        u.full_name
     ORDER BY cs.start_time ASC
     LIMIT 8
 ");
@@ -93,6 +83,18 @@ $todaySessionsStmt->execute([
     'today_day' => $todayDay
 ]);
 $todaySessions = $todaySessionsStmt->fetchAll();
+
+// Per-date "actually coming" counts (roster adjusted by that date's booking
+// overrides) rather than a static count of everyone ever enrolled in the class.
+$todayCounts = get_session_date_student_counts($pdo, array_map(fn($s) => [
+    'class_session_id' => (int)$s['class_session_id'],
+    'class_id'          => (int)$s['class_id'],
+    'date'              => $today,
+], $todaySessions));
+foreach ($todaySessions as &$s) {
+    $s['student_count'] = $todayCounts[$s['class_session_id'] . '|' . $today] ?? 0;
+}
+unset($s);
 
 // Who's actually confirmed to teach each session shown today (a takeover may
 // differ from the class's default teacher) — batched into one query.
@@ -121,31 +123,34 @@ $weekSessionsStmt = $pdo->query("
         c.is_online,
         c.branch_id,
         b.branch_name,
-        u.full_name AS teacher_name,
-        COUNT(sc.student_id) AS student_count
+        u.full_name AS teacher_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT JOIN teachers t ON c.teacher_id = t.id
     LEFT JOIN users u ON t.user_id = u.id
-    LEFT JOIN student_classes sc ON c.id = sc.class_id
     WHERE cs.status = 'ACTIVE'
       AND c.status = 'ACTIVE'
-    GROUP BY
-        cs.id,
-        cs.day_of_week,
-        cs.start_time,
-        cs.end_time,
-        c.id,
-        c.class_name,
-        c.class_code,
-        c.is_online,
-        c.branch_id,
-        b.branch_name,
-        u.full_name
     ORDER BY cs.start_time ASC
 ");
 $weekRows = $weekSessionsStmt->fetchAll();
+
+// Each row's real calendar date within the current week, then batched
+// per-date "actually coming" counts (see todayCounts above for why).
+foreach ($weekRows as &$weekRow) {
+    $weekRow['session_date'] = getSessionDateForSelectedWeek($today, $weekRow['day_of_week']);
+}
+unset($weekRow);
+
+$weekCounts = get_session_date_student_counts($pdo, array_map(fn($s) => [
+    'class_session_id' => (int)$s['class_session_id'],
+    'class_id'          => (int)$s['class_id'],
+    'date'              => $s['session_date'],
+], $weekRows));
+foreach ($weekRows as &$weekRow) {
+    $weekRow['student_count'] = $weekCounts[$weekRow['class_session_id'] . '|' . $weekRow['session_date']] ?? 0;
+}
+unset($weekRow);
 
 // Grouped by branch first, then by weekday within each branch — branches are
 // kept in a separate row of their own so classes from different branches never

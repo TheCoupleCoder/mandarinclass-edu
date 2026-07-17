@@ -184,17 +184,14 @@ if ($selectedBranch) {
         $stmt = $pdo->prepare("
             SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
                    c.id AS class_id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code,
-                   u.full_name AS teacher_name, COUNT(sct.id) AS student_count
+                   u.full_name AS teacher_name
             FROM class_sessions cs
             INNER JOIN classes c ON cs.class_id = c.id
             INNER JOIN branches b ON c.branch_id = b.id
             LEFT JOIN teachers t ON c.teacher_id = t.id
             LEFT JOIN users u ON t.user_id = u.id
-            LEFT JOIN student_classes sc ON c.id = sc.class_id
-            LEFT JOIN students sct ON sc.student_id = sct.id AND sct.status = 'ACTIVE'
             WHERE c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
               AND c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
-            GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code, u.full_name
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
         ");
         $stmt->execute(['teacher_id' => $teacherId, 'branch_id' => $selectedBranchId]);
@@ -202,16 +199,13 @@ if ($selectedBranch) {
         $stmt = $pdo->prepare("
             SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
                    c.id AS class_id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code,
-                   u.full_name AS teacher_name, COUNT(sct.id) AS student_count
+                   u.full_name AS teacher_name
             FROM class_sessions cs
             INNER JOIN classes c ON cs.class_id = c.id
             INNER JOIN branches b ON c.branch_id = b.id
             LEFT JOIN teachers t ON c.teacher_id = t.id
             LEFT JOIN users u ON t.user_id = u.id
-            LEFT JOIN student_classes sc ON c.id = sc.class_id
-            LEFT JOIN students sct ON sc.student_id = sct.id AND sct.status = 'ACTIVE'
             WHERE c.branch_id = :branch_id AND c.status = 'ACTIVE' AND cs.status = 'ACTIVE'
-            GROUP BY cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.id, c.class_code, c.class_name, c.start_date, c.end_date, b.branch_name, b.branch_code, u.full_name
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
         ");
         $stmt->execute(['branch_id' => $selectedBranchId]);
@@ -230,11 +224,24 @@ foreach ($days as $dayKey => $dayLabel) {
     $sessionsByDay[$dayKey] = [];
 }
 
-// Attach each session's real date for the selected week and collect lookup keys.
+// Attach each session's real date for the selected week.
+foreach ($sessions as &$session) {
+    $session['session_date'] = getSessionDateForSelectedWeek($selectedDate, $session['day_of_week']);
+}
+unset($session);
+
+// Per-date "actually coming" counts (roster adjusted by that date's booking
+// overrides) rather than a static count of everyone ever enrolled in the class.
+$dateStudentCounts = get_session_date_student_counts($pdo, array_map(fn($s) => [
+    'class_session_id' => (int)$s['class_session_id'],
+    'class_id'          => (int)$s['class_id'],
+    'date'              => $s['session_date'],
+], $sessions));
+
 $allSessionIds = [];
 $allDates = [];
 foreach ($sessions as $session) {
-    $session['session_date'] = getSessionDateForSelectedWeek($selectedDate, $session['day_of_week']);
+    $session['student_count'] = $dateStudentCounts[$session['class_session_id'] . '|' . $session['session_date']] ?? 0;
     $sessionsByDay[$session['day_of_week']][] = $session;
     $allSessionIds[] = (int)$session['class_session_id'];
     $allDates[$session['session_date']] = true;

@@ -3163,6 +3163,79 @@ function get_class_session_register(PDO $pdo, int $classSessionId, string $start
 }
 
 /**
+ * Batched "how many students are actually coming" counts for a set of session
+ * occurrences (class_session_id + class_id + date), using the same per-date
+ * presence rule as get_class_session_register(): an ACTIVE roster member
+ * (student_classes) counts unless CANCELLED for that date; a non-member only
+ * counts if BOOKED (walk-in) for that date. Unlike a plain COUNT(student_classes),
+ * this reflects per-date drop-ins/cancellations instead of the static roster size.
+ *
+ * @param array<array{class_session_id:int,class_id:int,date:string}> $occurrences
+ * @return array<string,int> counts keyed "class_session_id|date"
+ */
+function get_session_date_student_counts(PDO $pdo, array $occurrences): array
+{
+    if (!$occurrences) {
+        return [];
+    }
+    ensure_class_session_bookings_table($pdo);
+
+    $classIds   = array_values(array_unique(array_column($occurrences, 'class_id')));
+    $sessionIds = array_values(array_unique(array_column($occurrences, 'class_session_id')));
+    $dates      = array_values(array_unique(array_column($occurrences, 'date')));
+
+    $classPh = implode(',', array_fill(0, count($classIds), '?'));
+    $rosterStmt = $pdo->prepare("
+        SELECT sc.class_id, sc.student_id
+        FROM student_classes sc
+        INNER JOIN students s ON sc.student_id = s.id
+        WHERE sc.class_id IN ($classPh) AND s.status = 'ACTIVE'
+    ");
+    $rosterStmt->execute($classIds);
+    $rosterByClass = [];
+    foreach ($rosterStmt->fetchAll() as $r) {
+        $rosterByClass[(int)$r['class_id']][] = (int)$r['student_id'];
+    }
+
+    $sessPh = implode(',', array_fill(0, count($sessionIds), '?'));
+    $datePh = implode(',', array_fill(0, count($dates), '?'));
+    $bookStmt = $pdo->prepare("
+        SELECT b.class_session_id, b.session_date, b.student_id, b.status
+        FROM class_session_bookings b
+        INNER JOIN students s ON b.student_id = s.id
+        WHERE b.class_session_id IN ($sessPh) AND b.session_date IN ($datePh) AND s.status = 'ACTIVE'
+    ");
+    $bookStmt->execute(array_merge($sessionIds, $dates));
+    $bookedMap    = [];
+    $cancelledMap = [];
+    foreach ($bookStmt->fetchAll() as $r) {
+        $key = $r['class_session_id'] . '|' . $r['session_date'];
+        if ($r['status'] === 'BOOKED') {
+            $bookedMap[$key][(int)$r['student_id']] = true;
+        } else {
+            $cancelledMap[$key][(int)$r['student_id']] = true;
+        }
+    }
+
+    $counts = [];
+    foreach ($occurrences as $occ) {
+        $key = $occ['class_session_id'] . '|' . $occ['date'];
+        $present = [];
+        foreach (($rosterByClass[(int)$occ['class_id']] ?? []) as $sid) {
+            if (!isset($cancelledMap[$key][$sid])) {
+                $present[$sid] = true;
+            }
+        }
+        foreach (array_keys($bookedMap[$key] ?? []) as $sid) {
+            $present[$sid] = true;
+        }
+        $counts[$key] = count($present);
+    }
+
+    return $counts;
+}
+
+/**
  * Records (or clears) ONE attendance cell — student × session × date — and reconciles
  * the credit ledger for it. The ledger entry is keyed to the attendance row id, so
  * PRESENT/LATE burns exactly one credit and any other status (or clearing) returns it,
