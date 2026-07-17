@@ -16,8 +16,6 @@ $pdo = $db->connect();
 
 ensure_online_class_columns($pdo); // DDL — outside any transaction
 ensure_fee_type_options($pdo);     // DDL — outside any transaction
-ensure_packages_schema($pdo);      // DDL — levels table for the level selector
-ensure_credits_schema($pdo);       // DDL — classes.level_id column
 
 $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
 $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
@@ -54,6 +52,8 @@ $branches = $pdo->query("
     ORDER BY branch_name
 ")->fetchAll();
 
+$teachersList = active_teachers_with_branches($pdo);
+
 $existingSessionsStmt = $pdo->prepare("
     SELECT * FROM class_sessions WHERE class_id = :class_id ORDER BY
     FIELD(day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), start_time
@@ -71,6 +71,7 @@ $success = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $className = trim($_POST['class_name'] ?? '');
     $branchId  = (int)($_POST['branch_id'] ?? 0);
+    $defaultTeacherId = (int)($_POST['teacher_id'] ?? 0) ?: null;
     $feeType   = $_POST['fee_type'] ?? 'MONTHLY';
     $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
 
@@ -128,21 +129,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pdo->prepare("
                 UPDATE classes
                 SET class_name = :class_name, branch_id = :branch_id,
+                    teacher_id = :default_teacher_id,
                     fee_type = :fee_type, fee_amount = :fee_amount,
                     subject = :subject, capacity = :capacity,
                     start_date = :start_date, end_date = :end_date
                 WHERE id = :id AND branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
             ")->execute([
-                'class_name' => $className,
-                'branch_id'  => $branchId,
-                'fee_type'   => $feeType,
-                'fee_amount' => $feeAmount,
-                'subject'    => $subject !== '' ? $subject : null,
-                'capacity'   => $isOnline ? $capacity : null,
-                'start_date' => $startDate !== '' ? $startDate : null,
-                'end_date'   => $endDate !== '' ? $endDate : null,
-                'id'         => $classId,
-                'teacher_id' => $teacherId,
+                'class_name'         => $className,
+                'branch_id'          => $branchId,
+                'default_teacher_id' => $defaultTeacherId,
+                'fee_type'           => $feeType,
+                'fee_amount'         => $feeAmount,
+                'subject'            => $subject !== '' ? $subject : null,
+                'capacity'           => $isOnline ? $capacity : null,
+                'start_date'         => $startDate !== '' ? $startDate : null,
+                'end_date'           => $endDate !== '' ? $endDate : null,
+                'id'                 => $classId,
+                'teacher_id'         => $teacherId,
             ]);
 
             // Diff sessions instead of wipe-and-recreate, so kept sessions retain
@@ -281,6 +284,24 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </option>
                     <?php endforeach; ?>
                 </select>
+
+                <label>Default Teacher</label>
+                <select name="teacher_id" class="form-control">
+                    <option value="">— No default teacher —</option>
+                    <?php
+                    $selectedTeacher = $_SERVER['REQUEST_METHOD'] === 'POST'
+                        ? (int)($_POST['teacher_id'] ?? 0)
+                        : (int)($class['teacher_id'] ?? 0);
+                    foreach ($teachersList as $t):
+                    ?>
+                        <option value="<?php echo (int)$t['id']; ?>" <?php echo $selectedTeacher === (int)$t['id'] ? 'selected' : ''; ?>>
+                            <?php echo e($t['full_name']); ?><?php echo $t['branches'] ? ' — ' . e($t['branches']) : ''; ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <p class="muted-text">The teacher expected to teach this class by default. Any teacher assigned to the
+                    branch can still take over — or this teacher can release — a specific session from the attendance
+                    screen, per date.</p>
 
                 <p class="muted-text">A class no longer has one fixed level — students in the same session can be at
                     different levels. Attendance deducts 1 credit from each student's own level bucket automatically.</p>

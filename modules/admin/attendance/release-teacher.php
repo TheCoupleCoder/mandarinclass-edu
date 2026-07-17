@@ -43,6 +43,7 @@ $db  = new Database();
 $pdo = $db->connect();
 
 ensure_class_session_teacher_assignments_table($pdo);
+ensure_class_session_teacher_log_table($pdo);
 
 $classSessionId = (int)($_POST['class_session_id'] ?? 0);
 $date           = $_POST['date'] ?? '';

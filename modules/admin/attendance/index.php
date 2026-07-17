@@ -20,6 +20,7 @@ $pdo = $db->connect();
 
 ensure_class_session_cancellations_table($pdo);
 ensure_class_session_replacements_table($pdo);
+ensure_class_session_teacher_assignments_table($pdo);
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
 $teacherId = null;
@@ -59,11 +60,15 @@ function attendanceBadge(array $session, array $attCounts): array
 }
 
 /** Renders one class card (shared by the today panel and the week accordion). */
-function renderClassCard(array $session, string $selectedDate, array $attCounts, bool $isSelectedToday, int $nowTs, array $cancelled = []): void
+function renderClassCard(array $session, string $selectedDate, array $attCounts, bool $isSelectedToday, int $nowTs, array $cancelled = [], array $occTeachers = []): void
 {
     $color = classColor((int)$session['class_id']);
     $badge = attendanceBadge($session, $attCounts);
     $cancelReason = $cancelled[$session['class_session_id'] . '|' . $session['session_date']] ?? null;
+    // Who's actually confirmed to teach THIS occurrence (a takeover), if anyone —
+    // falls back to the class's default teacher, clearly marked as unconfirmed,
+    // since a takeover can differ from it per date.
+    $occTeacherName = $occTeachers[$session['class_session_id'] . '|' . $session['session_date']]['full_name'] ?? null;
 
     $isNow = false;
     if ($isSelectedToday && $session['session_date'] === app_today()) {
@@ -91,7 +96,16 @@ function renderClassCard(array $session, string $selectedDate, array $attCounts,
         </div>
         <div class="class-detail">
             <span class="class-detail-label">Teacher</span>
-            <span><?php echo e($session['teacher_name'] ?? '-'); ?></span>
+            <span>
+                <?php if ($occTeacherName): ?>
+                    <?php echo e($occTeacherName); ?>
+                <?php elseif (!empty($session['teacher_name'])): ?>
+                    <?php echo e($session['teacher_name']); ?>
+                    <small class="muted-text">(default, not confirmed for this date)</small>
+                <?php else: ?>
+                    <span class="muted-text">Unassigned</span>
+                <?php endif; ?>
+            </span>
         </div>
 
         <div class="class-card-footer">
@@ -255,6 +269,13 @@ if (!empty($allSessionIds)) {
     }
 }
 
+// Who's actually confirmed to teach each occurrence shown (a takeover may differ
+// from the class's default teacher) — batched over the whole set of dates shown.
+$occTeachers = [];
+if (!empty($allSessionIds)) {
+    $occTeachers = get_session_teachers_for_range($pdo, $allSessionIds, min(array_keys($allDates)), max(array_keys($allDates)));
+}
+
 // Replacement / makeup classes scheduled within the selected week.
 $weekStart = getSessionDateForSelectedWeek($selectedDate, 'MONDAY');
 $weekEnd   = date('Y-m-d', strtotime($weekStart . ' +6 days'));
@@ -403,7 +424,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php else: ?>
                             <div class="class-list">
                                 <?php foreach ($panelSessions as $session): ?>
-                                    <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs, $cancelled); ?>
+                                    <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs, $cancelled, $occTeachers); ?>
                                 <?php endforeach; ?>
                             </div>
                         <?php endif; ?>
@@ -425,7 +446,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <div class="day-content">
                                         <div class="class-list">
                                             <?php foreach ($daySessions as $session): ?>
-                                                <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs, $cancelled); ?>
+                                                <?php renderClassCard($session, $selectedDate, $attCounts, $isSelectedToday, $nowTs, $cancelled, $occTeachers); ?>
                                             <?php endforeach; ?>
                                         </div>
                                     </div>
@@ -448,6 +469,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <div class="class-card-code"><?php echo e($r['class_code']); ?></div>
                                     <div class="class-detail"><span class="class-detail-label">Date</span><span><?php echo e(date('D, j M', strtotime($r['replacement_date']))); ?></span></div>
                                     <div class="class-detail"><span class="class-detail-label">Time</span><span><?php echo e(substr($r['start_time'], 0, 5)); ?> – <?php echo e(substr($r['end_time'], 0, 5)); ?></span></div>
+                                    <div class="class-detail"><span class="class-detail-label">Teacher</span><span>
+                                        <?php $rTeacherName = $occTeachers[$r['original_class_session_id'] . '|' . $r['replacement_date']]['full_name'] ?? null; ?>
+                                        <?php echo $rTeacherName ? e($rTeacherName) : '<span class="muted-text">Unassigned</span>'; ?>
+                                    </span></div>
                                     <div class="class-detail"><span class="class-detail-label">Makeup of</span><span><?php echo e(date('j M', strtotime($r['original_date']))); ?></span></div>
                                     <?php if ($r['note'] !== ''): ?>
                                     <div class="class-detail"><span class="class-detail-label">Note</span><span><?php echo e($r['note']); ?></span></div>

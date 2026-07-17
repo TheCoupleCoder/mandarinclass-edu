@@ -37,6 +37,7 @@ $pdo = $db->connect();
 
 ensure_payment_proofs_table($pdo); // DDL — outside any transaction
 ensure_credits_schema($pdo);       // DDL — credit_ledger clawback below
+ensure_deposits_schema($pdo);      // DDL — student_deposits clawback below
 
 // Load the invoice (+ student) for the audit trail and a not-found guard.
 $stmt = $pdo->prepare("
@@ -66,6 +67,11 @@ try {
 
     // Clawback any credits this invoice granted on payment (package purchases).
     $pdo->prepare("DELETE FROM credit_ledger WHERE source_type = 'payment' AND source_id = :id")
+        ->execute(['id' => $billingId]);
+
+    // Remove any deposit this invoice charged, so it doesn't linger as an
+    // orphaned "held" deposit once the invoice itself is gone.
+    $pdo->prepare("DELETE FROM student_deposits WHERE student_class_payment_id = :id")
         ->execute(['id' => $billingId]);
 
     $pdo->prepare("DELETE FROM payment_proofs WHERE student_class_payment_id = :id")

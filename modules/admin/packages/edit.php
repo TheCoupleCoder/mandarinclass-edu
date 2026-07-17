@@ -28,13 +28,6 @@ if (!$package) {
     redirect('modules/admin/packages/index.php');
 }
 
-$branches = $pdo->query("
-    SELECT id, branch_code, branch_name
-    FROM branches
-    WHERE status = 'ACTIVE'
-    ORDER BY branch_name
-")->fetchAll();
-
 $levels = $pdo->query("
     SELECT l.id, l.name AS level_name, p.name AS programme_name
     FROM levels l
@@ -45,7 +38,6 @@ $levels = $pdo->query("
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $branchId        = (int)($_POST['branch_id'] ?? 0);
     $levelId         = (int)($_POST['level_id'] ?? 0);
     $classCount      = (int)($_POST['class_count'] ?? 0);
     $pricePerClass   = $_POST['price_per_class'] !== '' ? (float)$_POST['price_per_class'] : -1;
@@ -56,9 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $label = $classCount . ' classes / month';
     }
 
-    if ($branchId <= 0) {
-        $error = 'Please select a branch.';
-    } elseif ($levelId <= 0) {
+    if ($levelId <= 0) {
         $error = 'Please select a level.';
     } elseif ($classCount < 1) {
         $error = 'Class count (credits) must be at least 1.';
@@ -69,12 +59,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $pdo->prepare("
                 UPDATE packages
-                SET branch_id = :branch_id, level_id = :level_id, label = :label, class_count = :cc,
+                SET level_id = :level_id, label = :label, class_count = :cc,
                     price_per_class = :ppc, monthly_price = :monthly,
                     requires_deposit = :dep, status = :status
                 WHERE id = :id
             ")->execute([
-                'branch_id' => $branchId,
                 'level_id'  => $levelId,
                 'label'     => $label,
                 'cc'        => $classCount,
@@ -88,12 +77,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flash_set('success', 'Package saved successfully.');
             redirect('modules/admin/packages/index.php');
         } catch (PDOException $e) {
-            $error = 'Failed to save. This branch already has a package for that level and class count.';
+            $error = 'Failed to save. A package for that level and class count already exists.';
         }
     }
     // Re-show submitted values on error.
     $package = array_merge($package, [
-        'branch_id' => $branchId, 'level_id' => $levelId, 'label' => $label, 'class_count' => $classCount,
+        'level_id' => $levelId, 'label' => $label, 'class_count' => $classCount,
         'price_per_class' => $pricePerClass, 'requires_deposit' => $requiresDeposit, 'status' => $status,
     ]);
 }
@@ -125,17 +114,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
                 <input type="hidden" name="id" value="<?php echo e($id); ?>">
 
-                <label>Branch *</label>
-                <select name="branch_id" required class="form-control">
-                    <option value="">-- Select Branch --</option>
-                    <?php foreach ($branches as $br): ?>
-                        <option value="<?php echo e($br['id']); ?>"
-                            <?php echo ((int)$package['branch_id'] === (int)$br['id']) ? 'selected' : ''; ?>>
-                            <?php echo e($br['branch_name']); ?> (<?php echo e($br['branch_code']); ?>)
-                        </option>
-                    <?php endforeach; ?>
-                </select>
-
                 <label>Level *</label>
                 <select name="level_id" required class="form-control">
                     <option value="">-- Select Level --</option>
@@ -155,6 +133,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endforeach; ?>
                     <?php if ($currentProgramme !== null) echo '</optgroup>'; ?>
                 </select>
+                <p class="muted-text">This package's price and credits apply at every branch — there's one shared price list, not one per branch.</p>
 
                 <label>Package Label</label>
                 <input name="label" class="form-control" value="<?php echo e($package['label']); ?>">

@@ -18,13 +18,6 @@ ensure_packages_schema($pdo); // DDL — outside any transaction
 
 $error = '';
 
-$branches = $pdo->query("
-    SELECT id, branch_code, branch_name
-    FROM branches
-    WHERE status = 'ACTIVE'
-    ORDER BY branch_name
-")->fetchAll();
-
 $levels = $pdo->query("
     SELECT l.id, l.name AS level_name, p.name AS programme_name
     FROM levels l
@@ -34,7 +27,6 @@ $levels = $pdo->query("
 ")->fetchAll();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $branchId       = (int)($_POST['branch_id'] ?? 0);
     $levelId        = (int)($_POST['level_id'] ?? 0);
     $classCount     = (int)($_POST['class_count'] ?? 0);
     $pricePerClass  = $_POST['price_per_class'] !== '' ? (float)$_POST['price_per_class'] : -1;
@@ -44,9 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $label = $classCount . ' classes / month';
     }
 
-    if ($branchId <= 0) {
-        $error = 'Please select a branch.';
-    } elseif ($levelId <= 0) {
+    if ($levelId <= 0) {
         $error = 'Please select a level.';
     } elseif ($classCount < 1) {
         $error = 'Class count (credits) must be at least 1.';
@@ -57,11 +47,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $pdo->prepare("
                 INSERT INTO packages
-                    (branch_id, level_id, label, class_count, price_per_class, monthly_price, requires_deposit)
+                    (level_id, label, class_count, price_per_class, monthly_price, requires_deposit)
                 VALUES
-                    (:branch_id, :level_id, :label, :cc, :ppc, :monthly, :dep)
+                    (:level_id, :label, :cc, :ppc, :monthly, :dep)
             ")->execute([
-                'branch_id' => $branchId,
                 'level_id'  => $levelId,
                 'label'     => $label,
                 'cc'        => $classCount,
@@ -74,7 +63,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             flash_set('success', 'Package saved successfully.');
             redirect('modules/admin/packages/index.php');
         } catch (PDOException $e) {
-            $error = 'Failed to save. This branch already has a package for that level and class count.';
+            $error = 'Failed to save. A package for that level and class count already exists.';
         }
     }
 }
@@ -102,10 +91,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="alert-error"><?php echo e($error); ?></div>
             <?php endif; ?>
 
-            <?php if (empty($branches)): ?>
-                <p class="muted-text">No active branches available. Add a branch first.</p>
-                <a href="<?php echo BASE_URL; ?>/modules/admin/branches/index.php" class="primary-btn">Manage Branches</a>
-            <?php elseif (empty($levels)): ?>
+            <?php if (empty($levels)): ?>
                 <p class="muted-text">
                     No active levels available. Add a programme and at least one level first.
                 </p>
@@ -113,17 +99,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php else: ?>
             <form method="post">
                 <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
-
-                <label>Branch *</label>
-                <select name="branch_id" required class="form-control">
-                    <option value="">-- Select Branch --</option>
-                    <?php foreach ($branches as $br): ?>
-                        <option value="<?php echo e($br['id']); ?>"
-                            <?php echo ((int)($_POST['branch_id'] ?? 0) === (int)$br['id']) ? 'selected' : ''; ?>>
-                            <?php echo e($br['branch_name']); ?> (<?php echo e($br['branch_code']); ?>)
-                        </option>
-                    <?php endforeach; ?>
-                </select>
 
                 <label>Level *</label>
                 <select name="level_id" required class="form-control">
@@ -144,6 +119,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endforeach; ?>
                     <?php if ($currentProgramme !== null) echo '</optgroup>'; ?>
                 </select>
+                <p class="muted-text">This package's price and credits apply at every branch — there's one shared price list, not one per branch.</p>
 
                 <label>Package Label</label>
                 <input name="label" class="form-control" placeholder="Leave blank to auto-name (e.g. 4 classes / month)"

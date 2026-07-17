@@ -14,18 +14,16 @@ require_once __DIR__ . '/../../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
-ensure_packages_schema($pdo); // DDL — levels/programmes for the Level display
-ensure_credits_schema($pdo);  // DDL — classes.level_id column
+ensure_packages_schema($pdo);      // DDL — levels/programmes, for each student's own level
+ensure_credits_schema($pdo);       // DDL — credit_ledger
+ensure_student_levels_schema($pdo); // DDL — student_levels, for student_current_level()
 
 $classId = (int)($_GET['id'] ?? 0);
 
 $classStmt = $pdo->prepare("
-    SELECT c.*, b.branch_name,
-           lv.name AS level_name, pr.name AS programme_name
+    SELECT c.*, b.branch_name
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
-    LEFT  JOIN levels lv    ON c.level_id = lv.id
-    LEFT  JOIN programmes pr ON lv.programme_id = pr.id
     WHERE c.id = :id
     LIMIT 1
 ");
@@ -157,7 +155,6 @@ $enrolledStmt->execute([
 $enrolled = $enrolledStmt->fetchAll();
 
 $classBranchId = (int)$class['branch_id'];
-$classLevelId  = (int)($class['level_id'] ?? 0);
 
 // By default only offer students who belong to this class's branch; the admin can
 // opt into the full cross-branch list with ?all_branches=1.
@@ -181,19 +178,18 @@ $availableStmt = $pdo->prepare($availSql);
 $availableStmt->execute($availParams);
 $available = $availableStmt->fetchAll();
 
-// Credit balance per student for THIS class's branch+level, so enrollment shows
-// whether a student can actually pay for the class. Only meaningful with a level.
-$creditByStudent = [];
-if ($classLevelId > 0) {
-    $cb = $pdo->prepare("
-        SELECT student_id, COALESCE(SUM(delta), 0) AS bal
-        FROM credit_ledger
-        WHERE branch_id = :b AND level_id = :l
-        GROUP BY student_id
-    ");
-    $cb->execute(['b' => $classBranchId, 'l' => $classLevelId]);
-    foreach ($cb->fetchAll() as $r) {
-        $creditByStudent[(int)$r['student_id']] = (int)$r['bal'];
+// Each student's own GLOBAL level and credit balance (both the same at every
+// branch now) — a class no longer carries one fixed level, and neither
+// credits nor levels are scoped per branch, so this is looked up per student.
+// A student with no level assigned yet shows no balance.
+$creditByStudent    = [];
+$levelNameByStudent = [];
+foreach (array_merge($enrolled, $available) as $st) {
+    $sid = (int)$st['id'];
+    $lvl = student_current_level($pdo, $sid);
+    if ($lvl !== null) {
+        $levelNameByStudent[$sid] = $lvl['programme_name'] . ' · ' . $lvl['level_name'];
+        $creditByStudent[$sid]    = credit_balance($pdo, $sid, (int)$lvl['level_id']);
     }
 }
 
@@ -231,9 +227,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <p class="muted-text">
                         <?php echo e($class['class_code']); ?>
                         &nbsp;·&nbsp; <?php echo e($class['branch_name']); ?>
-                        &nbsp;·&nbsp; <?php echo !empty($class['level_name'])
-                            ? e($class['programme_name'] . ' · ' . $class['level_name'])
-                            : 'No level'; ?>
                         &nbsp;·&nbsp; <?php echo count($enrolled); ?> enrolled
                     </p>
                 </div>
@@ -255,11 +248,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <a href="students.php?id=<?php echo $classId; ?><?php echo $showAllBranches ? '' : '&all_branches=1'; ?>">
                     <?php echo $showAllBranches ? 'Show only this branch' : 'Show students from all branches'; ?>
                 </a>
-                <?php if ($classLevelId > 0): ?>
-                    · Credits shown are for <strong><?php echo e($class['programme_name'] . ' · ' . $class['level_name']); ?></strong>.
-                <?php else: ?>
-                    · <span class="action-danger">This class has no level set</span>, so credit balances can't be shown.
-                <?php endif; ?>
+                · Credits shown are each student's own balance at their own assigned level — the same everywhere, not tied to this class or branch.
             </p>
 
             <?php if (empty($available)): ?>
@@ -280,7 +269,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <tr>
                                         <th>Code</th>
                                         <th>Name</th>
-                                        <?php if ($classLevelId > 0): ?><th>Credits</th><?php endif; ?>
+                                        <th>Level</th>
+                                        <th>Credits</th>
                                         <th></th>
                                     </tr>
                                     </thead>
@@ -299,7 +289,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <tr>
                                         <th>Code</th>
                                         <th>Name</th>
-                                        <?php if ($classLevelId > 0): ?><th>Credits</th><?php endif; ?>
+                                        <th>Level</th>
+                                        <th>Credits</th>
                                         <th></th>
                                     </tr>
                                     </thead>
@@ -336,6 +327,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <th>Name</th>
                             <th>Email</th>
                             <th>Enrolled Since</th>
+                            <th>Level</th>
                             <th>Credits</th>
                             <th>Action</th>
                         </tr>
@@ -352,9 +344,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 </td>
                                 <td data-label="Email"><?php echo e($student['email']); ?></td>
                                 <td data-label="Enrolled Since"><?php echo e($student['joined_date'] ? date('Y-m-d H:i', strtotime($student['joined_date'])) : '—'); ?></td>
+                                <td data-label="Level">
+                                    <?php echo isset($levelNameByStudent[$student['id']])
+                                        ? e($levelNameByStudent[$student['id']])
+                                        : '<span class="muted-text">No level</span>'; ?>
+                                </td>
                                 <td data-label="Credits">
-                                    <?php if ($classLevelId > 0):
-                                        $bal = $creditByStudent[$student['id']] ?? 0; ?>
+                                    <?php $bal = $creditByStudent[$student['id']] ?? null; ?>
+                                    <?php if ($bal !== null): ?>
                                         <span class="credit-badge <?php echo $bal <= 0 ? 'credit-badge-zero' : ''; ?>"><?php echo $bal; ?></span>
                                         <?php if ($bal <= 0): ?>
                                             <a href="<?php echo BASE_URL; ?>/modules/admin/packages/credit-student.php?student_id=<?php echo e($student['id']); ?>">add</a>
@@ -407,16 +404,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     if (!search) return; // picker not rendered (no available students)
 
     var DATA = <?php
-        echo json_encode(array_map(function ($a) use ($creditByStudent, $classLevelId) {
+        echo json_encode(array_map(function ($a) use ($creditByStudent, $levelNameByStudent) {
+            $sid = (int)$a['id'];
             return [
-                'id'      => (int)$a['id'],
+                'id'      => $sid,
                 'name'    => $a['full_name'],
                 'code'    => $a['student_code'],
-                'credits' => $classLevelId > 0 ? (int)($creditByStudent[$a['id']] ?? 0) : null,
+                'level'   => $levelNameByStudent[$sid] ?? null,
+                'credits' => isset($creditByStudent[$sid]) ? (int)$creditByStudent[$sid] : null,
             ];
         }, $available), JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE);
     ?>;
-    var hasLevel = <?php echo $classLevelId > 0 ? 'true' : 'false'; ?>;
     var MAX = 10;
     var selected = {};
 
@@ -428,8 +426,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     var enrollBtn     = document.getElementById('enrollBtn');
 
     function esc(s) { var d = document.createElement('div'); d.textContent = (s == null ? '' : s); return d.innerHTML; }
+    function levelText(l) {
+        return l ? esc(l) : '<span class="muted-text">No level</span>';
+    }
     function badge(c) {
-        if (c === null) return '';
+        if (c === null) return '<span class="muted-text">—</span>';
         var cls = c <= 0 ? 'credit-badge credit-badge-zero' : 'credit-badge';
         return '<span class="' + cls + '">' + c + ' credit' + (c === 1 ? '' : 's') + '</span>';
     }
@@ -446,7 +447,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             return '<tr>' +
                 '<td data-label="Code">' + esc(s.code) + '</td>' +
                 '<td data-label="Name">' + esc(s.name) + '</td>' +
-                (hasLevel ? '<td data-label="Credits">' + badge(s.credits) + '</td>' : '') +
+                '<td data-label="Level">' + levelText(s.level) + '</td>' +
+                '<td data-label="Credits">' + badge(s.credits) + '</td>' +
                 '<td><button type="button" class="btn-link add-btn" data-id="' + s.id + '">Add &rarr;</button></td>' +
             '</tr>';
         }).join('');
@@ -473,7 +475,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 '<td data-label="Code">' + esc(s.code) +
                     '<input type="hidden" name="student_ids[]" value="' + esc(String(s.id)) + '"></td>' +
                 '<td data-label="Name">' + esc(s.name) + '</td>' +
-                (hasLevel ? '<td data-label="Credits">' + badge(s.credits) + '</td>' : '') +
+                '<td data-label="Level">' + levelText(s.level) + '</td>' +
+                '<td data-label="Credits">' + badge(s.credits) + '</td>' +
                 '<td><button type="button" class="btn-link action-danger remove-btn" data-id="' + s.id + '">Remove</button></td>' +
             '</tr>';
         }).join('');

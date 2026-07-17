@@ -3,7 +3,9 @@ $pageTitle = 'Student Management';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+$isTeacher = current_user_role() === ROLE_TEACHER;
+
+if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN && !$isTeacher) {
     redirect('index.php');
 }
 require_feature('module_students');
@@ -14,25 +16,47 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_packages_schema($pdo);       // DDL — levels/programmes, for each student's own level
+ensure_credits_schema($pdo);        // DDL — credit_ledger
+ensure_student_levels_schema($pdo); // DDL — student_levels, for student_current_level()
+
+// A teacher only sees students at a branch they're assigned to (read-only —
+// module_students grants teachers 'view' only, so Add/Edit/Deactivate/Delete
+// below stay hidden via the existing can() checks).
+$teacherId = null;
+if ($isTeacher) {
+    $tStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :uid LIMIT 1");
+    $tStmt->execute(['uid' => $_SESSION['user_id']]);
+    $teacherId = (int)$tStmt->fetchColumn() ?: null;
+    if (!$teacherId) {
+        render_error_page('Teacher profile not found.', 404);
+    }
+}
+
 $search = trim($_GET['search'] ?? '');
 
 $sql = "
-    SELECT 
+    SELECT
         s.*,
         u.full_name,
         u.email,
         u.mobile_number,
-        GROUP_CONCAT(DISTINCT b.branch_name SEPARATOR ', ') AS branches,
-        GROUP_CONCAT(DISTINCT c.class_name SEPARATOR ', ') AS classes
+        GROUP_CONCAT(DISTINCT b.branch_name SEPARATOR ', ') AS branches
     FROM students s
     INNER JOIN users u ON s.user_id = u.id
     LEFT JOIN student_branches sb ON s.id = sb.student_id
     LEFT JOIN branches b ON sb.branch_id = b.id
-    LEFT JOIN student_classes sc ON s.id = sc.student_id
-    LEFT JOIN classes c ON sc.class_id = c.id
 ";
 
 $params = [];
+
+if ($isTeacher) {
+    $sql .= "
+        INNER JOIN student_branches tsb ON tsb.student_id = s.id
+        INNER JOIN teacher_branches tb  ON tb.branch_id = tsb.branch_id AND tb.teacher_id = :teacher_id
+    ";
+    $params['teacher_id'] = $teacherId;
+}
 
 if ($search !== '') {
     // Distinct placeholders: with PDO::ATTR_EMULATE_PREPARES=false, a named
@@ -61,13 +85,44 @@ $page       = $pag['page'];
 $totalPages = $pag['totalPages'];
 $total      = $pag['total'];
 
+// Each student's own current level and credit balance — both GLOBAL now, the
+// same at every branch, so this is one lookup per student rather than a
+// per-branch breakdown.
+$studentIds      = array_column($students, 'id');
+$levelByStudent  = [];
+$creditByStudent = [];
+if (!empty($studentIds)) {
+    $ph = implode(',', array_fill(0, count($studentIds), '?'));
+
+    $slStmt = $pdo->prepare("
+        SELECT sl.student_id, sl.level_id, l.name AS level_name, p.name AS programme_name
+        FROM student_levels sl
+        INNER JOIN levels     l ON sl.level_id  = l.id
+        INNER JOIN programmes p ON l.programme_id = p.id
+        WHERE sl.student_id IN ($ph) AND sl.status = 'ACTIVE'
+    ");
+    $slStmt->execute($studentIds);
+    foreach ($slStmt->fetchAll() as $r) {
+        $levelByStudent[(int)$r['student_id']] = [
+            'level_id'   => (int)$r['level_id'],
+            'level_name' => $r['programme_name'] . ' · ' . $r['level_name'],
+        ];
+    }
+
+    foreach ($studentIds as $sid) {
+        $lvl = $levelByStudent[$sid] ?? null;
+        if ($lvl !== null) {
+            $creditByStudent[$sid] = credit_balance($pdo, $sid, $lvl['level_id']);
+        }
+    }
+}
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Student Management</h1>
+        <h1><?php echo $isTeacher ? 'Students' : 'Student Management'; ?></h1>
     </div>
 
     <div class="page-content">
@@ -102,7 +157,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Name</th>
                         <th>Email</th>
                         <th>Branches</th>
-                        <th>Classes</th>
+                        <th>Level</th>
                         <th>Status</th>
                         <th>Action</th>
                     </tr>
@@ -114,7 +169,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Name"><?php echo e($student['full_name']); ?></td>
                             <td data-label="Email"><?php echo e($student['email']); ?></td>
                             <td data-label="Branches"><?php echo e($student['branches']); ?></td>
-                            <td data-label="Classes"><?php echo e($student['classes']); ?></td>
+                            <td data-label="Level">
+                                <?php $sLevel = $levelByStudent[$student['id']] ?? null; ?>
+                                <?php if ($sLevel === null): ?>
+                                    <span class="muted-text">No level</span>
+                                <?php else: ?>
+                                    <div style="white-space:nowrap;margin-bottom:3px;font-weight:600;"><?php echo e($sLevel['level_name']); ?></div>
+                                    <?php $bal = $creditByStudent[$student['id']] ?? 0; ?>
+                                    <span class="credit-badge <?php echo $bal <= 0 ? 'credit-badge-zero' : ''; ?>"><?php echo $bal; ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td data-label="Status"><?php echo status_pill($student['status']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
@@ -149,5 +213,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
         </div>
     </div>
+
+<style>
+.credit-badge {
+    font-size:12px; font-weight:600; color:#1c7a3d; background:#e3f5e8;
+    padding:2px 9px; border-radius:999px; white-space:nowrap;
+}
+.credit-badge-zero { color:#b00020; background:#ffe4e4; }
+</style>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

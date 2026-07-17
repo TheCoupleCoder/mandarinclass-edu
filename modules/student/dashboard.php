@@ -14,6 +14,7 @@ $db = new Database();
 $pdo = $db->connect();
 
 ensure_online_class_columns($pdo); // make sure is_online / meeting_link exist
+ensure_class_session_teacher_assignments_table($pdo);
 
 $today = date('Y-m-d');
 
@@ -168,6 +169,13 @@ if ($sessionsById) {
     $makeups = $repStmt->fetchAll();
 }
 
+// Who's actually confirmed to teach each occurrence over the same horizon — a
+// takeover may differ from the class's default teacher_name fetched above.
+$occTeachers = [];
+if ($sessionsById) {
+    $occTeachers = get_session_teachers_for_range($pdo, array_keys($sessionsById), $today, $horizon);
+}
+
 // Reflect this week's reality on the weekly board too: a makeup within the
 // next 7 days appears as a card on its weekday, and $makeupByOriginal lets a
 // cancelled occurrence's card point at its scheduled makeup.
@@ -220,6 +228,10 @@ foreach ($weeklySessions as $s) {
     }
     $inProg = ($nowTs >= $start && $nowTs <= $end);
 
+    if (isset($occTeachers[$sid . '|' . $dayStr])) {
+        $s['teacher_name'] = $occTeachers[$sid . '|' . $dayStr]['full_name'];
+    }
+
     $effective = $inProg ? $nowTs : $start;
     if ($nextBestTs === null || $effective < $nextBestTs) {
         $nextBestTs        = $effective;
@@ -247,6 +259,10 @@ foreach ($makeups as $r) {
     if ($nextBestTs === null || $effective < $nextBestTs) {
         $s['start_time']   = $r['start_time']; // card shows the makeup's times
         $s['end_time']     = $r['end_time'];
+        $occKey = (int)$r['original_class_session_id'] . '|' . $r['replacement_date'];
+        if (isset($occTeachers[$occKey])) {
+            $s['teacher_name'] = $occTeachers[$occKey]['full_name'];
+        }
         $nextBestTs        = $effective;
         $nextClass         = $s;
         $nextStartTs       = $start;
@@ -484,6 +500,12 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         } else {
                             $accentColor = '#7c3aed';
                         }
+                        // Who's actually confirmed to teach this occurrence — a takeover
+                        // may differ from the class's default teacher_name.
+                        $occLookupDate = $isMakeup ? $s['makeup_date'] : $occDate;
+                        $occTeacherName = $occLookupDate
+                            ? ($occTeachers[$s['class_session_id'] . '|' . $occLookupDate]['full_name'] ?? null)
+                            : null;
                         ?>
                         <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;<?php echo $occCancelled ? 'opacity:.78;' : ''; ?>">
                             <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
@@ -519,7 +541,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                     <?php echo e(substr($s['start_time'], 0, 5)); ?> – <?php echo e(substr($s['end_time'], 0, 5)); ?>
                                 </span>
                                 <span class="kanban-card-students">
-                                    <?php echo e($s['teacher_name'] ?? '—'); ?>
+                                    <?php echo e($occTeacherName ?? $s['teacher_name'] ?? '—'); ?>
                                 </span>
                             </div>
                         </div>
@@ -533,7 +555,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         <?php if ($showCredits): ?>
         <div class="content-card">
             <h2>My Class Credits</h2>
-            <p class="muted-text">Each class you attend uses one credit. Unused credits carry forward.</p>
+            <p class="muted-text">Each class you attend uses one credit. Unused credits carry forward and can be used at any branch.</p>
 
             <?php if ($hasNegativeCredit): ?>
                 <p class="muted-text" style="color:#b00020;">
@@ -549,7 +571,6 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <tr>
                         <th>Programme</th>
                         <th>Level</th>
-                        <th>Branch</th>
                         <th>Status</th>
                     </tr>
                     </thead>
@@ -557,21 +578,20 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($creditBalances)): ?>
                         <tr>
-                            <td data-label="" colspan="4">No credits yet.</td>
+                            <td data-label="" colspan="3">No credits yet.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($creditBalances as $cb): ?>
                         <?php
                         $bal   = (int)$cb['balance'];
-                        $bkey  = (int)$cb['branch_id'] . '-' . (int)$cb['level_id'];
+                        $bkey  = (int)$cb['level_id'];
                         $owing = -$bal; // positive when in debt
                         $rowOwed = $creditOwed['owed_by_bucket'][$bkey] ?? null;
                         ?>
                         <tr>
                             <td data-label="Programme"><?php echo e($cb['programme_name']); ?></td>
                             <td data-label="Level"><?php echo e($cb['level_name']); ?></td>
-                            <td data-label="Branch"><?php echo e($cb['branch_name']); ?></td>
                             <td data-label="Status">
                                 <?php if ($bal < 0): ?>
                                     <strong style="color:#b00020;">🔴 <?php echo $owing; ?> class<?php echo $owing === 1 ? '' : 'es'; ?> owing</strong>

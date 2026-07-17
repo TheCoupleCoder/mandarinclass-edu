@@ -38,12 +38,10 @@ WHERE p.name = 'Odonata';
 
 -- Packages -----------------------------------------------------------------
 -- monthly_price is computed; requires_deposit = 0 for the 10-class package.
--- The PDF prices cover "PJ & Kajang", so the catalogue is applied to EVERY active
--- branch (cross join below). Branches can then be priced apart in the UI. If you
--- only want specific branches seeded, add a WHERE on br.branch_name / br.branch_code.
-INSERT IGNORE INTO packages (branch_id, level_id, label, class_count, price_per_class, monthly_price, requires_deposit)
-SELECT br.id,
-       l.id,
+-- Packages are global (2026-07-16) — one shared price list applies at every
+-- branch, so this inserts one row per (level, class_count), not per branch.
+INSERT IGNORE INTO packages (level_id, label, class_count, price_per_class, monthly_price, requires_deposit)
+SELECT l.id,
        CONCAT(d.class_count, ' classes / month'),
        d.class_count,
        d.price_per_class,
@@ -72,5 +70,4 @@ FROM (
     UNION ALL SELECT 'Odonata', '500 - 800 words & above', 10, 50.00, 0
 ) d
 JOIN programmes p  ON p.name = d.prog
-JOIN levels     l  ON l.programme_id = p.id AND l.name = d.lvl
-JOIN branches   br ON br.status = 'ACTIVE';
+JOIN levels     l  ON l.programme_id = p.id AND l.name = d.lvl;

@@ -87,6 +87,10 @@ if ($isSuper || $currentRole === ROLE_ADMIN) {
     if (can('view', 'module_attendance'))     $teach[] = nav_li('Attendance', '/modules/admin/attendance/index.php', '/modules/admin/attendance/');
     $groups[] = ['label' => 'Teaching', 'items' => $teach];
 
+    $people = [];
+    if (can('view', 'module_students')) $people[] = nav_li('Students', '/modules/admin/students/index.php', '/modules/admin/students/');
+    $groups[] = ['label' => 'People', 'items' => $people];
+
 } elseif ($currentRole === ROLE_STUDENT) {
 
     $groups[] = ['label' => '', 'items' => [

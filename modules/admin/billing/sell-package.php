@@ -1,0 +1,692 @@
+<?php
+$pageTitle = 'Record Package Sale';
+
+require_once __DIR__ . '/../../../includes/header.php';
+
+if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+    redirect('index.php');
+}
+require_feature('module_billing');
+require_permission('create', 'module_billing');
+
+require_once __DIR__ . '/../../../config/database.php';
+
+$db  = new Database();
+$pdo = $db->connect();
+
+ensure_fee_type_options($pdo);        // DDL — outside any transaction
+ensure_packages_schema($pdo);         // DDL
+ensure_credits_schema($pdo);          // DDL
+ensure_package_billing_columns($pdo); // DDL
+ensure_deposits_schema($pdo);         // DDL
+
+$error   = '';
+$success = '';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $studentId     = (int)($_POST['student_id'] ?? 0);
+    $packageId     = (int)($_POST['package_id'] ?? 0);
+    $period        = trim($_POST['period'] ?? '');          // YYYY-MM
+    $paymentDate   = trim($_POST['payment_date'] ?? '') !== '' ? trim($_POST['payment_date']) : app_today();
+    $paymentMethod = $_POST['payment_method'] ?? 'CASH';
+    $referenceNo   = trim($_POST['reference_no'] ?? '');
+    $remarks       = trim($_POST['remarks'] ?? '');
+
+    $chargeDeposit  = isset($_POST['charge_deposit']);
+    $depositFeeId   = (int)($_POST['deposit_fee_id'] ?? 0);
+    $depositAmount  = trim($_POST['deposit_amount'] ?? '') !== '' ? (float)$_POST['deposit_amount'] : 0.0;
+
+    if ($studentId <= 0 || $packageId <= 0) {
+        $error = 'Please choose a student and a package.';
+    } elseif (!preg_match('/^\d{4}-\d{2}$/', $period)) {
+        $error = 'Please choose a valid billing month.';
+    } elseif ($chargeDeposit && ($depositFeeId <= 0 || $depositAmount <= 0)) {
+        $error = 'Please choose a deposit fee and enter an amount greater than 0.';
+    } else {
+        $pkgStmt = $pdo->prepare("
+            SELECT pk.id, pk.level_id, pk.monthly_price, pk.class_count, pk.label
+            FROM packages pk
+            WHERE pk.id = :id AND pk.status = 'ACTIVE'
+            LIMIT 1
+        ");
+        $pkgStmt->execute(['id' => $packageId]);
+        $pkg = $pkgStmt->fetch();
+
+        if (!$pkg) {
+            $error = 'That package is not available.';
+        } else {
+            $periodStart = $period . '-01';
+            $periodEnd   = date('Y-m-t', strtotime($periodStart));
+            $amount      = (float)$pkg['monthly_price'];
+
+            try {
+                $pdo->beginTransaction();
+
+                // Upsert the subscription (one package per level per month).
+                $pdo->prepare("
+                    INSERT INTO student_subscriptions
+                        (student_id, package_id, level_id, period, created_by)
+                    VALUES
+                        (:s, :p, :l, :period, :by)
+                    ON DUPLICATE KEY UPDATE
+                        package_id = VALUES(package_id),
+                        status     = 'ACTIVE'
+                ")->execute([
+                    's'      => $studentId,
+                    'p'      => $packageId,
+                    'l'      => (int)$pkg['level_id'],
+                    'period' => $period,
+                    'by'     => $_SESSION['user_id'] ?? null,
+                ]);
+
+                $subStmt = $pdo->prepare("
+                    SELECT id FROM student_subscriptions
+                    WHERE student_id = :s AND level_id = :l AND period = :period
+                    LIMIT 1
+                ");
+                $subStmt->execute(['s' => $studentId, 'l' => (int)$pkg['level_id'], 'period' => $period]);
+                $subscriptionId = (int)$subStmt->fetchColumn();
+
+                // Invoice is recorded already paid in full — payment happens
+                // physically at the centre, so there is no separate unpaid state.
+                // A student may buy the same package (or level) more than once in
+                // the same month — each purchase is its own invoice/credit grant,
+                // so there is no dedupe check here.
+                $pdo->prepare("
+                    INSERT INTO student_class_payments (
+                        student_id, class_id, package_id, subscription_id, level_id,
+                        billing_period_start, billing_period_end,
+                        fee_type, amount_due, amount_paid, payment_status, due_date
+                    ) VALUES (
+                        :student_id, NULL, :package_id, :subscription_id, :level_id,
+                        :start, :end,
+                        'MONTHLY', :amount_due, :amount_paid, 'PAID', NULL
+                    )
+                ")->execute([
+                    'student_id'      => $studentId,
+                    'package_id'      => $packageId,
+                    'subscription_id' => $subscriptionId,
+                    'level_id'        => (int)$pkg['level_id'],
+                    'start'           => $periodStart,
+                    'end'             => $periodEnd,
+                    'amount_due'      => $amount,
+                    'amount_paid'     => $amount,
+                ]);
+                $newId = (int)$pdo->lastInsertId();
+
+                $pdo->prepare("
+                    INSERT INTO payment_transactions (
+                        student_class_payment_id,
+                        payment_date,
+                        amount,
+                        payment_method,
+                        reference_no,
+                        remarks
+                    ) VALUES (
+                        :student_class_payment_id,
+                        :payment_date,
+                        :amount,
+                        :payment_method,
+                        :reference_no,
+                        :remarks
+                    )
+                ")->execute([
+                    'student_class_payment_id' => $newId,
+                    'payment_date'             => $paymentDate,
+                    'amount'                   => $amount,
+                    'payment_method'           => $paymentMethod,
+                    'reference_no'             => $referenceNo,
+                    'remarks'                  => $remarks,
+                ]);
+
+                credit_grant_from_package($pdo, $studentId, $packageId, [
+                    'source_type' => 'payment',
+                    'source_id'   => $newId,
+                    'note'        => 'Auto-grant on package sale (' . $periodStart . ')',
+                ]);
+
+                // Optional add-on: charge a refundable deposit alongside the
+                // package, paid immediately (same as the package line above).
+                $depositCharged = false;
+                if ($chargeDeposit) {
+                    $depFeeStmt = $pdo->prepare("SELECT id, name FROM fee_catalog WHERE id = :id AND category = 'DEPOSIT' AND status = 'ACTIVE' LIMIT 1");
+                    $depFeeStmt->execute(['id' => $depositFeeId]);
+                    $depFee = $depFeeStmt->fetch();
+
+                    if ($depFee) {
+                        $pdo->prepare("
+                            INSERT INTO student_class_payments (
+                                student_id, class_id, package_id, level_id, item_label, fee_catalog_id,
+                                billing_period_start, billing_period_end,
+                                fee_type, amount_due, amount_paid, payment_status, due_date
+                            ) VALUES (
+                                :student_id, NULL, NULL, NULL, :label, :fee_id,
+                                :start, :end,
+                                'ONE_TIME', :amount_due, :amount_paid, 'PAID', NULL
+                            )
+                        ")->execute([
+                            'student_id'  => $studentId,
+                            'label'       => $depFee['name'],
+                            'fee_id'      => $depFee['id'],
+                            'start'       => $periodStart,
+                            'end'         => $periodEnd,
+                            'amount_due'  => $depositAmount,
+                            'amount_paid' => $depositAmount,
+                        ]);
+                        $depositPaymentId = (int)$pdo->lastInsertId();
+
+                        $pdo->prepare("
+                            INSERT INTO payment_transactions (
+                                student_class_payment_id, payment_date, amount,
+                                payment_method, reference_no, remarks
+                            ) VALUES (
+                                :payment_id, :payment_date, :amount,
+                                :payment_method, :reference_no, :remarks
+                            )
+                        ")->execute([
+                            'payment_id'     => $depositPaymentId,
+                            'payment_date'   => $paymentDate,
+                            'amount'         => $depositAmount,
+                            'payment_method' => $paymentMethod,
+                            'reference_no'   => $referenceNo,
+                            'remarks'        => $remarks,
+                        ]);
+
+                        deposit_charge($pdo, $studentId, $depositPaymentId, $depositAmount, $paymentDate);
+                        $depositCharged = true;
+                    }
+                }
+
+                $pdo->commit();
+
+                audit_log('SELL_PACKAGE', 'BILLING',
+                    'Recorded package sale "' . $pkg['label'] . '" (RM' . number_format($amount, 2)
+                    . ', ' . (int)$pkg['class_count'] . ' credits) to student ID ' . $studentId . ' for ' . $period
+                    . ($depositCharged ? ' + deposit RM' . number_format($depositAmount, 2) : ''));
+
+                // Best-effort notification. send_email() never throws and
+                // no-ops when mail isn't configured.
+                $studentStmt = $pdo->prepare("
+                    SELECT u.full_name, u.email
+                    FROM students s INNER JOIN users u ON s.user_id = u.id
+                    WHERE s.id = :id LIMIT 1
+                ");
+                $studentStmt->execute(['id' => $studentId]);
+                $studentRow = $studentStmt->fetch();
+                if ($studentRow && !empty($studentRow['email'])) {
+                    $body = '<p>Hi ' . e($studentRow['full_name']) . ',</p>'
+                        . '<p>We have received your payment of <strong>RM' . number_format($amount, 2)
+                        . '</strong> for <strong>' . e($pkg['label']) . '</strong>.</p>'
+                        . '<p><strong>Your class credits have been added to your account.</strong> You can spend them by attending classes at this level.</p>'
+                        . '<p>Thank you!</p>';
+                    send_email(
+                        $studentRow['email'],
+                        $studentRow['full_name'],
+                        'Payment received — ' . $pkg['label'],
+                        email_layout('Payment Received', $body),
+                        ['related_type' => 'payment', 'related_id' => $newId]
+                    );
+                }
+
+                $success = 'Payment recorded (RM' . number_format($amount, 2)
+                    . '). ' . (int)$pkg['class_count'] . ' credits have been granted.'
+                    . ($depositCharged ? ' Deposit of RM' . number_format($depositAmount, 2) . ' also charged and recorded as held.' : '');
+            } catch (PDOException $e) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                $error = 'Failed to record the package sale. Please try again.';
+            }
+        }
+    }
+}
+
+$students = $pdo->query("
+    SELECT s.id, s.student_code, u.full_name
+    FROM students s
+    INNER JOIN users u ON s.user_id = u.id
+    WHERE s.status = 'ACTIVE'
+    ORDER BY u.full_name
+")->fetchAll();
+
+// Which of these students already hold a deposit — surfaced client-side as a
+// heads-up when picking a student, so staff don't charge a second deposit by
+// mistake. One aggregate query rather than one lookup per student.
+$heldDeposits = $pdo->query("
+    SELECT student_id, COUNT(*) AS n, SUM(amount) AS total
+    FROM student_deposits
+    WHERE status = 'HELD'
+    GROUP BY student_id
+")->fetchAll();
+$heldDepositsByStudent = [];
+foreach ($heldDeposits as $hd) {
+    $heldDepositsByStudent[(int)$hd['student_id']] = [
+        'count' => (int)$hd['n'],
+        'total' => (float)$hd['total'],
+    ];
+}
+
+$depositFees = deposit_fee_catalog_options($pdo);
+
+$packages = $pdo->query("
+    SELECT pk.id, pk.level_id, pk.label, pk.class_count, pk.monthly_price,
+           l.name AS level_name, p.name AS programme_name
+    FROM packages pk
+    INNER JOIN levels     l ON pk.level_id  = l.id
+    INNER JOIN programmes p ON l.programme_id = p.id
+    WHERE pk.status = 'ACTIVE'
+    ORDER BY p.name, l.sort_order, l.name, pk.class_count
+")->fetchAll();
+
+// Packages grouped by level, so the picker is "choose a level, then a price
+// card" instead of one long flat dropdown of every package in the school.
+$levelGroups = [];
+foreach ($packages as $pk) {
+    $lid = (int)$pk['level_id'];
+    if (!isset($levelGroups[$lid])) {
+        $levelGroups[$lid] = [
+            'label'    => $pk['programme_name'] . ' · ' . $pk['level_name'],
+            'packages' => [],
+        ];
+    }
+    $levelGroups[$lid]['packages'][] = $pk;
+}
+
+// Re-select whatever the admin had picked if the form is redisplaying after
+// a validation error (e.g. duplicate invoice), so they don't lose their work.
+$postedPackageId = (int)($_POST['package_id'] ?? 0);
+$postedLevelId   = 0;
+foreach ($packages as $pk) {
+    if ((int)$pk['id'] === $postedPackageId) {
+        $postedLevelId = (int)$pk['level_id'];
+        break;
+    }
+}
+$activeLevelId = $postedLevelId ?: (int)(array_key_first($levelGroups) ?? 0);
+
+require_once __DIR__ . '/../../../includes/sidebar.php';
+?>
+
+<main class="main-content">
+    <div class="topbar">
+        <div>
+            <?php
+            $breadcrumbs = [
+                ['label' => 'Billing', 'href' => BASE_URL . '/modules/admin/billing/index.php'],
+                ['label' => 'Record Package Sale'],
+            ];
+            require __DIR__ . '/../../../includes/partials/breadcrumb.php';
+            ?>
+            <h1>Record Package Sale</h1>
+        </div>
+    </div>
+
+    <div class="page-content">
+        <div class="content-card sell-package-card">
+            <?php if ($success): ?>
+                <div class="alert-success"><?php echo e($success); ?></div>
+            <?php endif; ?>
+            <?php if ($error): ?>
+                <div class="alert-error"><?php echo e($error); ?></div>
+            <?php endif; ?>
+
+            <h2 style="margin-bottom:2px;">Record a Package Sale</h2>
+            <p class="muted-text" style="margin-top:0;">
+                For payments collected in person. Pick who paid and what they bought — the invoice,
+                payment record, and class credits are all handled for you.
+            </p>
+
+            <?php if (empty($students) || empty($packages)): ?>
+                <p class="muted-text">
+                    <?php echo empty($students) ? 'No active students. ' : ''; ?>
+                    <?php echo empty($packages) ? 'No active packages — set them up under Packages first.' : ''; ?>
+                </p>
+            <?php else: ?>
+            <form method="post" id="sell-package-form">
+                <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
+                <div class="sp-step">
+                    <span class="sp-step-label">1. Student</span>
+                    <select name="student_id" id="sp-student-select" required class="form-control">
+                        <option value="">-- Select Student --</option>
+                        <?php foreach ($students as $st): ?>
+                            <option value="<?php echo e($st['id']); ?>"
+                                <?php echo ((int)($_POST['student_id'] ?? 0) === (int)$st['id']) ? 'selected' : ''; ?>>
+                                <?php echo e($st['full_name']); ?> (<?php echo e($st['student_code']); ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                    <p id="sp-deposit-notice" class="sp-deposit-notice" hidden></p>
+                </div>
+
+                <div class="sp-step">
+                    <span class="sp-step-label">2. Package</span>
+                    <select id="sp-level-select" class="form-control">
+                        <?php foreach ($levelGroups as $lid => $grp): ?>
+                            <option value="<?php echo $lid; ?>" <?php echo $lid === $activeLevelId ? 'selected' : ''; ?>>
+                                <?php echo e($grp['label']); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+
+                    <?php foreach ($levelGroups as $lid => $grp): $isActive = $lid === $activeLevelId; ?>
+                    <div class="sp-package-cards" data-level="<?php echo $lid; ?>" <?php echo $isActive ? '' : 'hidden'; ?>>
+                        <?php foreach ($grp['packages'] as $pk):
+                            $checked = (int)$pk['id'] === $postedPackageId;
+                        ?>
+                        <label class="sp-package-card">
+                            <input type="radio" name="package_id" value="<?php echo e($pk['id']); ?>"
+                                   data-price="<?php echo e(number_format((float)$pk['monthly_price'], 2, '.', '')); ?>"
+                                   data-credits="<?php echo (int)$pk['class_count']; ?>"
+                                   data-label="<?php echo e($pk['label']); ?>"
+                                   <?php echo $checked ? 'checked' : ''; ?>
+                                   <?php echo $isActive ? 'required' : 'disabled'; ?>>
+                            <span class="sp-package-count"><?php echo (int)$pk['class_count']; ?> classes<br>/ month</span>
+                            <span class="sp-package-price">RM<?php echo number_format((float)$pk['monthly_price'], 2); ?></span>
+                            <span class="sp-package-credits"><?php echo (int)$pk['class_count']; ?> credits</span>
+                        </label>
+                        <?php endforeach; ?>
+                    </div>
+                    <?php endforeach; ?>
+                </div>
+
+                <div class="sp-step">
+                    <span class="sp-step-label">3. Payment</span>
+
+                    <div class="sp-method-row">
+                        <?php foreach (['CASH', 'BANK_TRANSFER', 'ONLINE_TRANSFER', 'CARD', 'E_WALLET', 'OTHER'] as $method): ?>
+                        <label class="sp-method-pill">
+                            <input type="radio" name="payment_method" value="<?php echo $method; ?>"
+                                <?php echo ($_POST['payment_method'] ?? 'CASH') === $method ? 'checked' : ''; ?>>
+                            <?php echo ucwords(strtolower(str_replace('_', ' ', $method))); ?>
+                        </label>
+                        <?php endforeach; ?>
+                    </div>
+
+                    <div class="sp-inline-fields">
+                        <label class="sp-inline-field">
+                            <span>Billing month</span>
+                            <input type="month" name="period" required class="form-control"
+                                   value="<?php echo e($_POST['period'] ?? app_today('Y-m')); ?>">
+                        </label>
+                        <label class="sp-inline-field">
+                            <span>Payment date</span>
+                            <input type="date" name="payment_date" required class="form-control"
+                                   value="<?php echo e($_POST['payment_date'] ?? app_today()); ?>">
+                        </label>
+                    </div>
+
+                    <details class="form-section">
+                        <summary>Reference or remarks (optional)</summary>
+                        <label>Reference No.</label>
+                        <input name="reference_no" class="form-control" value="<?php echo e($_POST['reference_no'] ?? ''); ?>">
+
+                        <label>Remarks</label>
+                        <textarea name="remarks" rows="3" class="form-control-lg"><?php echo e($_POST['remarks'] ?? ''); ?></textarea>
+                    </details>
+                </div>
+
+                <div class="sp-step">
+                    <span class="sp-step-label">4. Deposit (optional)</span>
+
+                    <?php if (empty($depositFees)): ?>
+                        <p class="muted-text">
+                            No active deposit fee set up —
+                            <a href="<?php echo BASE_URL; ?>/modules/admin/packages/fees.php">add one under One-time Fees</a>
+                            to charge a deposit here.
+                        </p>
+                    <?php else: ?>
+                        <label class="checkbox-item" style="display:flex;align-items:center;gap:8px;">
+                            <input type="checkbox" name="charge_deposit" id="sp-charge-deposit" value="1"
+                                <?php echo isset($_POST['charge_deposit']) ? 'checked' : ''; ?>>
+                            Also charge a refundable deposit
+                        </label>
+
+                        <div id="sp-deposit-fields" class="sp-inline-fields" style="margin-top:10px;" <?php echo isset($_POST['charge_deposit']) ? '' : 'hidden'; ?>>
+                            <label class="sp-inline-field">
+                                <span>Deposit type</span>
+                                <select name="deposit_fee_id" id="sp-deposit-fee" class="form-control">
+                                    <?php foreach ($depositFees as $df): ?>
+                                        <option value="<?php echo e($df['id']); ?>"
+                                            data-amount="<?php echo e(number_format((float)$df['amount'], 2, '.', '')); ?>"
+                                            <?php echo (int)($_POST['deposit_fee_id'] ?? 0) === (int)$df['id'] ? 'selected' : ''; ?>>
+                                            <?php echo e($df['name']); ?>
+                                        </option>
+                                    <?php endforeach; ?>
+                                </select>
+                            </label>
+                            <label class="sp-inline-field">
+                                <span>Deposit amount (RM)</span>
+                                <input type="number" step="0.01" min="0.01" name="deposit_amount" id="sp-deposit-amount"
+                                       class="form-control"
+                                       value="<?php echo e($_POST['deposit_amount'] ?? number_format((float)($depositFees[0]['amount'] ?? 0), 2, '.', '')); ?>">
+                            </label>
+                        </div>
+                    <?php endif; ?>
+                </div>
+
+                <div class="sp-summary" id="sp-summary">
+                    <span class="sp-summary-label">Amount to collect</span>
+                    <span class="sp-summary-amount" id="sp-summary-amount">—</span>
+                    <span class="sp-summary-credits" id="sp-summary-credits"></span>
+                </div>
+
+                <div class="sp-actions">
+                    <button type="submit" class="primary-btn" id="sp-submit-btn">Record Sale</button>
+                    <a href="index.php" class="ml-10">Done</a>
+                </div>
+            </form>
+            <?php endif; ?>
+        </div>
+    </div>
+
+<style>
+.sell-package-card { max-width: 640px; }
+
+.sp-step { margin: 22px 0; }
+.sp-step:first-of-type { margin-top: 14px; }
+.sp-step-label {
+    display: block;
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-muted);
+    font-weight: 700;
+    margin-bottom: 8px;
+}
+
+.sp-package-cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    gap: 10px;
+    margin-top: 10px;
+}
+.sp-package-cards[hidden] { display: none; }
+.sp-package-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    text-align: center;
+    border: 1.5px solid var(--border);
+    border-radius: 12px;
+    background: var(--input-bg);
+    padding: 14px 10px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+.sp-package-card:hover { border-color: var(--primary-light); }
+.sp-package-card:has(input:checked) {
+    border-color: var(--primary);
+    background: #fff3e8;
+    box-shadow: inset 0 0 0 1px var(--primary);
+}
+.sp-package-card input {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    margin: 0;
+}
+.sp-package-count { font-size: 12px; color: var(--text-muted); line-height: 1.3; }
+.sp-package-price { font-family: 'Playfair Display', serif; font-size: 19px; font-weight: 700; color: var(--primary-dark); }
+.sp-package-credits { font-size: 11.5px; color: var(--text-muted); }
+
+.sp-method-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.sp-method-pill {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    border: 1.5px solid var(--border);
+    border-radius: 999px;
+    padding: 8px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    background: var(--input-bg);
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+.sp-method-pill:hover { border-color: var(--primary-light); }
+.sp-method-pill:has(input:checked) {
+    border-color: var(--primary);
+    background: #fff3e8;
+    font-weight: 600;
+    color: var(--primary-dark);
+}
+.sp-method-pill input { margin: 0; accent-color: var(--primary); }
+
+.sp-inline-fields { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.sp-inline-field { flex: 1 1 180px; display: flex; flex-direction: column; gap: 4px; }
+.sp-inline-field span { font-size: 12px; color: var(--text-muted); font-weight: 600; }
+
+.sp-deposit-notice {
+    margin: 8px 0 0;
+    padding: 8px 12px;
+    font-size: 12.5px;
+    color: #8a5a00;
+    background: #fff8e6;
+    border: 1.5px solid #f0d38a;
+    border-radius: 8px;
+}
+.sp-deposit-notice[hidden] { display: none; }
+
+.sp-summary {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 10px;
+    background: #fff3e8;
+    border: 1.5px solid var(--primary-light);
+    border-radius: 12px;
+    padding: 14px 18px;
+    margin: 22px 0 18px;
+}
+.sp-summary-label { font-size: 13px; color: var(--text-muted); font-weight: 600; }
+.sp-summary-amount { font-family: 'Playfair Display', serif; font-size: 26px; font-weight: 700; color: var(--primary-dark); }
+.sp-summary-credits { font-size: 12.5px; color: var(--text-muted); }
+
+.sp-actions { display: flex; align-items: center; gap: 10px; }
+</style>
+
+<script>
+const HELD_DEPOSITS_BY_STUDENT = <?php echo json_encode($heldDepositsByStudent, JSON_HEX_TAG); ?>;
+
+(function () {
+    var levelSelect     = document.getElementById('sp-level-select');
+    var cardGroups      = document.querySelectorAll('.sp-package-cards');
+    var summaryAmount   = document.getElementById('sp-summary-amount');
+    var summaryCredits  = document.getElementById('sp-summary-credits');
+    var submitBtn       = document.getElementById('sp-submit-btn');
+    var studentSelect   = document.getElementById('sp-student-select');
+    var depositNotice   = document.getElementById('sp-deposit-notice');
+    var chargeDeposit   = document.getElementById('sp-charge-deposit');
+    var depositFields   = document.getElementById('sp-deposit-fields');
+    var depositFeeSel   = document.getElementById('sp-deposit-fee');
+    var depositAmountEl = document.getElementById('sp-deposit-amount');
+
+    function depositTotal() {
+        if (!chargeDeposit || !chargeDeposit.checked || !depositAmountEl) {
+            return 0;
+        }
+        return parseFloat(depositAmountEl.value) || 0;
+    }
+
+    function updateSummary() {
+        var checked = document.querySelector('input[name="package_id"]:checked');
+        var deposit = depositTotal();
+
+        if (!checked) {
+            summaryAmount.textContent = '—';
+            summaryCredits.textContent = '';
+            submitBtn.textContent = 'Record Sale';
+            return;
+        }
+        var price   = parseFloat(checked.getAttribute('data-price'));
+        var credits = checked.getAttribute('data-credits');
+        var total   = price + deposit;
+        summaryAmount.textContent = 'RM' + total.toFixed(2);
+        summaryCredits.textContent = credits + ' credits granted on save'
+            + (deposit > 0 ? ' · includes RM' + deposit.toFixed(2) + ' deposit' : '');
+        submitBtn.textContent = 'Record Sale — RM' + total.toFixed(2);
+    }
+
+    function showLevel(levelId) {
+        cardGroups.forEach(function (group) {
+            var isMatch = group.getAttribute('data-level') === String(levelId);
+            group.hidden = !isMatch;
+            group.querySelectorAll('input[name="package_id"]').forEach(function (input) {
+                input.disabled = !isMatch;
+                if (!isMatch) input.checked = false;
+            });
+        });
+        updateSummary();
+    }
+
+    if (levelSelect) {
+        levelSelect.addEventListener('change', function () {
+            showLevel(levelSelect.value);
+        });
+    }
+
+    document.querySelectorAll('input[name="package_id"]').forEach(function (input) {
+        input.addEventListener('change', updateSummary);
+    });
+
+    if (studentSelect && depositNotice) {
+        studentSelect.addEventListener('change', function () {
+            var held = HELD_DEPOSITS_BY_STUDENT[studentSelect.value];
+            if (held && held.count > 0) {
+                depositNotice.textContent = 'Heads up: this student already has RM' + held.total.toFixed(2)
+                    + ' in deposit' + (held.count > 1 ? 's' : '') + ' on file.';
+                depositNotice.hidden = false;
+            } else {
+                depositNotice.hidden = true;
+            }
+        });
+    }
+
+    if (chargeDeposit && depositFields) {
+        chargeDeposit.addEventListener('change', function () {
+            depositFields.hidden = !chargeDeposit.checked;
+            updateSummary();
+        });
+    }
+
+    if (depositFeeSel && depositAmountEl) {
+        depositFeeSel.addEventListener('change', function () {
+            var opt = depositFeeSel.options[depositFeeSel.selectedIndex];
+            if (opt) {
+                depositAmountEl.value = opt.getAttribute('data-amount');
+            }
+            updateSummary();
+        });
+    }
+
+    if (depositAmountEl) {
+        depositAmountEl.addEventListener('input', updateSummary);
+    }
+
+    updateSummary();
+})();
+</script>
+
+<?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

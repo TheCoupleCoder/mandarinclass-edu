@@ -63,7 +63,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         // needed to reach it, computed against a FRESH balance so a concurrent
         // change can't make the arithmetic wrong (ledger stores deltas, not totals).
         require_permission('edit', 'module_packages');
-        $branchId  = (int)($_POST['branch_id'] ?? 0);
         $levelId   = (int)($_POST['level_id'] ?? 0);
         $rawTarget = $_POST['target'] ?? '';
         $reason    = $_POST['reason'] ?? 'ADJUSTMENT';
@@ -72,26 +71,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!in_array($reason, ['ADJUSTMENT', 'REFUND'], true)) {
             $reason = 'ADJUSTMENT';
         }
-        if ($branchId <= 0 || $levelId <= 0) {
-            $error = 'Missing branch or level for that balance.';
+        if ($levelId <= 0) {
+            $error = 'Missing level for that balance.';
         } elseif (!is_numeric($rawTarget)) {
             $error = 'Enter a whole number for the new balance.';
         } else {
             $target  = (int)$rawTarget;
-            $current = credit_balance($pdo, $studentId, $branchId, $levelId);
+            $current = credit_balance($pdo, $studentId, $levelId);
             $delta   = $target - $current;
             if ($delta === 0) {
                 flash_set('success', 'No change — the balance was already at that value.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
             }
-            credit_record($pdo, $studentId, $branchId, $levelId, $delta, $reason, ['note' => $note]);
+            credit_record($pdo, $studentId, $levelId, $delta, $reason, ['note' => $note]);
             audit_log('ADJUST_CREDITS', 'PACKAGES',
                 'Set balance to ' . $target . ' (delta ' . ($delta > 0 ? '+' : '') . $delta . ', ' . $reason
-                . ') for student ID ' . $studentId . ' branch ' . $branchId . ' level ' . $levelId);
+                . ') for student ID ' . $studentId . ' level ' . $levelId);
             flash_set('success', 'Credits updated.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
         }
     } elseif ($action === 'adjust') {
         require_permission('edit', 'module_packages');
-        $branchId = (int)($_POST['branch_id'] ?? 0);
         $levelId  = (int)($_POST['level_id'] ?? 0);
         $delta    = (int)($_POST['delta'] ?? 0);
         $reason   = $_POST['reason'] ?? 'ADJUSTMENT';
@@ -100,15 +98,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!in_array($reason, ['ADJUSTMENT', 'REFUND'], true)) {
             $reason = 'ADJUSTMENT';
         }
-        if ($branchId <= 0 || $levelId <= 0) {
-            $error = 'Please choose a branch and level.';
+        if ($levelId <= 0) {
+            $error = 'Please choose a level.';
         } elseif ($delta === 0) {
             $error = 'Credit amount must be a non-zero number (use a minus sign to deduct).';
         } else {
-            credit_record($pdo, $studentId, $branchId, $levelId, $delta, $reason, ['note' => $note]);
+            credit_record($pdo, $studentId, $levelId, $delta, $reason, ['note' => $note]);
             audit_log('ADJUST_CREDITS', 'PACKAGES',
                 'Adjusted credits by ' . $delta . ' (' . $reason . ') for student ID ' . $studentId
-                . ' branch ' . $branchId . ' level ' . $levelId);
+                . ' level ' . $levelId);
             flash_set('success', 'Credits updated.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
         }
     }
@@ -117,15 +115,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 $balances = credit_balances_for_student($pdo, $studentId);
 
 // Value negative balances as money owed — lowest active package price per
-// (branch, level). Shared with the student dashboard via credit_owed_from_balances().
+// level. Shared with the student dashboard via credit_owed_from_balances().
 $owedInfo            = credit_owed_from_balances($pdo, $balances);
 $priceByBucket       = $owedInfo['price_by_bucket'];
 $studentOwed         = $owedInfo['owed'];
 $studentOwedUnpriced = $owedInfo['unpriced'];
-
-$branches = $pdo->query("
-    SELECT id, branch_code, branch_name FROM branches WHERE status = 'ACTIVE' ORDER BY branch_name
-")->fetchAll();
 
 $levels = $pdo->query("
     SELECT l.id, l.name AS level_name, p.name AS programme_name
@@ -137,24 +131,22 @@ $levels = $pdo->query("
 
 $packages = $pdo->query("
     SELECT pk.id, pk.label, pk.class_count, pk.monthly_price,
-           b.branch_name, l.name AS level_name, p.name AS programme_name
+           l.name AS level_name, p.name AS programme_name
     FROM packages pk
-    INNER JOIN branches   b ON pk.branch_id = b.id
     INNER JOIN levels     l ON pk.level_id  = l.id
     INNER JOIN programmes p ON l.programme_id = p.id
     WHERE pk.status = 'ACTIVE'
-    ORDER BY b.branch_name, p.name, l.sort_order, l.name, pk.class_count
+    ORDER BY p.name, l.sort_order, l.name, pk.class_count
 ")->fetchAll();
 
 $ledger = $pdo->prepare("
     SELECT cl.id, cl.delta, cl.reason, cl.note, cl.created_at,
            ub.full_name AS by_name,
            pk.label AS package_label,
-           b.branch_name, l.name AS level_name, p.name AS programme_name
+           l.name AS level_name, p.name AS programme_name
     FROM credit_ledger cl
     LEFT  JOIN users      ub ON cl.created_by = ub.id
     LEFT  JOIN packages   pk ON cl.package_id = pk.id
-    INNER JOIN branches   b  ON cl.branch_id  = b.id
     INNER JOIN levels     l  ON cl.level_id   = l.id
     INNER JOIN programmes p  ON l.programme_id = p.id
     WHERE cl.student_id = :s
@@ -233,7 +225,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <table>
                     <thead>
                     <tr>
-                        <th>Branch</th>
                         <th>Programme</th>
                         <th>Level</th>
                         <th>Balance</th>
@@ -246,12 +237,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         $editId = 'credit-edit-' . $i;
                         $rowOwed = null;
                         if ($balVal < 0) {
-                            $bkey = (int)$bal['branch_id'] . '-' . (int)$bal['level_id'];
+                            $bkey = (int)$bal['level_id'];
                             $rowOwed = isset($priceByBucket[$bkey]) ? (-$balVal) * $priceByBucket[$bkey] : null;
                         }
                     ?>
                         <tr>
-                            <td data-label="Branch"><?php echo e($bal['branch_name']); ?></td>
                             <td data-label="Programme"><?php echo e($bal['programme_name']); ?></td>
                             <td data-label="Level"><?php echo e($bal['level_name']); ?></td>
                             <td data-label="Balance">
@@ -271,7 +261,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <?php if ($rowOwed !== null): ?>
                                         <strong style="color:#b00020;">RM<?php echo number_format($rowOwed, 2); ?></strong>
                                     <?php else: ?>
-                                        <span class="muted-text" title="No active package price for this branch/level">no price</span>
+                                        <span class="muted-text" title="No active package price for this level">no price</span>
                                     <?php endif; ?>
                                 <?php else: ?>
                                     <span class="muted-text">—</span>
@@ -280,12 +270,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </tr>
                         <?php if ($canEditCredits): ?>
                         <tr class="credit-edit-row" id="<?php echo $editId; ?>" hidden>
-                            <td data-label="" colspan="5">
+                            <td data-label="" colspan="4">
                                 <form method="post" class="credit-edit-form">
                                     <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
                                     <input type="hidden" name="action" value="set_balance">
                                     <input type="hidden" name="student_id" value="<?php echo e($studentId); ?>">
-                                    <input type="hidden" name="branch_id" value="<?php echo e($bal['branch_id']); ?>">
                                     <input type="hidden" name="level_id" value="<?php echo e($bal['level_id']); ?>">
 
                                     <div class="credit-edit-fields">
@@ -352,7 +341,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php
                         $currentGroup = null;
                         foreach ($packages as $pk):
-                            $group = $pk['branch_name'] . ' · ' . $pk['programme_name'] . ' · ' . $pk['level_name'];
+                            $group = $pk['programme_name'] . ' · ' . $pk['level_name'];
                             if ($group !== $currentGroup):
                                 if ($currentGroup !== null) echo '</optgroup>';
                                 $currentGroup = $group;
@@ -365,7 +354,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php endforeach; ?>
                         <?php if ($currentGroup !== null) echo '</optgroup>'; ?>
                     </select>
-                    <p class="muted-text" style="margin-top:6px;">The package sets the branch, level and credit amount. In Phase 3 this happens automatically when a payment is recorded.</p>
+                    <p class="muted-text" style="margin-top:6px;">The package sets the level and credit amount — the same price everywhere. This happens automatically when a payment is recorded.</p>
 
                     <label>Note</label>
                     <input name="note" class="form-control" placeholder="Optional reference (e.g. June payment)">
@@ -382,14 +371,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
                     <input type="hidden" name="action" value="adjust">
                     <input type="hidden" name="student_id" value="<?php echo e($studentId); ?>">
-
-                    <label>Branch *</label>
-                    <select name="branch_id" required class="form-control">
-                        <option value="">-- Select Branch --</option>
-                        <?php foreach ($branches as $br): ?>
-                            <option value="<?php echo e($br['id']); ?>"><?php echo e($br['branch_name']); ?> (<?php echo e($br['branch_code']); ?>)</option>
-                        <?php endforeach; ?>
-                    </select>
 
                     <label>Level *</label>
                     <select name="level_id" required class="form-control">
@@ -434,7 +415,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <thead>
                     <tr>
                         <th>Date</th>
-                        <th>Branch</th>
                         <th>Level</th>
                         <th>Change</th>
                         <th>Reason</th>
@@ -444,12 +424,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </thead>
                     <tbody>
                     <?php if (empty($ledgerRows)): ?>
-                        <tr><td data-label="" colspan="7">No ledger entries yet.</td></tr>
+                        <tr><td data-label="" colspan="6">No ledger entries yet.</td></tr>
                     <?php endif; ?>
                     <?php foreach ($ledgerRows as $row): ?>
                         <tr>
                             <td data-label="Date"><?php echo e(date('Y-m-d H:i', strtotime($row['created_at']))); ?></td>
-                            <td data-label="Branch"><?php echo e($row['branch_name']); ?></td>
                             <td data-label="Level"><?php echo e($row['programme_name'] . ' · ' . $row['level_name']); ?></td>
                             <td data-label="Change">
                                 <strong style="color:<?php echo (int)$row['delta'] < 0 ? '#b00020' : '#1a7f37'; ?>">

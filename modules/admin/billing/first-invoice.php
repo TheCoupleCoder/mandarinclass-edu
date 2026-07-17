@@ -48,7 +48,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // 1) Package invoice (+ subscription), if a package was chosen.
             if ($packageId > 0) {
                 $pkgStmt = $pdo->prepare("
-                    SELECT branch_id, level_id, monthly_price, label
+                    SELECT level_id, monthly_price, label
                     FROM packages WHERE id = :id AND status = 'ACTIVE' LIMIT 1
                 ");
                 $pkgStmt->execute(['id' => $packageId]);
@@ -59,11 +59,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $pdo->prepare("
-                    INSERT INTO student_subscriptions (student_id, package_id, branch_id, level_id, period, created_by)
-                    VALUES (:s, :p, :b, :l, :period, :by)
-                    ON DUPLICATE KEY UPDATE package_id = VALUES(package_id), branch_id = VALUES(branch_id), status = 'ACTIVE'
+                    INSERT INTO student_subscriptions (student_id, package_id, level_id, period, created_by)
+                    VALUES (:s, :p, :l, :period, :by)
+                    ON DUPLICATE KEY UPDATE package_id = VALUES(package_id), status = 'ACTIVE'
                 ")->execute([
-                    's' => $studentId, 'p' => $packageId, 'b' => (int)$pkg['branch_id'],
+                    's' => $studentId, 'p' => $packageId,
                     'l' => (int)$pkg['level_id'], 'period' => $period, 'by' => $_SESSION['user_id'] ?? null,
                 ]);
 
@@ -71,44 +71,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $subStmt->execute(['s' => $studentId, 'l' => (int)$pkg['level_id'], 'period' => $period]);
                 $subscriptionId = (int)$subStmt->fetchColumn();
 
-                $dup = $pdo->prepare("
-                    SELECT id FROM student_class_payments
-                    WHERE student_id = :s AND level_id = :l
-                      AND billing_period_start = :start AND billing_period_end = :end
-                      AND package_id IS NOT NULL LIMIT 1
-                ");
-                $dup->execute(['s' => $studentId, 'l' => (int)$pkg['level_id'], 'start' => $periodStart, 'end' => $periodEnd]);
-
-                if (!$dup->fetch()) {
-                    $pdo->prepare("
-                        INSERT INTO student_class_payments
-                            (student_id, class_id, package_id, subscription_id, branch_id, level_id,
-                             billing_period_start, billing_period_end, fee_type, amount_due, amount_paid, payment_status, due_date)
-                        VALUES
-                            (:s, NULL, :pkg, :sub, :b, :l, :start, :end, 'MONTHLY', :amt, 0.00, 'UNPAID', :due)
-                    ")->execute([
-                        's' => $studentId, 'pkg' => $packageId, 'sub' => $subscriptionId,
-                        'b' => (int)$pkg['branch_id'], 'l' => (int)$pkg['level_id'],
-                        'start' => $periodStart, 'end' => $periodEnd,
-                        'amt' => (float)$pkg['monthly_price'], 'due' => $dueDate,
-                    ]);
-                    $createdTotal += (float)$pkg['monthly_price'];
-                    $createdCount++;
-                }
-                $feeBranchId = (int)$pkg['branch_id'];
-            } else {
-                $feeBranchId = null;
+                // A student may buy the same package (or level) more than once in
+                // the same month — each purchase is its own invoice/credit grant,
+                // so there is no dedupe check here.
+                $pdo->prepare("
+                    INSERT INTO student_class_payments
+                        (student_id, class_id, package_id, subscription_id, level_id,
+                         billing_period_start, billing_period_end, fee_type, amount_due, amount_paid, payment_status, due_date)
+                    VALUES
+                        (:s, NULL, :pkg, :sub, :l, :start, :end, 'MONTHLY', :amt, 0.00, 'UNPAID', :due)
+                ")->execute([
+                    's' => $studentId, 'pkg' => $packageId, 'sub' => $subscriptionId,
+                    'l' => (int)$pkg['level_id'],
+                    'start' => $periodStart, 'end' => $periodEnd,
+                    'amt' => (float)$pkg['monthly_price'], 'due' => $dueDate,
+                ]);
+                $createdTotal += (float)$pkg['monthly_price'];
+                $createdCount++;
             }
 
             // 2) One-time fee invoices.
             if (!empty($feeIds)) {
-                $feeRow = $pdo->prepare("SELECT name, amount FROM fee_catalog WHERE id = :id AND status = 'ACTIVE' LIMIT 1");
+                $feeRow = $pdo->prepare("SELECT id, name, amount FROM fee_catalog WHERE id = :id AND status = 'ACTIVE' LIMIT 1");
                 $insFee = $pdo->prepare("
                     INSERT INTO student_class_payments
-                        (student_id, class_id, package_id, branch_id, level_id, item_label,
+                        (student_id, class_id, package_id, level_id, item_label, fee_catalog_id,
                          billing_period_start, billing_period_end, fee_type, amount_due, amount_paid, payment_status, due_date)
                     VALUES
-                        (:s, NULL, NULL, :b, NULL, :label, :start, :end, 'ONE_TIME', :amt, 0.00, 'UNPAID', :due)
+                        (:s, NULL, NULL, NULL, :label, :fee_id, :start, :end, 'ONE_TIME', :amt, 0.00, 'UNPAID', :due)
                 ");
                 foreach ($feeIds as $fid) {
                     $feeRow->execute(['id' => $fid]);
@@ -117,7 +107,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         continue;
                     }
                     $insFee->execute([
-                        's' => $studentId, 'b' => $feeBranchId, 'label' => $fee['name'],
+                        's' => $studentId, 'label' => $fee['name'], 'fee_id' => $fee['id'],
                         'start' => $periodStart, 'end' => $periodEnd,
                         'amt' => (float)$fee['amount'], 'due' => $dueDate,
                     ]);
@@ -156,13 +146,12 @@ $students = $pdo->query("
 
 $packages = $pdo->query("
     SELECT pk.id, pk.label, pk.class_count, pk.monthly_price,
-           b.branch_name, l.name AS level_name, p.name AS programme_name
+           l.name AS level_name, p.name AS programme_name
     FROM packages pk
-    INNER JOIN branches   b ON pk.branch_id = b.id
     INNER JOIN levels     l ON pk.level_id  = l.id
     INNER JOIN programmes p ON l.programme_id = p.id
     WHERE pk.status = 'ACTIVE'
-    ORDER BY b.branch_name, p.name, l.sort_order, l.name, pk.class_count
+    ORDER BY p.name, l.sort_order, l.name, pk.class_count
 ")->fetchAll();
 
 $fees = $pdo->query("SELECT * FROM fee_catalog WHERE status = 'ACTIVE' ORDER BY category, name")->fetchAll();
@@ -223,7 +212,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php
                     $currentGroup = null;
                     foreach ($packages as $pk):
-                        $group = $pk['branch_name'] . ' · ' . $pk['programme_name'] . ' · ' . $pk['level_name'];
+                        $group = $pk['programme_name'] . ' · ' . $pk['level_name'];
                         if ($group !== $currentGroup):
                             if ($currentGroup !== null) echo '</optgroup>';
                             $currentGroup = $group;

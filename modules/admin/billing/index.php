@@ -16,7 +16,19 @@ $pdo = $db->connect();
 
 ensure_payment_proofs_table($pdo);
 ensure_package_billing_columns($pdo); // DDL — package invoice columns on student_class_payments
+ensure_deposits_schema($pdo);         // DDL — student_deposits
 $pendingProofs = (int)$pdo->query("SELECT COUNT(*) FROM payment_proofs WHERE status = 'PENDING'")->fetchColumn();
+
+// Deposits currently held (not yet returned) — surfaced as a stat card plus
+// the entry point into return-deposit.php.
+$depositStmt = $pdo->query("
+    SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total
+    FROM student_deposits
+    WHERE status = 'HELD'
+");
+$depositAgg    = $depositStmt->fetch();
+$depositsHeld  = (int)$depositAgg['n'];
+$depositsTotal = (float)$depositAgg['total'];
 
 // Un-billed credit debt: negative credits (classes attended beyond paid credits)
 // not yet turned into an invoice. Distinct from invoiced "Outstanding" below; we
@@ -55,11 +67,14 @@ $classList = $pdo->query("
 ")->fetchAll();
 
 // ── Shared FROM/JOIN/WHERE, reused by the aggregate summary and the page query ─
+// student_deposits is 1:1 with a payment line (uniq_sd_payment), so this LEFT
+// JOIN can't fan out rows or skew the aggregate SUMs below.
 $fromSql = "
     FROM student_class_payments scp
     INNER JOIN students s   ON scp.student_id = s.id
     INNER JOIN users u      ON s.user_id      = u.id
     " . billing_item_joins() . "
+    LEFT JOIN student_deposits sd ON sd.student_class_payment_id = scp.id
     WHERE 1 = 1
 ";
 
@@ -83,6 +98,8 @@ if ($status === 'OVERDUE') {
     // placeholders can't repeat with EMULATE_PREPARES=false.
     $fromSql .= " AND scp.due_date < :where_today AND scp.payment_status IN ('UNPAID','PARTIAL') ";
     $params['where_today'] = $today;
+} elseif ($status === 'OUTSTANDING') {
+    $fromSql .= " AND scp.payment_status IN ('UNPAID','PARTIAL') ";
 } elseif ($status !== '') {
     $fromSql .= " AND scp.payment_status = :status ";
     $params['status'] = $status;
@@ -147,6 +164,9 @@ $listStmt = $pdo->prepare("
         scp.item_label,
         s.student_code,
         u.full_name AS student_name,
+        sd.status AS deposit_status,
+        sd.returned_amount AS deposit_returned_amount,
+        sd.returned_at AS deposit_returned_at,
         " . billing_item_columns() . "
     {$fromSql}
     ORDER BY scp.billing_period_start DESC, u.full_name ASC
@@ -154,6 +174,27 @@ $listStmt = $pdo->prepare("
 ");
 $listStmt->execute($params);
 $payments = $listStmt->fetchAll();
+
+// Top unpaid/partial invoices, biggest balance owed first — independent of the
+// table filters above, so it always reflects who actually owes the most.
+$topUnpaidLimit = 8;
+$topUnpaid = $pdo->query("
+    SELECT
+        scp.id,
+        (scp.amount_due - scp.amount_paid) AS balance,
+        scp.payment_status,
+        scp.due_date,
+        s.student_code,
+        u.full_name AS student_name,
+        " . billing_item_columns() . "
+    FROM student_class_payments scp
+    INNER JOIN students s ON scp.student_id = s.id
+    INNER JOIN users u    ON s.user_id      = u.id
+    " . billing_item_joins() . "
+    WHERE scp.payment_status IN ('UNPAID', 'PARTIAL')
+    ORDER BY balance DESC, scp.due_date IS NULL, scp.due_date ASC
+    LIMIT {$topUnpaidLimit}
+")->fetchAll();
 
 // friendly_period() and status_pill() now live in includes/functions.php,
 // shared with the student dashboard/payments pages.
@@ -188,7 +229,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div style="display:flex;gap:8px;flex-wrap:wrap;">
                 <a href="<?php echo BASE_URL; ?>/modules/admin/packages/credits.php" class="btn-dark">Review credits</a>
                 <?php if (can('create', 'module_billing')): ?>
-                <a href="generate-packages.php" class="primary-btn">Bill Packages</a>
+                <a href="sell-package.php" class="primary-btn">Record Package Sale</a>
                 <?php endif; ?>
             </div>
         </div>
@@ -239,11 +280,76 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
             </div>
             <?php endif; ?>
+            <div class="dashboard-card">
+                <h3>Deposits Held</h3>
+                <div class="number">RM<?php echo number_format($depositsTotal, 2); ?></div>
+                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
+                    <?php if ($depositsHeld > 0): ?>
+                        <a href="return-deposit.php"><?php echo $depositsHeld; ?> deposit<?php echo $depositsHeld === 1 ? '' : 's'; ?> · return →</a>
+                    <?php else: ?>
+                        none held
+                    <?php endif; ?>
+                </div>
+            </div>
         </div>
+
+        <?php if (!empty($topUnpaid)): ?>
+        <div class="content-card">
+            <div class="page-title-row" style="margin-bottom:14px;">
+                <div>
+                    <h2 style="margin:0 0 2px;">Unpaid — highest balance first</h2>
+                    <p class="muted-text" style="margin:0;">Who owes the most right now, across all periods.</p>
+                </div>
+                <a href="?status=OUTSTANDING" class="btn-link">View all outstanding →</a>
+            </div>
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                    <tr>
+                        <th>Student</th>
+                        <th>Billed Item</th>
+                        <th>Balance Owed</th>
+                        <th>Status</th>
+                        <th></th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <?php foreach ($topUnpaid as $u):
+                        $isOverdue = !empty($u['due_date']) && $u['due_date'] < $today && $u['payment_status'] !== 'PAID';
+                    ?>
+                        <tr style="<?php echo $isOverdue ? 'background:#fff8f8;' : ''; ?>">
+                            <td data-label="Student">
+                                <span style="font-weight:600;"><?php echo e($u['student_name']); ?></span><br>
+                                <small style="color:var(--text-muted);"><?php echo e($u['student_code']); ?></small>
+                            </td>
+                            <td data-label="Billed Item">
+                                <?php echo e(billing_item_label($u)); ?>
+                            </td>
+                            <td data-label="Balance Owed" style="white-space:nowrap;">
+                                <span style="font-weight:700;color:<?php echo $isOverdue ? 'var(--danger)' : 'inherit'; ?>;">
+                                    RM<?php echo number_format((float)$u['balance'], 2); ?>
+                                </span>
+                            </td>
+                            <td data-label="Status">
+                                <?php echo status_pill($u['payment_status']); ?>
+                                <?php if ($isOverdue): ?>
+                                    <br><span style="font-size:11px;color:var(--danger);font-weight:600;">Overdue</span>
+                                <?php endif; ?>
+                            </td>
+                            <td data-label="" class="no-wrap">
+                                <a href="view.php?id=<?php echo e($u['id']); ?>">View</a>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <?php endif; ?>
 
         <div class="content-card">
             <!-- Header row -->
-            <div class="page-title-row" style="margin-bottom:20px;">
+            <div class="page-title-row" style="margin-bottom:18px;">
                 <div>
                     <h2 style="margin:0 0 2px;">Class Payments</h2>
                     <p class="muted-text" style="margin:0;">
@@ -251,33 +357,45 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php echo $hasFilter ? 'matching current filters' : 'total'; ?>
                     </p>
                 </div>
-                <div style="display:flex;gap:20px;align-items:flex-end;flex-wrap:wrap;">
-                    <?php if (can('create', 'module_billing')): ?>
-                    <div style="display:flex;flex-direction:column;gap:6px;">
-                        <span style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Create invoice</span>
-                        <div style="display:flex;gap:8px;align-items:center;">
-                            <a href="generate-packages.php" class="primary-btn">+ Bill Packages</a>
-                            <a href="first-invoice.php" class="btn-dark">Student Invoice</a>
-                            <a href="generate.php" class="btn-dark">Class Billing</a>
-                        </div>
+                <?php if (can('create', 'module_billing')): ?>
+                <div class="billing-cta">
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
+                        <a href="sell-package.php" class="primary-btn billing-cta-btn">+ Record Package Sale</a>
+                        <a href="return-deposit.php" class="btn-dark billing-cta-btn">Return Deposit</a>
                     </div>
-                    <?php endif; ?>
-                    <div style="display:flex;flex-direction:column;gap:6px;">
-                        <span style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Review &amp; history</span>
-                        <div style="display:flex;gap:8px;align-items:center;">
-                            <a href="proofs.php" class="btn-dark" style="position:relative;">
-                                Proof Submissions
-                                <?php if ($pendingProofs > 0): ?>
-                                    <span style="position:absolute;top:-6px;right:-6px;background:var(--danger);color:#fff;border-radius:10px;padding:1px 6px;font-size:11px;font-weight:700;line-height:1.4;">
-                                        <?php echo $pendingProofs; ?>
-                                    </span>
-                                <?php endif; ?>
-                            </a>
-                            <a href="transactions.php" class="btn-link">Transactions</a>
-                        </div>
-                    </div>
+                    <p class="billing-cta-hint">For payments collected in person — records the invoice, payment, and class credits in one step.</p>
                 </div>
+                <?php endif; ?>
             </div>
+
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px;">
+                <a href="proofs.php" class="btn-link" style="position:relative;">
+                    Proof Submissions
+                    <?php if ($pendingProofs > 0): ?>
+                        <span style="position:absolute;top:-6px;right:-14px;background:var(--danger);color:#fff;border-radius:10px;padding:1px 6px;font-size:11px;font-weight:700;line-height:1.4;">
+                            <?php echo $pendingProofs; ?>
+                        </span>
+                    <?php endif; ?>
+                </a>
+                <span class="muted-text">·</span>
+                <a href="transactions.php" class="btn-link">Transactions</a>
+            </div>
+
+            <?php if (can('create', 'module_billing')): ?>
+            <details class="form-section billing-advanced">
+                <summary>Advanced — create an unpaid invoice</summary>
+                <p class="muted-text" style="margin-top:-4px;">
+                    For payments not collected on the spot (e.g. bank transfer to be confirmed later, or a fee due
+                    on a future date). These create an invoice that stays <strong>unpaid</strong> until someone
+                    records the payment separately — most staff won't need this.
+                </p>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <a href="generate-packages.php" class="btn-dark">Bill Packages (unpaid)</a>
+                    <a href="first-invoice.php" class="btn-dark">Student Invoice</a>
+                    <a href="generate.php" class="btn-dark">Class Billing</a>
+                </div>
+            </details>
+            <?php endif; ?>
 
             <!-- Filters -->
             <details class="billing-filters"<?php echo $hasFilter ? ' open' : ''; ?> style="margin-bottom:12px;">
@@ -298,7 +416,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Status</label>
                         <select name="status" class="filter-input" style="height:40px;" id="status-filter">
                             <option value="">All status</option>
-                            <?php foreach (['UNPAID' => 'Unpaid', 'PARTIAL' => 'Partial', 'PAID' => 'Paid', 'WAIVED' => 'Waived', 'OVERDUE' => '⚠ Overdue'] as $val => $label): ?>
+                            <?php foreach (['OUTSTANDING' => 'Outstanding (unpaid + partial)', 'UNPAID' => 'Unpaid', 'PARTIAL' => 'Partial', 'PAID' => 'Paid', 'WAIVED' => 'Waived', 'OVERDUE' => '⚠ Overdue'] as $val => $label): ?>
                                 <option value="<?php echo $val; ?>" <?php echo $status === $val ? 'selected' : ''; ?>>
                                     <?php echo $label; ?>
                                 </option>
@@ -406,10 +524,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endif; ?>
 
                     <?php foreach ($payments as $p):
-                        $balance   = (float)$p['amount_due'] - (float)$p['amount_paid'];
-                        $isSettled = in_array($p['payment_status'], ['PAID', 'WAIVED']);
-                        $isOverdue = !$isSettled && !empty($p['due_date']) && $p['due_date'] < $today;
-                        $rowStyle  = $isOverdue ? 'background:#fff8f8;' : '';
+                        $balance       = (float)$p['amount_due'] - (float)$p['amount_paid'];
+                        $isSettled     = in_array($p['payment_status'], ['PAID', 'WAIVED']);
+                        $isOverdue     = !$isSettled && !empty($p['due_date']) && $p['due_date'] < $today;
+                        $rowStyle      = $isOverdue ? 'background:#fff8f8;' : '';
+                        $depositReturned = ($p['deposit_status'] ?? null) === 'RETURNED';
                     ?>
                         <tr style="<?php echo $rowStyle; ?>">
 
@@ -436,6 +555,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <?php if ($isSettled): ?>
                                     <span style="font-weight:600;color:var(--success);">RM<?php echo number_format((float)$p['amount_due'], 2); ?></span><br>
                                     <small style="color:var(--text-muted);"><?php echo $p['payment_status'] === 'WAIVED' ? 'Waived' : 'Paid in full'; ?></small>
+                                    <?php if ($depositReturned): ?>
+                                        <br><small style="color:var(--danger);font-weight:600;">
+                                            ↩ Returned RM<?php echo number_format((float)$p['deposit_returned_amount'], 2); ?>
+                                            <?php echo !empty($p['deposit_returned_at']) ? '· ' . e($p['deposit_returned_at']) : ''; ?>
+                                        </small>
+                                    <?php endif; ?>
                                 <?php else: ?>
                                     <span style="font-weight:700;color:<?php echo $isOverdue ? 'var(--danger)' : 'inherit'; ?>;">RM<?php echo number_format($balance, 2); ?></span><br>
                                     <small style="color:var(--text-muted);">
@@ -485,6 +610,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
         </div>
     </div><!-- /.page-content -->
+
+<style>
+.billing-cta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 320px; }
+.billing-cta-btn { font-size: 15px; padding: 12px 22px; }
+.billing-cta-hint { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-muted); text-align: right; }
+.billing-advanced { margin-bottom: 16px; }
+.billing-advanced > summary { font-size: 13px; font-family: inherit; font-weight: 600; color: var(--text-muted); padding: 10px 0; }
+.billing-advanced[open] > summary { color: var(--text-body); }
+@media (max-width: 640px) {
+    .billing-cta { align-items: flex-start; max-width: none; }
+    .billing-cta-hint { text-align: left; }
+}
+</style>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
 

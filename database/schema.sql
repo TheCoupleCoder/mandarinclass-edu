@@ -289,9 +289,10 @@ CREATE TABLE IF NOT EXISTS levels (
     INDEX idx_levels_programme (programme_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Packages are GLOBAL — one shared price list applies at every branch, not
+-- set per branch. Mirrors includes/functions.php ensure_packages_schema().
 CREATE TABLE IF NOT EXISTS packages (
     id               INT AUTO_INCREMENT PRIMARY KEY,
-    branch_id        INT           NOT NULL,
     level_id         INT           NOT NULL,
     label            VARCHAR(120)  NOT NULL,
     class_count      INT           NOT NULL,
@@ -301,14 +302,82 @@ CREATE TABLE IF NOT EXISTS packages (
     status           ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
     created_at       TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
     updated_at       TIMESTAMP     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-    UNIQUE KEY uniq_branch_level_classcount (branch_id, level_id, class_count),
-    INDEX idx_packages_branch (branch_id),
+    UNIQUE KEY uniq_level_classcount (level_id, class_count),
     INDEX idx_packages_level (level_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 INSERT INTO feature_flags (flag_key, label, description, category, is_enabled) VALUES
   ('module_packages', 'Packages & Credits', 'Set up course packages by programme, level, credits, and price.', 'Admin Modules', 1)
 ON DUPLICATE KEY UPDATE is_enabled = VALUES(is_enabled);
+
+-- Upgrade path: an earlier build priced packages per branch — every branch
+-- had its own identically-priced row per (level, class_count). Collapse to
+-- the lowest id per group before dropping branch_id, repointing any
+-- historical ledger/subscription/payment rows that reference a duplicate
+-- first so past purchases still resolve to a package name. Mirrors
+-- database/migrations/2026-07-16_packages_credits_global.sql. Idempotent.
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'packages' AND COLUMN_NAME = 'branch_id');
+
+SET @sql := IF(@has_col > 0,
+    'CREATE TEMPORARY TABLE _pkg_keep AS
+     SELECT level_id, class_count, MIN(id) AS keep_id
+     FROM packages
+     GROUP BY level_id, class_count',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_cl := (SELECT COUNT(*) FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'credit_ledger');
+SET @sql := IF(@has_col > 0 AND @has_cl > 0,
+    'UPDATE credit_ledger cl
+     INNER JOIN packages p ON cl.package_id = p.id
+     INNER JOIN _pkg_keep k ON k.level_id = p.level_id AND k.class_count = p.class_count
+     SET cl.package_id = k.keep_id
+     WHERE p.id <> k.keep_id',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_ss := (SELECT COUNT(*) FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_subscriptions');
+SET @sql := IF(@has_col > 0 AND @has_ss > 0,
+    'UPDATE student_subscriptions ss
+     INNER JOIN packages p ON ss.package_id = p.id
+     INNER JOIN _pkg_keep k ON k.level_id = p.level_id AND k.class_count = p.class_count
+     SET ss.package_id = k.keep_id
+     WHERE p.id <> k.keep_id',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_scp_pkg := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND COLUMN_NAME = 'package_id');
+SET @sql := IF(@has_col > 0 AND @has_scp_pkg > 0,
+    'UPDATE student_class_payments scp
+     INNER JOIN packages p ON scp.package_id = p.id
+     INNER JOIN _pkg_keep k ON k.level_id = p.level_id AND k.class_count = p.class_count
+     SET scp.package_id = k.keep_id
+     WHERE p.id <> k.keep_id',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql := IF(@has_col > 0,
+    'DELETE p FROM packages p
+     INNER JOIN _pkg_keep k ON k.level_id = p.level_id AND k.class_count = p.class_count
+     WHERE p.id <> k.keep_id',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql := IF(@has_col > 0, 'DROP TEMPORARY TABLE _pkg_keep', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql := IF(@has_col > 0,
+    'ALTER TABLE packages
+        DROP INDEX uniq_branch_level_classcount,
+        DROP INDEX idx_packages_branch,
+        DROP COLUMN branch_id,
+        ADD UNIQUE KEY uniq_level_classcount (level_id, class_count)',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 
 -- =============================================================================
@@ -343,9 +412,8 @@ JOIN (
 ) x
 WHERE p.name = 'Odonata';
 
-INSERT IGNORE INTO packages (branch_id, level_id, label, class_count, price_per_class, monthly_price, requires_deposit)
-SELECT br.id,
-       l.id,
+INSERT IGNORE INTO packages (level_id, label, class_count, price_per_class, monthly_price, requires_deposit)
+SELECT l.id,
        CONCAT(d.class_count, ' classes / month'),
        d.class_count,
        d.price_per_class,
@@ -372,8 +440,7 @@ FROM (
     UNION ALL SELECT 'Odonata', '500 - 800 words & above', 10, 50.00, 0
 ) d
 JOIN programmes p  ON p.name = d.prog
-JOIN levels     l  ON l.programme_id = p.id AND l.name = d.lvl
-JOIN branches   br ON br.status = 'ACTIVE';
+JOIN levels     l  ON l.programme_id = p.id AND l.name = d.lvl;
 
 
 -- =============================================================================
@@ -382,10 +449,12 @@ JOIN branches   br ON br.status = 'ACTIVE';
 -- Depends on: Section 8 (packages), legacy `classes` table (Section 1)
 -- =============================================================================
 
+-- A student's balance for a level is SUM(delta) — GLOBAL, not per branch:
+-- credits earned at any branch spend at any branch. Mirrors
+-- includes/functions.php ensure_credits_schema().
 CREATE TABLE IF NOT EXISTS credit_ledger (
     id          INT AUTO_INCREMENT PRIMARY KEY,
     student_id  INT          NOT NULL,
-    branch_id   INT          NOT NULL,
     level_id    INT          NOT NULL,
     delta       INT          NOT NULL,
     reason      ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND') NOT NULL DEFAULT 'ADJUSTMENT',
@@ -395,7 +464,7 @@ CREATE TABLE IF NOT EXISTS credit_ledger (
     note        VARCHAR(255) NOT NULL DEFAULT '',
     created_by  INT          NULL,
     created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_cl_balance (student_id, branch_id, level_id),
+    INDEX idx_cl_balance (student_id, level_id),
     INDEX idx_cl_student (student_id),
     INDEX idx_cl_source  (source_type, source_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
@@ -404,7 +473,6 @@ CREATE TABLE IF NOT EXISTS student_subscriptions (
     id          INT AUTO_INCREMENT PRIMARY KEY,
     student_id  INT          NOT NULL,
     package_id  INT          NOT NULL,
-    branch_id   INT          NOT NULL,
     level_id    INT          NOT NULL,
     period      CHAR(7)      NOT NULL,
     status      ENUM('ACTIVE','CANCELLED') NOT NULL DEFAULT 'ACTIVE',
@@ -412,14 +480,85 @@ CREATE TABLE IF NOT EXISTS student_subscriptions (
     created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
     UNIQUE KEY uniq_student_level_period (student_id, level_id, period),
     INDEX idx_subs_student (student_id),
-    INDEX idx_subs_branch  (branch_id),
     INDEX idx_subs_package (package_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- Upgrade path: credit_ledger / student_subscriptions used to be scoped per
+-- branch. Drop branch_id from both — the SUM(delta) balance query
+-- automatically merges what were previously separate per-branch totals for
+-- the same (student, level), since every historical ledger row is
+-- preserved, just no longer partitioned by branch. Idempotent.
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'credit_ledger' AND COLUMN_NAME = 'branch_id');
+SET @sql := IF(@has_col > 0,
+    'ALTER TABLE credit_ledger
+        DROP INDEX idx_cl_balance,
+        DROP COLUMN branch_id,
+        ADD INDEX idx_cl_balance (student_id, level_id)',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_subscriptions' AND COLUMN_NAME = 'branch_id');
+SET @sql := IF(@has_col > 0,
+    'ALTER TABLE student_subscriptions DROP INDEX idx_subs_branch, DROP COLUMN branch_id',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- classes.level_id briefly existed here for Phase 4 credit deduction; credits
+-- are now deducted from each STUDENT's own assigned level instead (see
+-- student_levels / student_current_level() below) — drop it if still present.
 SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'level_id');
-SET @sql := IF(@has_col = 0,
-    'ALTER TABLE classes ADD COLUMN level_id INT NULL AFTER branch_id, ADD INDEX idx_classes_level (level_id)',
+SET @sql := IF(@has_col > 0,
+    'ALTER TABLE classes DROP INDEX idx_classes_level, DROP COLUMN level_id',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- A student's assigned pedagogical level — GLOBAL, not per branch: the same
+-- level applies at every branch a student attends. One ACTIVE row per
+-- student; promoting ends the old row and inserts a new one, so this table
+-- doubles as a promotion history. Mirrors includes/functions.php
+-- ensure_student_levels_schema().
+CREATE TABLE IF NOT EXISTS student_levels (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    student_id  INT          NOT NULL,
+    level_id    INT          NOT NULL,
+    status      ENUM('ACTIVE','ENDED') NOT NULL DEFAULT 'ACTIVE',
+    started_at  DATE         NOT NULL,
+    ended_at    DATE         NULL,
+    note        VARCHAR(255) NOT NULL DEFAULT '',
+    created_by  INT          NULL,
+    created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_sl_student (student_id),
+    INDEX idx_sl_active  (student_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- Upgrade path: an earlier build had student_levels scoped per (student,
+-- branch). Collapse to one ACTIVE row per student (keep the most recently
+-- started) before dropping branch_id, so no student is left with two
+-- "current" levels.
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_levels' AND COLUMN_NAME = 'branch_id');
+SET @sql := IF(@has_col > 0,
+    'UPDATE student_levels sl
+     INNER JOIN (
+         SELECT student_id, MAX(id) AS keep_id
+         FROM student_levels
+         WHERE status = \'ACTIVE\'
+         GROUP BY student_id
+     ) keep ON sl.student_id = keep.student_id
+     SET sl.status = \'ENDED\', sl.ended_at = CURDATE()
+     WHERE sl.status = \'ACTIVE\' AND sl.id <> keep.keep_id',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @sql := IF(@has_col > 0,
+    'ALTER TABLE student_levels
+        DROP INDEX idx_sl_branch,
+        DROP INDEX idx_sl_active,
+        DROP COLUMN branch_id,
+        ADD INDEX idx_sl_active (student_id, status)',
     'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
@@ -436,8 +575,7 @@ SET @sql := IF(@has_col = 0,
     'ALTER TABLE student_class_payments
         ADD COLUMN package_id      INT NULL AFTER class_id,
         ADD COLUMN subscription_id INT NULL AFTER package_id,
-        ADD COLUMN branch_id       INT NULL AFTER subscription_id,
-        ADD COLUMN level_id        INT NULL AFTER branch_id,
+        ADD COLUMN level_id        INT NULL AFTER subscription_id,
         ADD INDEX idx_scp_package (package_id),
         ADD INDEX idx_scp_level (level_id)',
     'SELECT 1');
@@ -447,6 +585,17 @@ SET @class_nullable := (SELECT IS_NULLABLE FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND COLUMN_NAME = 'class_id');
 SET @sql := IF(@class_nullable = 'NO',
     'ALTER TABLE student_class_payments MODIFY class_id INT NULL',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+-- Upgrade path: package invoices used to stamp a branch_id (denormalized
+-- from the package, which was branch-scoped at the time). Packages are
+-- global now, so drop it — the class's own branch_id (for legacy
+-- class-billed rows) is still available via billing_item_joins(). Idempotent.
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND COLUMN_NAME = 'branch_id');
+SET @sql := IF(@has_col > 0,
+    'ALTER TABLE student_class_payments DROP COLUMN branch_id',
     'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
@@ -737,11 +886,15 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 -- Mirrors: database/migrations/2026-07-10_flexible_classes.sql
 -- Depends on: legacy `classes` / `class_sessions` / `attendance` tables (Section 1)
 --
--- classes.teacher_id / classes.level_id are left in place (existing joins keep
--- working) but stop being authoritative — see includes/functions.php
--- ensure_flexible_classes_schema()-equivalent helpers (ensure_class_session_
--- teacher_assignments_table(), ensure_class_session_bookings_table(),
--- ensure_attendance_flex_columns()).
+-- classes.level_id was dropped (Section 10) — a class no longer carries one
+-- fixed level, credits deduct from each student's own assigned level instead.
+-- classes.teacher_id is kept as the class's "default teacher" (shown/settable
+-- in the class create/edit/view screens), but it's not authoritative for who
+-- may take attendance — any teacher assigned to the class's branch still can,
+-- and per-occurrence actual-taught-by is tracked separately and takes
+-- precedence — see includes/functions.php ensure_class_session_teacher_
+-- assignments_table(), ensure_class_session_bookings_table(),
+-- ensure_attendance_flex_columns().
 -- =============================================================================
 
 CREATE TABLE IF NOT EXISTS class_session_teacher_assignments (
@@ -754,6 +907,22 @@ CREATE TABLE IF NOT EXISTS class_session_teacher_assignments (
     UNIQUE KEY uniq_session_teacher_date (class_session_id, session_date),
     INDEX idx_csta_teacher (teacher_id),
     INDEX idx_csta_date (session_date)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- class_session_teacher_assignments only ever holds the CURRENT assignment
+-- (upserted on takeover, deleted on release) — this table is the durable,
+-- append-only teaching history for reporting (e.g. hours taught per teacher).
+CREATE TABLE IF NOT EXISTS class_session_teacher_log (
+    id               INT AUTO_INCREMENT PRIMARY KEY,
+    class_session_id INT      NOT NULL,
+    session_date     DATE     NOT NULL,
+    teacher_id       INT      NOT NULL,
+    action           ENUM('ASSIGNED','RELEASED') NOT NULL,
+    created_by       INT      NULL,
+    created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX idx_cstl_teacher (teacher_id),
+    INDEX idx_cstl_session (class_session_id, session_date),
+    INDEX idx_cstl_date (session_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS class_session_bookings (
@@ -789,6 +958,49 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 -- restoring a schema onto an already-provisioned role_permissions table.
 UPDATE role_permissions SET can_create = 1
     WHERE role = 'STUDENT' AND module_key = 'module_classes';
+
+
+-- =============================================================================
+-- SECTION 19 — Refundable deposit tracker
+-- Mirrors: database/migrations/2026-07-17_student_deposits.sql
+-- Depends on: Section 12 (fee_catalog), Section 11 (student_class_payments)
+--
+-- A deposit is charged as an ordinary ONE_TIME student_class_payments line
+-- (fee_catalog_id pointing at a DEPOSIT-category fee). Once that line is
+-- fully paid, includes/functions.php deposit_charge() records it here as
+-- HELD; deposit_return() flips it to RETURNED. Two entry points feed this:
+-- Record Package Sale (pays instantly) and New Student Invoice's existing
+-- deposit fee (paid later via Record Payment or a proof approval).
+-- =============================================================================
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND COLUMN_NAME = 'fee_catalog_id');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE student_class_payments
+        ADD COLUMN fee_catalog_id INT NULL AFTER item_label,
+        ADD INDEX idx_scp_fee_catalog (fee_catalog_id)',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+CREATE TABLE IF NOT EXISTS student_deposits (
+    id                        INT AUTO_INCREMENT PRIMARY KEY,
+    student_id                INT           NOT NULL,
+    student_class_payment_id  INT           NULL,
+    amount                    DECIMAL(10,2) NOT NULL,
+    status                    ENUM('HELD','RETURNED') NOT NULL DEFAULT 'HELD',
+    collected_at              DATE          NOT NULL,
+    returned_at               DATE          NULL,
+    returned_amount           DECIMAL(10,2) NULL,
+    returned_method           VARCHAR(30)   NULL,
+    note                      VARCHAR(255)  NOT NULL DEFAULT '',
+    created_by                INT           NULL,
+    returned_by               INT           NULL,
+    created_at                TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+    updated_at                TIMESTAMP     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_sd_payment (student_class_payment_id),
+    INDEX idx_sd_student (student_id),
+    INDEX idx_sd_status  (status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
 SET FOREIGN_KEY_CHECKS = 1;

@@ -34,7 +34,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Please choose a valid billing month.';
     } else {
         $pkgStmt = $pdo->prepare("
-            SELECT pk.id, pk.branch_id, pk.level_id, pk.monthly_price, pk.class_count, pk.label
+            SELECT pk.id, pk.level_id, pk.monthly_price, pk.class_count, pk.label
             FROM packages pk
             WHERE pk.id = :id AND pk.status = 'ACTIVE'
             LIMIT 1
@@ -54,17 +54,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // Upsert the subscription (one package per level per month).
                 $pdo->prepare("
                     INSERT INTO student_subscriptions
-                        (student_id, package_id, branch_id, level_id, period, created_by)
+                        (student_id, package_id, level_id, period, created_by)
                     VALUES
-                        (:s, :p, :b, :l, :period, :by)
+                        (:s, :p, :l, :period, :by)
                     ON DUPLICATE KEY UPDATE
                         package_id = VALUES(package_id),
-                        branch_id  = VALUES(branch_id),
                         status     = 'ACTIVE'
                 ")->execute([
                     's'      => $studentId,
                     'p'      => $packageId,
-                    'b'      => (int)$pkg['branch_id'],
                     'l'      => (int)$pkg['level_id'],
                     'period' => $period,
                     'by'     => $_SESSION['user_id'] ?? null,
@@ -78,56 +76,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $subStmt->execute(['s' => $studentId, 'l' => (int)$pkg['level_id'], 'period' => $period]);
                 $subscriptionId = (int)$subStmt->fetchColumn();
 
-                // Skip if a package invoice for this student/level/month already exists.
-                $dupStmt = $pdo->prepare("
-                    SELECT id FROM student_class_payments
-                    WHERE student_id = :s
-                      AND level_id = :l
-                      AND billing_period_start = :start
-                      AND billing_period_end   = :end
-                      AND package_id IS NOT NULL
-                    LIMIT 1
-                ");
-                $dupStmt->execute([
-                    's' => $studentId, 'l' => (int)$pkg['level_id'],
-                    'start' => $periodStart, 'end' => $periodEnd,
+                // A student may buy the same package (or level) more than once in
+                // the same month — each purchase is its own invoice/credit grant,
+                // so there is no dedupe check here.
+                $pdo->prepare("
+                    INSERT INTO student_class_payments (
+                        student_id, class_id, package_id, subscription_id, level_id,
+                        billing_period_start, billing_period_end,
+                        fee_type, amount_due, amount_paid, payment_status, due_date
+                    ) VALUES (
+                        :student_id, NULL, :package_id, :subscription_id, :level_id,
+                        :start, :end,
+                        'MONTHLY', :amount_due, 0.00, 'UNPAID', :due_date
+                    )
+                ")->execute([
+                    'student_id'      => $studentId,
+                    'package_id'      => $packageId,
+                    'subscription_id' => $subscriptionId,
+                    'level_id'        => (int)$pkg['level_id'],
+                    'start'           => $periodStart,
+                    'end'             => $periodEnd,
+                    'amount_due'      => (float)$pkg['monthly_price'],
+                    'due_date'        => $dueDate,
                 ]);
+                $newId = (int)$pdo->lastInsertId();
+                $pdo->commit();
 
-                if ($dupStmt->fetch()) {
-                    $pdo->commit();
-                    $error = 'This student already has a package invoice for that level and month.';
-                } else {
-                    $pdo->prepare("
-                        INSERT INTO student_class_payments (
-                            student_id, class_id, package_id, subscription_id, branch_id, level_id,
-                            billing_period_start, billing_period_end,
-                            fee_type, amount_due, amount_paid, payment_status, due_date
-                        ) VALUES (
-                            :student_id, NULL, :package_id, :subscription_id, :branch_id, :level_id,
-                            :start, :end,
-                            'MONTHLY', :amount_due, 0.00, 'UNPAID', :due_date
-                        )
-                    ")->execute([
-                        'student_id'      => $studentId,
-                        'package_id'      => $packageId,
-                        'subscription_id' => $subscriptionId,
-                        'branch_id'       => (int)$pkg['branch_id'],
-                        'level_id'        => (int)$pkg['level_id'],
-                        'start'           => $periodStart,
-                        'end'             => $periodEnd,
-                        'amount_due'      => (float)$pkg['monthly_price'],
-                        'due_date'        => $dueDate,
-                    ]);
-                    $newId = (int)$pdo->lastInsertId();
-                    $pdo->commit();
+                audit_log('GENERATE_PACKAGE_INVOICE', 'BILLING',
+                    'Billed package "' . $pkg['label'] . '" (RM' . number_format((float)$pkg['monthly_price'], 2)
+                    . ', ' . (int)$pkg['class_count'] . ' credits) to student ID ' . $studentId . ' for ' . $period);
 
-                    audit_log('GENERATE_PACKAGE_INVOICE', 'BILLING',
-                        'Billed package "' . $pkg['label'] . '" (RM' . number_format((float)$pkg['monthly_price'], 2)
-                        . ', ' . (int)$pkg['class_count'] . ' credits) to student ID ' . $studentId . ' for ' . $period);
-
-                    $success = 'Invoice created (RM' . number_format((float)$pkg['monthly_price'], 2)
-                        . '). ' . (int)$pkg['class_count'] . ' credits will be granted when it is paid in full.';
-                }
+                $success = 'Invoice created (RM' . number_format((float)$pkg['monthly_price'], 2)
+                    . '). ' . (int)$pkg['class_count'] . ' credits will be granted when it is paid in full.';
             } catch (PDOException $e) {
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
@@ -148,13 +128,12 @@ $students = $pdo->query("
 
 $packages = $pdo->query("
     SELECT pk.id, pk.label, pk.class_count, pk.monthly_price,
-           b.branch_name, l.name AS level_name, p.name AS programme_name
+           l.name AS level_name, p.name AS programme_name
     FROM packages pk
-    INNER JOIN branches   b ON pk.branch_id = b.id
     INNER JOIN levels     l ON pk.level_id  = l.id
     INNER JOIN programmes p ON l.programme_id = p.id
     WHERE pk.status = 'ACTIVE'
-    ORDER BY b.branch_name, p.name, l.sort_order, l.name, pk.class_count
+    ORDER BY p.name, l.sort_order, l.name, pk.class_count
 ")->fetchAll();
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
@@ -215,7 +194,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php
                     $currentGroup = null;
                     foreach ($packages as $pk):
-                        $group = $pk['branch_name'] . ' · ' . $pk['programme_name'] . ' · ' . $pk['level_name'];
+                        $group = $pk['programme_name'] . ' · ' . $pk['level_name'];
                         if ($group !== $currentGroup):
                             if ($currentGroup !== null) echo '</optgroup>';
                             $currentGroup = $group;

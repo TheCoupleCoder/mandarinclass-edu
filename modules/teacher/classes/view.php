@@ -15,8 +15,6 @@ $db = new Database();
 $pdo = $db->connect();
 
 ensure_online_class_columns($pdo); // DDL — outside any transaction
-ensure_packages_schema($pdo);      // DDL — levels/programmes for the Level display
-ensure_credits_schema($pdo);       // DDL — classes.level_id column
 
 $teacherStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :user_id LIMIT 1");
 $teacherStmt->execute(['user_id' => $_SESSION['user_id']]);
@@ -32,12 +30,11 @@ $classId = (int)($_GET['id'] ?? 0);
 
 // Verify this class belongs to the teacher
 $classStmt = $pdo->prepare("
-    SELECT c.*, b.branch_name, b.branch_code,
-           lv.name AS level_name, pr.name AS programme_name
+    SELECT c.*, b.branch_name, b.branch_code, u.full_name AS default_teacher_name
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
-    LEFT  JOIN levels lv    ON c.level_id = lv.id
-    LEFT  JOIN programmes pr ON lv.programme_id = pr.id
+    LEFT  JOIN teachers dt ON c.teacher_id = dt.id
+    LEFT  JOIN users u ON dt.user_id = u.id
     WHERE c.id = :id AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
     LIMIT 1
 ");
@@ -109,10 +106,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
             <div class="info-grid">
                 <div>
-                    <p><strong>Level (credits):</strong>
-                        <?php echo !empty($class['level_name'])
-                            ? e($class['programme_name'] . ' · ' . $class['level_name'])
-                            : '<span class="muted-text">Not set — attendance won\'t use credits</span>'; ?>
+                    <p><strong>Default Teacher:</strong>
+                        <?php echo !empty($class['default_teacher_name'])
+                            ? e($class['default_teacher_name'])
+                            : '<span class="muted-text">Not set</span>'; ?>
                     </p>
                     <p><strong>Fee Type:</strong> <?php echo e(fee_type_label($class['fee_type'])); ?></p>
                     <p><strong>Fee Amount:</strong> RM<?php echo number_format((float)$class['fee_amount'], 2); ?></p>
@@ -123,6 +120,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <p><strong>Total Sessions:</strong> <?php echo count($sessions); ?></p>
                 </div>
             </div>
+            <p class="muted-text" style="margin-top:6px;">
+                Any teacher assigned to this branch can still take over — or the default teacher can release — a
+                specific session from the attendance screen, per date.
+            </p>
         </div>
 
         <div class="content-card">

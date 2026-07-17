@@ -10,9 +10,12 @@
  *   $classActive       bool
  * Optional (shows a credit balance badge next to each name when the student has
  * an entry — level belongs to the student, not the class, so not every row has one):
- *   $creditByStudent   array  student_id => balance, for that student's own resolved level
- *   $studentLevelName  array  student_id => level name, for the badge title
- * Used by attendance/take.php and attendance/view.php. Outputs its own CSS + JS.
+ *   $creditByStudent   array  student_id => balance, for that student's own assigned level
+ *   $studentLevelId    array  student_id => level id, for pre-selecting the level picker
+ *   $studentLevelName  array  student_id => level name, for the badge label
+ *   $levelOptions      array  every ACTIVE level (id, level_name, programme_name) — required
+ *                              whenever $canTakeAttendance, for the level-assign picker
+ * Used by attendance/view.php. Outputs its own CSS + JS.
  */
 ?>
 <style>
@@ -36,6 +39,16 @@
         color:#1c7a3d; background:#e3f5e8; padding:1px 7px; border-radius:999px; white-space:nowrap;
     }
     .reg-credit-badge.reg-credit-badge-zero { color:#b00020; background:#ffe4e4; }
+
+    .reg-level-badge {
+        display:inline-block; margin-top:3px; margin-left:5px; font-size:10px; font-weight:800;
+        color:#5b3aa0; background:#efe8fb; padding:1px 7px; border-radius:999px; white-space:nowrap;
+        border:none; cursor:pointer; font-family:inherit;
+    }
+    .reg-level-badge.reg-level-unset { color:#8a6d00; background:#fff3d6; }
+    .reg-level-badge.reg-level-readonly { cursor:default; }
+    .reg-level-sel { margin-top:3px; margin-left:5px; font-size:11px; font-weight:700;
+                     border-radius:6px; border:1px solid var(--border); padding:2px 4px; max-width:150px; }
 
     /* Students who have left the class or been deactivated: row is read-only (muted) with
        a small badge next to their name explaining why attendance can't be taken. */
@@ -163,6 +176,7 @@ foreach ($regDates as $rci => $rc) {
         <p class="muted-text" style="margin:0 0 10px;">
             Tap any cell to mark a student — it saves automatically. Choose <strong>·</strong> to clear a mark.
             Hover (or tap) the corner of a cell for <strong>×</strong> to remove that student from that date only.
+            Tap a student's level badge to assign or change their level — this doesn't move their existing credit balance between levels.
         </p>
     <?php elseif (!$classActive): ?>
         <p class="muted-text" style="margin:0 0 10px;">This class is inactive, so attendance is read-only.</p>
@@ -227,6 +241,28 @@ foreach ($regDates as $rci => $rc) {
                             <span class="reg-credit-badge<?php echo $regBal <= 0 ? ' reg-credit-badge-zero' : ''; ?>" title="Credit balance for <?php echo e($studentLevelName[$sid] ?? 'this student\'s level'); ?>">
                                 <?php echo $regBal; ?> credit<?php echo $regBal === 1 ? '' : 's'; ?>
                             </span>
+                        <?php endif; ?>
+                        <?php if ($canTakeAttendance): ?>
+                            <button type="button" class="reg-level-badge<?php echo isset($studentLevelName[$sid]) ? '' : ' reg-level-unset'; ?>"
+                                    data-student="<?php echo $sid; ?>" title="Tap to assign or change this student's level">
+                                <?php echo isset($studentLevelName[$sid]) ? e($studentLevelName[$sid]) : 'No level'; ?>
+                            </button>
+                            <select class="reg-level-sel" data-student="<?php echo $sid; ?>" hidden>
+                                <option value="">— Choose level —</option>
+                                <?php $regCurProg = null; foreach ($levelOptions as $lo):
+                                    if ($lo['programme_name'] !== $regCurProg):
+                                        if ($regCurProg !== null) echo '</optgroup>';
+                                        $regCurProg = $lo['programme_name'];
+                                        echo '<optgroup label="' . e($regCurProg) . '">';
+                                    endif;
+                                ?>
+                                    <option value="<?php echo (int)$lo['id']; ?>" <?php echo (isset($studentLevelId[$sid]) && $studentLevelId[$sid] === (int)$lo['id']) ? 'selected' : ''; ?>>
+                                        <?php echo e($lo['level_name']); ?>
+                                    </option>
+                                <?php endforeach; if ($regCurProg !== null) echo '</optgroup>'; ?>
+                            </select>
+                        <?php elseif (isset($studentLevelName[$sid])): ?>
+                            <span class="reg-level-badge reg-level-readonly"><?php echo e($studentLevelName[$sid]); ?></span>
                         <?php endif; ?>
                         <?php if ($stLockLabel !== ''): ?>
                             <span class="reg-lock-badge" title="This student has left or been deactivated, so attendance can't be taken until they rejoin."><?php echo e($stLockLabel); ?></span>
@@ -405,6 +441,63 @@ foreach ($regDates as $rci => $rc) {
                 .catch(function () {
                     btn.disabled = false;
                     showToast('Network error — could not remove student.');
+                });
+        });
+
+        // Level badge: tap to swap in the picker; picking a level saves immediately.
+        document.addEventListener('click', function (e) {
+            var badge = e.target.closest('.reg-level-badge:not(.reg-level-readonly)');
+            if (!badge) { return; }
+            var sel = badge.parentElement.querySelector('.reg-level-sel[data-student="' + badge.getAttribute('data-student') + '"]');
+            if (!sel) { return; }
+            badge.hidden = true;
+            sel.hidden = false;
+            sel.focus();
+        });
+
+        document.addEventListener('change', function (e) {
+            var sel = e.target;
+            if (!sel.classList || !sel.classList.contains('reg-level-sel')) { return; }
+            if (!sel.value) { return; }
+
+            var badge   = sel.parentElement.querySelector('.reg-level-badge[data-student="' + sel.getAttribute('data-student') + '"]');
+            var levelId = sel.value;
+
+            var body = new FormData();
+            body.append('csrf_token', CSRF);
+            body.append('class_session_id', sel.closest('table').getAttribute('data-session'));
+            body.append('student_id', sel.getAttribute('data-student'));
+            body.append('level_id', levelId);
+
+            sel.disabled = true;
+            fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/promote-level.php', {
+                method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
+            })
+                .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+                .then(function (d) {
+                    sel.disabled = false;
+                    sel.hidden = true;
+                    if (badge) { badge.hidden = false; }
+                    if (d && d.ok) {
+                        if (badge) {
+                            badge.textContent = d.level_name;
+                            badge.classList.remove('reg-level-unset');
+                        }
+                        var row   = sel.closest('tr');
+                        var cbadge = row ? row.querySelector('.reg-credit-badge') : null;
+                        if (cbadge && typeof d.credit_balance === 'number') {
+                            cbadge.textContent = d.credit_balance + ' credit' + (d.credit_balance === 1 ? '' : 's');
+                            cbadge.classList.toggle('reg-credit-badge-zero', d.credit_balance <= 0);
+                        }
+                    } else {
+                        showToast((d && d.error) ? d.error : 'Could not save level.');
+                    }
+                })
+                .catch(function () {
+                    sel.disabled = false;
+                    sel.hidden = true;
+                    if (badge) { badge.hidden = false; }
+                    showToast('Network error — level not saved.');
                 });
         });
 

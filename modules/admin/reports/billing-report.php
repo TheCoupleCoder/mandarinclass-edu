@@ -14,6 +14,9 @@ require_once __DIR__ . '/../../../config/database.php';
 $db = new Database();
 $pdo = $db->connect();
 
+ensure_package_billing_columns($pdo); // DDL — package/fee columns on student_class_payments, needed by billing_item_*()
+ensure_deposits_schema($pdo);         // DDL — student_deposits, for the "returned" indicator below
+
 $startDate = $_GET['start_date'] ?? date('Y-m-01');
 $endDate = $_GET['end_date'] ?? date('Y-m-t');
 $status = $_GET['status'] ?? '';
@@ -25,19 +28,28 @@ $branches = $pdo->query("
     ORDER BY branch_name
 ")->fetchAll();
 
+// LEFT JOINs (via billing_item_joins()) — an INNER JOIN on classes would silently
+// drop every package sale and one-time fee (registration/materials/deposit/exam),
+// since those invoices have class_id = NULL. Branch only ever comes from the
+// class (packages/fees are global — see billing_item_joins()'s own note), so a
+// branch filter naturally scopes to class-billed rows only; that's expected, not
+// a bug.
+// student_deposits is 1:1 with a payment line (uniq_sd_payment), so this LEFT
+// JOIN can't fan out rows or skew the Total Due/Paid sums below.
 $sql = "
-    SELECT 
+    SELECT
         scp.*,
         s.student_code,
         u.full_name AS student_name,
-        c.class_code,
-        c.class_name,
-        b.branch_name
+        sd.status AS deposit_status,
+        sd.returned_amount AS deposit_returned_amount,
+        sd.returned_at AS deposit_returned_at,
+        " . billing_item_columns() . "
     FROM student_class_payments scp
     INNER JOIN students s ON scp.student_id = s.id
     INNER JOIN users u ON s.user_id = u.id
-    INNER JOIN classes c ON scp.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
+    " . billing_item_joins() . "
+    LEFT JOIN student_deposits sd ON sd.student_class_payment_id = scp.id
     WHERE scp.billing_period_start <= :end_date
       AND scp.billing_period_end >= :start_date
 ";
@@ -155,7 +167,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <thead>
                     <tr>
                         <th>Student</th>
-                        <th>Class</th>
+                        <th>Billed Item</th>
                         <th>Branch</th>
                         <th>Period</th>
                         <th>Due</th>
@@ -172,17 +184,26 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endif; ?>
 
                     <?php foreach ($records as $record): ?>
-                        <?php $balance = (float)$record['amount_due'] - (float)$record['amount_paid']; ?>
+                        <?php
+                            $balance = (float)$record['amount_due'] - (float)$record['amount_paid'];
+                            if (!empty($record['package_id'])) {
+                                $itemType = 'Package';
+                            } elseif (!empty($record['class_code'])) {
+                                $itemType = 'Class';
+                            } else {
+                                $itemType = ($record['fee_category'] ?? '') === 'DEPOSIT' ? 'Deposit' : 'Fee';
+                            }
+                        ?>
                         <tr>
                             <td data-label="Student">
                                 <?php echo e($record['student_name']); ?><br>
                                 <small><?php echo e($record['student_code']); ?></small>
                             </td>
-                            <td data-label="Class">
-                                <?php echo e($record['class_name']); ?><br>
-                                <small><?php echo e($record['class_code']); ?></small>
+                            <td data-label="Billed Item">
+                                <?php echo e(billing_item_label($record)); ?>
+                                <br><small class="muted-text"><?php echo e($itemType); ?><?php echo !empty($record['class_code']) ? ' · ' . e($record['class_code']) : ''; ?></small>
                             </td>
-                            <td data-label="Branch"><?php echo e($record['branch_name']); ?></td>
+                            <td data-label="Branch"><?php echo e($record['branch_name'] ?: '—'); ?></td>
                             <td data-label="Period">
                                 <?php echo e($record['billing_period_start']); ?>
                                 to
@@ -191,7 +212,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Due">RM<?php echo number_format((float)$record['amount_due'], 2); ?></td>
                             <td data-label="Paid">RM<?php echo number_format((float)$record['amount_paid'], 2); ?></td>
                             <td data-label="Balance">RM<?php echo number_format($balance, 2); ?></td>
-                            <td data-label="Status"><?php echo e($record['payment_status']); ?></td>
+                            <td data-label="Status">
+                                <?php echo e($record['payment_status']); ?>
+                                <?php if (($record['deposit_status'] ?? null) === 'RETURNED'): ?>
+                                    <br><small style="color:var(--danger);font-weight:600;">
+                                        ↩ Returned RM<?php echo number_format((float)$record['deposit_returned_amount'], 2); ?>
+                                        <?php echo !empty($record['deposit_returned_at']) ? '· ' . e($record['deposit_returned_at']) : ''; ?>
+                                    </small>
+                                <?php endif; ?>
+                            </td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

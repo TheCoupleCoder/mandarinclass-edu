@@ -38,14 +38,6 @@ if (!$teacher) {
     redirect('modules/admin/teachers/index.php');
 }
 
-$hasClasses = $pdo->prepare("SELECT id FROM classes WHERE teacher_id = :id LIMIT 1");
-$hasClasses->execute(['id' => $id]);
-
-if ($hasClasses->fetch()) {
-    flash_set('error', 'Cannot delete "' . $teacher['full_name'] . '" — they are assigned to one or more classes. Unassign them from all classes first.');
-    redirect('modules/admin/teachers/index.php');
-}
-
 try {
     $pdo->beginTransaction();
     $pdo->prepare("DELETE FROM teacher_branches WHERE teacher_id = :id")->execute(['id' => $id]);

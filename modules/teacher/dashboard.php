@@ -134,6 +134,7 @@ $upcomingSessionsStmt = $pdo->prepare("
         c.id AS class_id,
         c.class_name,
         c.class_code,
+        c.branch_id,
         b.branch_name,
         COUNT(sc.student_id) AS student_count
     FROM class_sessions cs
@@ -150,6 +151,7 @@ $upcomingSessionsStmt = $pdo->prepare("
         c.id,
         c.class_name,
         c.class_code,
+        c.branch_id,
         b.branch_name
     ORDER BY
         FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
@@ -160,11 +162,25 @@ $upcomingSessionsStmt->execute();
 
 $upcomingSessions = $upcomingSessionsStmt->fetchAll();
 
+// Grouped by branch first, then by weekday within each branch — same layout
+// as the admin dashboard's "This Week's Classes" board.
 $weekDays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
-$sessionsByDay = array_fill_keys($weekDays, []);
+$weekByBranch = [];
 foreach ($upcomingSessions as $s) {
-    $sessionsByDay[$s['day_of_week']][] = $s;
+    $bid = (int)$s['branch_id'];
+    if (!isset($weekByBranch[$bid])) {
+        $weekByBranch[$bid] = [
+            'branch_name' => $s['branch_name'],
+            'days'        => array_fill_keys($weekDays, []),
+            'count'       => 0,
+        ];
+    }
+    if (isset($weekByBranch[$bid]['days'][$s['day_of_week']])) {
+        $weekByBranch[$bid]['days'][$s['day_of_week']][] = $s;
+        $weekByBranch[$bid]['count']++;
+    }
 }
+uasort($weekByBranch, fn($a, $b) => strcasecmp($a['branch_name'], $b['branch_name']));
 
 // Who's currently assigned to teach each occurrence this week — batched into one
 // query rather than per-row, keyed "class_session_id|date" (see set-teacher.php /
@@ -179,6 +195,71 @@ $sessionTeachers = get_session_teachers_for_range($pdo, $sessionIdsThisWeek, $we
 
 require_once __DIR__ . '/../../includes/sidebar.php';
 ?>
+
+<style>
+    /* "Take Over" needs to stand out from the plain Take Attendance / View / Release
+       text links next to it — it's the action a teacher is most likely scanning for
+       on an unassigned session, so it gets its own button, styled like .primary-btn
+       (soft vertical gradient + colored shadow) but in green instead of brand brown. */
+    .take-over-btn {
+        display:inline-flex; align-items:center; gap:6px;
+        background:linear-gradient(180deg, #37a373 0%, #1f7a52 100%);
+        color:#fff; border:none;
+        padding:10px 20px; border-radius:10px; font-weight:700; font-size:13px;
+        letter-spacing:.2px; cursor:pointer; white-space:nowrap;
+        box-shadow:0 3px 10px rgba(31,122,82,.32);
+        transition:all .18s ease;
+    }
+    .take-over-btn:hover {
+        background:linear-gradient(180deg, #2c8b63 0%, #14563a 100%);
+        transform:translateY(-1px);
+        box-shadow:0 5px 14px rgba(20,86,58,.4);
+    }
+    .take-over-btn:active { transform:translateY(0); box-shadow:0 2px 6px rgba(20,86,58,.35); }
+    .take-over-btn:disabled { opacity:.6; cursor:default; transform:none; box-shadow:none; }
+    .unassigned-flag {
+        display:inline-block; font-size:11px; font-weight:700; color:#9a6700;
+        background:#fdf0d8; padding:2px 8px; border-radius:999px; margin-bottom:6px;
+        text-transform:uppercase; letter-spacing:.3px;
+    }
+
+    /* Branch tabs for "My Weekly Sessions" — segmented pill control, one board shown at a time. */
+    .branch-tabs {
+        display: flex; gap: 4px; flex-wrap: wrap;
+        background: var(--card-bg, #fffaf5);
+        border: 1px solid var(--border-light, #e8ddd3);
+        border-radius: 14px;
+        padding: 5px;
+        margin-bottom: 18px;
+    }
+    .branch-tab {
+        display: inline-flex; align-items: center; gap: 8px;
+        background: transparent; border: none; border-radius: 10px;
+        padding: 9px 16px; cursor: pointer; white-space: nowrap;
+        font-family: 'Inter', Arial, sans-serif; font-size: 13.5px; font-weight: 600;
+        color: var(--text-muted, #6d584a);
+        transition: background .18s ease, color .18s ease, box-shadow .18s ease;
+    }
+    .branch-tab:hover { background: rgba(139, 69, 30, .08); color: var(--primary-dark, #6e3415); }
+    .branch-tab.active {
+        background: linear-gradient(180deg, #9c5226 0%, var(--primary-dark) 100%);
+        color: #fff;
+        box-shadow: 0 3px 10px rgba(139, 69, 30, .3);
+    }
+    .branch-tab-count {
+        font-family: 'Inter', Arial, sans-serif;
+        font-size: 11px; font-weight: 700; min-width: 20px; text-align: center;
+        background: rgba(139, 69, 30, .12); color: var(--primary-dark, #6e3415);
+        padding: 2px 8px; border-radius: 999px;
+    }
+    .branch-tab.active .branch-tab-count { background: rgba(255, 255, 255, .25); color: #fff; }
+    .branch-tab-panel { display: none; }
+    .branch-tab-panel.active { display: block; animation: branchTabFade .18s ease; }
+    @keyframes branchTabFade {
+        from { opacity: 0; transform: translateY(3px); }
+        to   { opacity: 1; transform: none; }
+    }
+</style>
 
 <main class="main-content">
     <div class="topbar">
@@ -293,7 +374,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                     <?php elseif ($occTeacher): ?>
                                         <small class="muted-text">Taken over by <?php echo e($occTeacher['full_name']); ?></small>
                                     <?php else: ?>
-                                        <button type="button" class="btn-link sessTakeOverBtn">Take Over</button>
+                                        <span class="unassigned-flag" style="display:block;width:fit-content;">Unassigned</span>
+                                        <button type="button" class="take-over-btn sessTakeOverBtn">Take Over</button>
                                     <?php endif; ?>
                                     <small class="control-status muted-text"></small>
                                 </span>
@@ -317,60 +399,90 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <?php if (empty($upcomingSessions)): ?>
                 <div class="kanban-empty">No active sessions assigned.</div>
             <?php else: ?>
-                <?php
-                $cardColors = ['#8b451e','#b36633','#c47253','#7a3a12','#a05228','#d4814a','#6e3415'];
-                $activeDays = array_filter($sessionsByDay, fn($s) => !empty($s));
-                ?>
-                <div class="kanban-board">
-                    <?php foreach ($activeDays as $day => $sessions): ?>
-                    <div class="kanban-col">
-                        <div class="kanban-col-header">
-                            <span class="kanban-col-title"><?php echo ucfirst(strtolower($day)); ?></span>
-                            <span class="kanban-col-count"><?php echo count($sessions); ?></span>
-                        </div>
+                <?php $cardColors = ['#8b451e','#b36633','#c47253','#7a3a12','#a05228','#d4814a','#6e3415']; ?>
 
-                        <?php foreach ($sessions as $s):
-                            $accentColor = $cardColors[$s['class_id'] % count($cardColors)];
-                            $occDate     = getSessionDateForSelectedWeek($today, $day);
-                            $occTeacher  = $sessionTeachers[$s['class_session_id'] . '|' . $occDate] ?? null;
-                            $isMine      = $occTeacher && $occTeacher['teacher_id'] === (int)$teacherId;
-                        ?>
-                        <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">
-                            <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
-                            <div class="kanban-card-code"><?php echo e($s['class_code']); ?></div>
-                            <div class="kanban-card-meta">
-                                <span style="color:<?php echo $accentColor; ?>;">&#9679;</span>
-                                <?php echo e($s['branch_name']); ?>
+                <div class="branch-tabs" role="tablist">
+                    <?php $branchTabIndex = 0; ?>
+                    <?php foreach ($weekByBranch as $branchData): ?>
+                    <button type="button" role="tab" class="branch-tab<?php echo $branchTabIndex === 0 ? ' active' : ''; ?>" data-branch-tab="<?php echo $branchTabIndex; ?>">
+                        <?php echo e($branchData['branch_name']); ?>
+                        <span class="branch-tab-count"><?php echo $branchData['count']; ?></span>
+                    </button>
+                    <?php $branchTabIndex++; ?>
+                    <?php endforeach; ?>
+                </div>
+
+                <div class="branch-tab-panels">
+                    <?php $branchTabIndex = 0; ?>
+                    <?php foreach ($weekByBranch as $branchData): ?>
+                    <div class="branch-tab-panel<?php echo $branchTabIndex === 0 ? ' active' : ''; ?>" data-branch-panel="<?php echo $branchTabIndex; ?>">
+                        <?php $activeDays = array_filter($branchData['days'], fn($s) => !empty($s)); ?>
+                        <div class="kanban-board">
+                            <?php foreach ($activeDays as $day => $sessions): ?>
+                            <div class="kanban-col">
+                                <div class="kanban-col-header">
+                                    <span class="kanban-col-title"><?php echo ucfirst(strtolower($day)); ?></span>
+                                    <span class="kanban-col-count"><?php echo count($sessions); ?></span>
+                                </div>
+
+                                <?php foreach ($sessions as $s):
+                                    $accentColor = $cardColors[$s['class_id'] % count($cardColors)];
+                                    $occDate     = getSessionDateForSelectedWeek($today, $day);
+                                    $occTeacher  = $sessionTeachers[$s['class_session_id'] . '|' . $occDate] ?? null;
+                                    $isMine      = $occTeacher && $occTeacher['teacher_id'] === (int)$teacherId;
+                                ?>
+                                <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">
+                                    <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
+                                    <div class="kanban-card-code"><?php echo e($s['class_code']); ?></div>
+                                    <div class="kanban-card-footer">
+                                        <span class="kanban-card-time">
+                                            <?php echo e(substr($s['start_time'], 0, 5)); ?> – <?php echo e(substr($s['end_time'], 0, 5)); ?>
+                                        </span>
+                                        <span class="kanban-card-students">
+                                            <?php echo e($s['student_count']); ?> student<?php echo (int)$s['student_count'] !== 1 ? 's' : ''; ?>
+                                        </span>
+                                    </div>
+                                    <div class="kanban-card-footer" style="border-top:1px dashed var(--border-light);margin-top:8px;padding-top:8px;">
+                                        <span class="session-teacher-control" data-session="<?php echo (int)$s['class_session_id']; ?>" data-date="<?php echo e($occDate); ?>">
+                                            <?php if ($isMine): ?>
+                                                <span class="pill pill-success">You're teaching <?php echo e(date('j M', strtotime($occDate))); ?></span>
+                                                <button type="button" class="btn-link action-danger sessReleaseBtn">Release</button>
+                                            <?php elseif ($occTeacher): ?>
+                                                <small class="muted-text">Taken over by <?php echo e($occTeacher['full_name']); ?> (<?php echo e(date('j M', strtotime($occDate))); ?>)</small>
+                                            <?php else: ?>
+                                                <span class="unassigned-flag" style="display:block;width:fit-content;">Unassigned</span>
+                                                <button type="button" class="take-over-btn sessTakeOverBtn">Take Over <?php echo e(date('j M', strtotime($occDate))); ?></button>
+                                            <?php endif; ?>
+                                            <small class="control-status muted-text"></small>
+                                        </span>
+                                    </div>
+                                </div>
+                                <?php endforeach; ?>
                             </div>
-                            <div class="kanban-card-footer">
-                                <span class="kanban-card-time">
-                                    <?php echo e(substr($s['start_time'], 0, 5)); ?> – <?php echo e(substr($s['end_time'], 0, 5)); ?>
-                                </span>
-                                <span class="kanban-card-students">
-                                    <?php echo e($s['student_count']); ?> student<?php echo (int)$s['student_count'] !== 1 ? 's' : ''; ?>
-                                </span>
-                            </div>
-                            <div class="kanban-card-footer" style="border-top:1px dashed var(--border-light);margin-top:8px;padding-top:8px;">
-                                <span class="session-teacher-control" data-session="<?php echo (int)$s['class_session_id']; ?>" data-date="<?php echo e($occDate); ?>">
-                                    <?php if ($isMine): ?>
-                                        <span class="pill pill-success">You're teaching <?php echo e(date('j M', strtotime($occDate))); ?></span>
-                                        <button type="button" class="btn-link action-danger sessReleaseBtn">Release</button>
-                                    <?php elseif ($occTeacher): ?>
-                                        <small class="muted-text">Taken over by <?php echo e($occTeacher['full_name']); ?> (<?php echo e(date('j M', strtotime($occDate))); ?>)</small>
-                                    <?php else: ?>
-                                        <button type="button" class="btn-link sessTakeOverBtn">Take Over <?php echo e(date('j M', strtotime($occDate))); ?></button>
-                                    <?php endif; ?>
-                                    <small class="control-status muted-text"></small>
-                                </span>
-                            </div>
+                            <?php endforeach; ?>
                         </div>
-                        <?php endforeach; ?>
                     </div>
+                    <?php $branchTabIndex++; ?>
                     <?php endforeach; ?>
                 </div>
             <?php endif; ?>
         </div>
     </div>
+
+<script>
+(function () {
+    var tabs = document.querySelectorAll('.branch-tabs .branch-tab');
+    tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+            tabs.forEach(function (t) { t.classList.remove('active'); });
+            document.querySelectorAll('.branch-tab-panels .branch-tab-panel').forEach(function (p) { p.classList.remove('active'); });
+            tab.classList.add('active');
+            var panel = document.querySelector('.branch-tab-panels .branch-tab-panel[data-branch-panel="' + tab.getAttribute('data-branch-tab') + '"]');
+            if (panel) { panel.classList.add('active'); }
+        });
+    });
+})();
+</script>
 
 <script>
 (function () {

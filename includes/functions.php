@@ -582,6 +582,9 @@ function default_role_permission(string $role, string $moduleKey): array
             $bits = ['view' => true, 'create' => true, 'edit' => true, 'delete' => false];
         } elseif ($moduleKey === 'module_online_classes') {
             $bits = ['view' => true, 'create' => false, 'edit' => true, 'delete' => false];
+        } elseif ($moduleKey === 'module_students') {
+            // Read-only: view students at their own branch(es), no create/edit/delete.
+            $bits = ['view' => true, 'create' => false, 'edit' => false, 'delete' => false];
         }
     } elseif ($role === ROLE_STUDENT) {
         // Student portal actions: view their classes and book(create) a drop-in
@@ -660,7 +663,7 @@ function ensure_role_permissions_table(PDO $pdo): void
  */
 function reconcile_role_permission_defaults(PDO $pdo): void
 {
-    $target = 6;
+    $target = 7;
 
     $current = $pdo->query("
         SELECT can_view FROM role_permissions
@@ -758,6 +761,17 @@ function reconcile_role_permission_defaults(PDO $pdo): void
             SET can_create = 1
             WHERE role = :role AND module_key = 'module_classes'
         ")->execute(['role' => ROLE_STUDENT]);
+    }
+
+    // v7 — Teachers can now view the Students list (People > Students), scoped to
+    // their own branch(es). The teacher row for module_students was seeded
+    // all-zero before this was enforced. Grant the built-in view-only default.
+    if ($current < 7) {
+        $pdo->prepare("
+            UPDATE role_permissions
+            SET can_view = 1
+            WHERE role = :role AND module_key = 'module_students'
+        ")->execute(['role' => ROLE_TEACHER]);
     }
 
     $pdo->prepare("
@@ -940,12 +954,11 @@ function ensure_packages_schema(PDO $pdo): void
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
 
-    // Packages are scoped to a branch: each branch sets its own offered
-    // packages and prices for the shared programmes/levels.
+    // Packages are GLOBAL — one shared price list for the shared
+    // programmes/levels, not set per branch.
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS packages (
             id               INT AUTO_INCREMENT PRIMARY KEY,
-            branch_id        INT           NOT NULL,
             level_id         INT           NOT NULL,
             label            VARCHAR(120)  NOT NULL,
             class_count      INT           NOT NULL,
@@ -955,34 +968,85 @@ function ensure_packages_schema(PDO $pdo): void
             status           ENUM('ACTIVE','INACTIVE') NOT NULL DEFAULT 'ACTIVE',
             created_at       TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
             updated_at       TIMESTAMP     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            UNIQUE KEY uniq_branch_level_classcount (branch_id, level_id, class_count),
-            INDEX idx_packages_branch (branch_id),
+            UNIQUE KEY uniq_level_classcount (level_id, class_count),
             INDEX idx_packages_level (level_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
 
-    // Upgrade path: an earlier build created `packages` without branch_id. Add the
-    // column, swap the unique key, and backfill to the first active branch. Guarded
-    // so it runs only once. Idempotent.
+    // Upgrade path: an earlier build scoped packages per branch (branch_id NOT
+    // NULL, unique key included branch_id) — every branch had its own
+    // identically-priced row per (level, class_count). Collapse to the
+    // lowest id per group before dropping branch_id, repointing any
+    // historical ledger/subscription/payment rows that reference a
+    // duplicate first so past purchases still resolve to a package name.
+    // Idempotent.
     $hasBranch = (int)$pdo->query("
         SELECT COUNT(*) FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'packages' AND COLUMN_NAME = 'branch_id'
     ")->fetchColumn();
 
-    if ($hasBranch === 0) {
+    if ($hasBranch > 0) {
+        $pdo->exec("
+            CREATE TEMPORARY TABLE _pkg_keep AS
+            SELECT level_id, class_count, MIN(id) AS keep_id
+            FROM packages
+            GROUP BY level_id, class_count
+        ");
+
+        $existingTables = $pdo->query("
+            SELECT TABLE_NAME FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE()
+              AND TABLE_NAME IN ('credit_ledger', 'student_subscriptions', 'student_class_payments')
+        ")->fetchAll(PDO::FETCH_COLUMN);
+
+        if (in_array('credit_ledger', $existingTables, true)) {
+            $pdo->exec("
+                UPDATE credit_ledger cl
+                INNER JOIN packages p ON cl.package_id = p.id
+                INNER JOIN _pkg_keep k ON k.level_id = p.level_id AND k.class_count = p.class_count
+                SET cl.package_id = k.keep_id
+                WHERE p.id <> k.keep_id
+            ");
+        }
+        if (in_array('student_subscriptions', $existingTables, true)) {
+            $pdo->exec("
+                UPDATE student_subscriptions ss
+                INNER JOIN packages p ON ss.package_id = p.id
+                INNER JOIN _pkg_keep k ON k.level_id = p.level_id AND k.class_count = p.class_count
+                SET ss.package_id = k.keep_id
+                WHERE p.id <> k.keep_id
+            ");
+        }
+        if (in_array('student_class_payments', $existingTables, true)) {
+            $hasPkgCol = (int)$pdo->query("
+                SELECT COUNT(*) FROM information_schema.COLUMNS
+                WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments' AND COLUMN_NAME = 'package_id'
+            ")->fetchColumn();
+            if ($hasPkgCol > 0) {
+                $pdo->exec("
+                    UPDATE student_class_payments scp
+                    INNER JOIN packages p ON scp.package_id = p.id
+                    INNER JOIN _pkg_keep k ON k.level_id = p.level_id AND k.class_count = p.class_count
+                    SET scp.package_id = k.keep_id
+                    WHERE p.id <> k.keep_id
+                ");
+            }
+        }
+
+        $pdo->exec("
+            DELETE p FROM packages p
+            INNER JOIN _pkg_keep k ON k.level_id = p.level_id AND k.class_count = p.class_count
+            WHERE p.id <> k.keep_id
+        ");
+        $pdo->exec("DROP TEMPORARY TABLE _pkg_keep");
+
         $pdo->exec("
             ALTER TABLE packages
-                ADD COLUMN branch_id INT NOT NULL DEFAULT 0 AFTER id,
-                DROP INDEX uniq_level_classcount,
-                ADD UNIQUE KEY uniq_branch_level_classcount (branch_id, level_id, class_count),
-                ADD INDEX idx_packages_branch (branch_id)
+                DROP INDEX uniq_branch_level_classcount,
+                DROP INDEX idx_packages_branch,
+                DROP COLUMN branch_id,
+                ADD UNIQUE KEY uniq_level_classcount (level_id, class_count)
         ");
-        $firstBranch = (int)$pdo->query("
-            SELECT id FROM branches WHERE status = 'ACTIVE' ORDER BY id LIMIT 1
-        ")->fetchColumn();
-        if ($firstBranch > 0) {
-            $pdo->exec("UPDATE packages SET branch_id = $firstBranch WHERE branch_id = 0");
-        }
     }
 }
 
@@ -998,20 +1062,21 @@ function programme_audience_options(): array
 
 /* =========================
    Credits Engine (Phase 2)
-   A student's balance for a (branch, level) is SUM(credit_ledger.delta). Credits
-   carry forward (never expire) and may go negative. PURCHASE grants come from a
-   package's class_count; ATTENDANCE burns one credit. Mirrors
-   database/migrations/2026-06-19_credits_engine.sql.
+   A student's balance for a level is SUM(credit_ledger.delta) — GLOBAL, not
+   per branch: credits earned at any branch spend at any branch. Credits
+   carry forward (never expire) and may go negative. PURCHASE grants come from
+   a package's class_count; ATTENDANCE burns one credit. Mirrors
+   database/migrations/2026-06-19_credits_engine.sql (superseded by
+   2026-07-16_packages_credits_global.sql for the branch removal).
 ========================= */
 
-/** Creates the credit_ledger / student_subscriptions tables and classes.level_id. Idempotent. */
+/** Creates the credit_ledger / student_subscriptions tables. Idempotent. */
 function ensure_credits_schema(PDO $pdo): void
 {
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS credit_ledger (
             id          INT AUTO_INCREMENT PRIMARY KEY,
             student_id  INT          NOT NULL,
-            branch_id   INT          NOT NULL,
             level_id    INT          NOT NULL,
             delta       INT          NOT NULL,
             reason      ENUM('PURCHASE','ATTENDANCE','ADJUSTMENT','REFUND') NOT NULL DEFAULT 'ADJUSTMENT',
@@ -1021,7 +1086,7 @@ function ensure_credits_schema(PDO $pdo): void
             note        VARCHAR(255) NOT NULL DEFAULT '',
             created_by  INT          NULL,
             created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
-            INDEX idx_cl_balance (student_id, branch_id, level_id),
+            INDEX idx_cl_balance (student_id, level_id),
             INDEX idx_cl_student (student_id),
             INDEX idx_cl_source  (source_type, source_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
@@ -1032,7 +1097,6 @@ function ensure_credits_schema(PDO $pdo): void
             id          INT AUTO_INCREMENT PRIMARY KEY,
             student_id  INT          NOT NULL,
             package_id  INT          NOT NULL,
-            branch_id   INT          NOT NULL,
             level_id    INT          NOT NULL,
             period      CHAR(7)      NOT NULL,
             status      ENUM('ACTIVE','CANCELLED') NOT NULL DEFAULT 'ACTIVE',
@@ -1040,18 +1104,46 @@ function ensure_credits_schema(PDO $pdo): void
             created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY uniq_student_level_period (student_id, level_id, period),
             INDEX idx_subs_student (student_id),
-            INDEX idx_subs_branch  (branch_id),
             INDEX idx_subs_package (package_id)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
 
-    // Map a class to the level whose credits its attendance consumes (Phase 4).
+    // One-time cleanup: a class no longer carries one fixed level — credits are
+    // deducted from each STUDENT's own assigned level instead (see student_levels
+    // / student_current_level()). Drop the now-unused column if an older deploy
+    // still has it (it briefly existed there for Phase 4 credit deduction).
     $hasLevel = (int)$pdo->query("
         SELECT COUNT(*) FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'classes' AND COLUMN_NAME = 'level_id'
     ")->fetchColumn();
-    if ($hasLevel === 0) {
-        $pdo->exec("ALTER TABLE classes ADD COLUMN level_id INT NULL AFTER branch_id, ADD INDEX idx_classes_level (level_id)");
+    if ($hasLevel > 0) {
+        $pdo->exec("ALTER TABLE classes DROP INDEX idx_classes_level, DROP COLUMN level_id");
+    }
+
+    // Upgrade path: credit_ledger / student_subscriptions used to be scoped
+    // per branch. Drop branch_id from both — the SUM(delta) balance query
+    // automatically merges what were previously separate per-branch totals
+    // for the same (student, level), since every historical ledger row is
+    // preserved, just no longer partitioned by branch. Idempotent.
+    $hasClBranch = (int)$pdo->query("
+        SELECT COUNT(*) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'credit_ledger' AND COLUMN_NAME = 'branch_id'
+    ")->fetchColumn();
+    if ($hasClBranch > 0) {
+        $pdo->exec("
+            ALTER TABLE credit_ledger
+                DROP INDEX idx_cl_balance,
+                DROP COLUMN branch_id,
+                ADD INDEX idx_cl_balance (student_id, level_id)
+        ");
+    }
+
+    $hasSubBranch = (int)$pdo->query("
+        SELECT COUNT(*) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_subscriptions' AND COLUMN_NAME = 'branch_id'
+    ")->fetchColumn();
+    if ($hasSubBranch > 0) {
+        $pdo->exec("ALTER TABLE student_subscriptions DROP INDEX idx_subs_branch, DROP COLUMN branch_id");
     }
 }
 
@@ -1070,17 +1162,16 @@ function credit_reason_options(): array
  * Appends one movement to the credit ledger. $delta is signed (+grant, -spend).
  * $opts: package_id, source_type, source_id, note, created_by.
  */
-function credit_record(PDO $pdo, int $studentId, int $branchId, int $levelId, int $delta, string $reason = 'ADJUSTMENT', array $opts = []): void
+function credit_record(PDO $pdo, int $studentId, int $levelId, int $delta, string $reason = 'ADJUSTMENT', array $opts = []): void
 {
     $stmt = $pdo->prepare("
         INSERT INTO credit_ledger
-            (student_id, branch_id, level_id, delta, reason, package_id, source_type, source_id, note, created_by)
+            (student_id, level_id, delta, reason, package_id, source_type, source_id, note, created_by)
         VALUES
-            (:student_id, :branch_id, :level_id, :delta, :reason, :package_id, :source_type, :source_id, :note, :created_by)
+            (:student_id, :level_id, :delta, :reason, :package_id, :source_type, :source_id, :note, :created_by)
     ");
     $stmt->execute([
         'student_id'  => $studentId,
-        'branch_id'   => $branchId,
         'level_id'    => $levelId,
         'delta'       => $delta,
         'reason'      => array_key_exists($reason, credit_reason_options()) ? $reason : 'ADJUSTMENT',
@@ -1094,11 +1185,11 @@ function credit_record(PDO $pdo, int $studentId, int $branchId, int $levelId, in
 
 /**
  * Grants a package's worth of credits (class_count) to a student as a PURCHASE.
- * Reads branch/level/class_count from the package. Returns false if not found.
+ * Reads level/class_count from the package. Returns false if not found.
  */
 function credit_grant_from_package(PDO $pdo, int $studentId, int $packageId, array $opts = []): bool
 {
-    $stmt = $pdo->prepare("SELECT branch_id, level_id, class_count FROM packages WHERE id = :id LIMIT 1");
+    $stmt = $pdo->prepare("SELECT level_id, class_count FROM packages WHERE id = :id LIMIT 1");
     $stmt->execute(['id' => $packageId]);
     $pkg = $stmt->fetch();
     if (!$pkg) {
@@ -1107,7 +1198,6 @@ function credit_grant_from_package(PDO $pdo, int $studentId, int $packageId, arr
     credit_record(
         $pdo,
         $studentId,
-        (int)$pkg['branch_id'],
         (int)$pkg['level_id'],
         (int)$pkg['class_count'],
         'PURCHASE',
@@ -1116,66 +1206,178 @@ function credit_grant_from_package(PDO $pdo, int $studentId, int $packageId, arr
     return true;
 }
 
-/** Current credit balance for a (student, branch, level). Can be negative. */
-function credit_balance(PDO $pdo, int $studentId, int $branchId, int $levelId): int
+/** Current credit balance for a (student, level). Can be negative. Global — not per branch. */
+function credit_balance(PDO $pdo, int $studentId, int $levelId): int
 {
     $stmt = $pdo->prepare("
         SELECT COALESCE(SUM(delta), 0)
         FROM credit_ledger
-        WHERE student_id = :s AND branch_id = :b AND level_id = :l
+        WHERE student_id = :s AND level_id = :l
     ");
-    $stmt->execute(['s' => $studentId, 'b' => $branchId, 'l' => $levelId]);
+    $stmt->execute(['s' => $studentId, 'l' => $levelId]);
     return (int)$stmt->fetchColumn();
 }
 
-/** All non-zero-history credit balances for a student, with branch/level/programme names. */
+/** All non-zero-history credit balances for a student, with level/programme names. */
 function credit_balances_for_student(PDO $pdo, int $studentId): array
 {
     $stmt = $pdo->prepare("
-        SELECT cl.branch_id, cl.level_id,
-               b.branch_name,
+        SELECT cl.level_id,
                l.name AS level_name,
                p.name AS programme_name,
                SUM(cl.delta) AS balance
         FROM credit_ledger cl
-        INNER JOIN branches   b ON cl.branch_id = b.id
         INNER JOIN levels     l ON cl.level_id  = l.id
         INNER JOIN programmes p ON l.programme_id = p.id
         WHERE cl.student_id = :s
-        GROUP BY cl.branch_id, cl.level_id, b.branch_name, l.name, p.name
-        ORDER BY b.branch_name, p.name, l.name
+        GROUP BY cl.level_id, l.name, p.name
+        ORDER BY p.name, l.name
+    ");
+    $stmt->execute(['s' => $studentId]);
+    return $stmt->fetchAll();
+}
+
+/* =========================
+   Student Levels (pedagogical, assignable/promotable)
+   A student's level is assigned directly (by admin or teacher) instead of
+   inferred from billing, and is GLOBAL — the same level applies at every
+   branch a student attends; it is not re-assigned per branch. One ACTIVE row
+   per student; promoting ends the old row and inserts a new one, so the
+   table doubles as a promotion history. This is the single source of truth
+   for which level attendance credits deduct from — the branch that's
+   credited still comes from the class session being attended (credits
+   themselves stay branch-scoped, per the packages/credits billing model —
+   see save_attendance_cell()/cell-save.php).
+========================= */
+
+/** Creates the student_levels table if missing, and drops the now-unused
+ *  branch_id column from an older deploy (levels used to be per-branch). */
+function ensure_student_levels_schema(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS student_levels (
+            id          INT AUTO_INCREMENT PRIMARY KEY,
+            student_id  INT          NOT NULL,
+            level_id    INT          NOT NULL,
+            status      ENUM('ACTIVE','ENDED') NOT NULL DEFAULT 'ACTIVE',
+            started_at  DATE         NOT NULL,
+            ended_at    DATE         NULL,
+            note        VARCHAR(255) NOT NULL DEFAULT '',
+            created_by  INT          NULL,
+            created_at  TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_sl_student (student_id),
+            INDEX idx_sl_active  (student_id, status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+
+    $hasBranch = (int)$pdo->query("
+        SELECT COUNT(*) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_levels' AND COLUMN_NAME = 'branch_id'
+    ")->fetchColumn();
+    if ($hasBranch > 0) {
+        // A student may have picked up an ACTIVE row per branch under the old
+        // model — collapse to one ACTIVE row per student (keep the most
+        // recently started one; end the rest) before the column disappears,
+        // so no student is left with two "current" levels.
+        $dupes = $pdo->query("
+            SELECT student_id FROM student_levels
+            WHERE status = 'ACTIVE'
+            GROUP BY student_id HAVING COUNT(*) > 1
+        ")->fetchAll();
+        $keepStmt = $pdo->prepare("
+            SELECT id FROM student_levels
+            WHERE student_id = :s AND status = 'ACTIVE'
+            ORDER BY started_at DESC, id DESC LIMIT 1
+        ");
+        $endStmt = $pdo->prepare("
+            UPDATE student_levels SET status = 'ENDED', ended_at = CURDATE()
+            WHERE student_id = :s AND status = 'ACTIVE' AND id != :keep
+        ");
+        foreach ($dupes as $d) {
+            $keepStmt->execute(['s' => $d['student_id']]);
+            $keepId = $keepStmt->fetchColumn();
+            if ($keepId) {
+                $endStmt->execute(['s' => $d['student_id'], 'keep' => $keepId]);
+            }
+        }
+
+        $pdo->exec("
+            ALTER TABLE student_levels
+                DROP INDEX idx_sl_branch,
+                DROP INDEX idx_sl_active,
+                DROP COLUMN branch_id,
+                ADD INDEX idx_sl_active (student_id, status)
+        ");
+    }
+}
+
+/** A student's current assigned level, or null if unassigned. Global — not per branch. */
+function student_current_level(PDO $pdo, int $studentId): ?array
+{
+    $stmt = $pdo->prepare("
+        SELECT sl.level_id, l.name AS level_name, p.name AS programme_name, sl.started_at
+        FROM student_levels sl
+        INNER JOIN levels l ON sl.level_id = l.id
+        INNER JOIN programmes p ON l.programme_id = p.id
+        WHERE sl.student_id = :s AND sl.status = 'ACTIVE'
+        LIMIT 1
+    ");
+    $stmt->execute(['s' => $studentId]);
+    $row = $stmt->fetch();
+    return $row ?: null;
+}
+
+/**
+ * Assigns (or promotes) a student's level. Ends the current ACTIVE row (if
+ * any and different) and inserts a new ACTIVE row — this single operation
+ * covers both first-time assignment and later promotions, so the table's
+ * history reads as a promotion log. Applies everywhere the student attends —
+ * there is no per-branch variant.
+ */
+function assign_student_level(PDO $pdo, int $studentId, int $levelId, ?int $userId = null, string $note = ''): void
+{
+    $current = student_current_level($pdo, $studentId);
+    if ($current !== null && (int)$current['level_id'] === $levelId) {
+        return; // already at this level — nothing to do
+    }
+
+    $pdo->prepare("
+        UPDATE student_levels SET status = 'ENDED', ended_at = CURDATE()
+        WHERE student_id = :s AND status = 'ACTIVE'
+    ")->execute(['s' => $studentId]);
+
+    $pdo->prepare("
+        INSERT INTO student_levels (student_id, level_id, status, started_at, note, created_by)
+        VALUES (:s, :l, 'ACTIVE', CURDATE(), :note, :by)
+    ")->execute([
+        's'    => $studentId,
+        'l'    => $levelId,
+        'note' => $note,
+        'by'   => $userId,
+    ]);
+}
+
+/** Full level assignment/promotion history for a student. */
+function student_level_history(PDO $pdo, int $studentId): array
+{
+    $stmt = $pdo->prepare("
+        SELECT sl.level_id, sl.status, sl.started_at, sl.ended_at, sl.note,
+               l.name AS level_name, p.name AS programme_name,
+               u.full_name AS assigned_by
+        FROM student_levels sl
+        INNER JOIN levels     l ON sl.level_id  = l.id
+        INNER JOIN programmes p ON l.programme_id = p.id
+        LEFT  JOIN users      u ON sl.created_by = u.id
+        WHERE sl.student_id = :s
+        ORDER BY sl.id DESC
     ");
     $stmt->execute(['s' => $studentId]);
     return $stmt->fetchAll();
 }
 
 /**
- * Which level(s) a student could be charged at, for a given branch, based on
- * their active student_subscriptions. Classes no longer carry a fixed level —
- * credits are deducted from the STUDENT's own level bucket. Usually returns
- * exactly one row (the common case); zero means no deduction (same silent
- * no-op as the old "class has no level" case); more than one means the caller
- * must ask which bucket to charge (e.g. a student mid-transition between
- * levels at the same branch).
- */
-function student_level_candidates(PDO $pdo, int $studentId, int $branchId): array
-{
-    $stmt = $pdo->prepare("
-        SELECT ss.level_id, l.name AS level_name, p.name AS programme_name
-        FROM student_subscriptions ss
-        INNER JOIN levels l ON ss.level_id = l.id
-        INNER JOIN programmes p ON l.programme_id = p.id
-        WHERE ss.student_id = :s AND ss.branch_id = :b AND ss.status = 'ACTIVE'
-        GROUP BY ss.level_id, l.name, p.name
-        ORDER BY MAX(ss.period) DESC
-    ");
-    $stmt->execute(['s' => $studentId, 'b' => $branchId]);
-    return $stmt->fetchAll();
-}
-
-/**
  * Values a student's negative credit balances as money owed, using the lowest
- * active package price-per-class per (branch, level). Single source of truth for
+ * active package price-per-class per level. Single source of truth for
  * both the admin Student Credits page and the student dashboard, so the two can
  * never disagree. Negative balances in buckets with no active package price can't
  * be valued and are returned separately (count of unvalued credits).
@@ -1187,20 +1389,20 @@ function credit_owed_from_balances(PDO $pdo, array $balances): array
 {
     $priceByBucket = [];
     foreach ($pdo->query("
-        SELECT branch_id, level_id, MIN(price_per_class) AS price
+        SELECT level_id, MIN(price_per_class) AS price
         FROM packages WHERE status = 'ACTIVE'
-        GROUP BY branch_id, level_id
+        GROUP BY level_id
     ") as $r) {
-        $priceByBucket[(int)$r['branch_id'] . '-' . (int)$r['level_id']] = (float)$r['price'];
+        $priceByBucket[(int)$r['level_id']] = (float)$r['price'];
     }
 
     $owed = 0.0;
     $unpriced = 0;
-    $owedByBucket = []; // bucket key => owed RM (priced negative buckets only)
+    $owedByBucket = []; // level_id => owed RM (priced negative buckets only)
     foreach ($balances as $bal) {
         $b = (int)$bal['balance'];
         if ($b < 0) {
-            $bkey = (int)$bal['branch_id'] . '-' . (int)$bal['level_id'];
+            $bkey = (int)$bal['level_id'];
             if (isset($priceByBucket[$bkey])) {
                 $rowOwed = (-$b) * $priceByBucket[$bkey];
                 $owed += $rowOwed;
@@ -1220,11 +1422,11 @@ function credit_owed_from_balances(PDO $pdo, array $balances): array
 }
 
 /**
- * Per-student money owed for negative credit balances, valued per (branch, level)
- * bucket at that bucket's lowest active package price. Only students who owe in at
- * least one bucket appear. Shared by the Student Credits page and the billing page
- * so the figures can never disagree. Estimate at today's prices; buckets whose
- * branch/level has no active package are counted as `unpriced` (excluded from RM).
+ * Per-student money owed for negative credit balances, valued per level at
+ * that level's lowest active package price. Only students who owe on at
+ * least one level appear. Shared by the Student Credits page and the billing page
+ * so the figures can never disagree. Estimate at today's prices; a level with
+ * no active package is counted as `unpriced` (excluded from RM).
  *
  * @return array<int, array{credits:int, owed:float, unpriced:int}> keyed by student_id
  */
@@ -1237,17 +1439,17 @@ function credit_owed_by_student(PDO $pdo): array
                SUM(-t.bucket_balance * COALESCE(t.price, 0))     AS owed_rm,
                SUM(CASE WHEN t.price IS NULL THEN 1 ELSE 0 END)  AS unpriced_buckets
         FROM (
-            SELECT cl.student_id, cl.branch_id, cl.level_id,
+            SELECT cl.student_id, cl.level_id,
                    SUM(cl.delta) AS bucket_balance,
                    pkp.price_per_class AS price
             FROM credit_ledger cl
             LEFT JOIN (
-                SELECT branch_id, level_id, MIN(price_per_class) AS price_per_class
+                SELECT level_id, MIN(price_per_class) AS price_per_class
                 FROM packages
                 WHERE status = 'ACTIVE'
-                GROUP BY branch_id, level_id
-            ) pkp ON pkp.branch_id = cl.branch_id AND pkp.level_id = cl.level_id
-            GROUP BY cl.student_id, cl.branch_id, cl.level_id
+                GROUP BY level_id
+            ) pkp ON pkp.level_id = cl.level_id
+            GROUP BY cl.student_id, cl.level_id
             HAVING bucket_balance < 0
         ) t
         GROUP BY t.student_id
@@ -1265,17 +1467,23 @@ function credit_owed_by_student(PDO $pdo): array
 /* =========================
    Package billing (Phase 3)
    Package invoices reuse `student_class_payments` with class_id NULL and a
-   package_id/level_id/branch_id set. Paying a package invoice in full grants the
-   package's credits (see modules/admin/billing/record-payment.php).
+   package_id/level_id set. Paying a package invoice in full grants the
+   package's credits (see modules/admin/billing/record-payment.php). Packages
+   and credits are global, not branch-scoped — see billing_item_joins().
 ========================= */
 
 /**
  * Widens `student_class_payments` to carry package invoices: adds
- * package_id / subscription_id / branch_id / level_id and makes class_id NULLable.
+ * package_id / subscription_id / level_id and makes class_id NULLable.
  * Idempotent and portable.
  */
 function ensure_package_billing_columns(PDO $pdo): void
 {
+    // billing_item_joins() always LEFT JOINs fee_catalog (for fee_category) —
+    // make sure the table exists wherever billing columns are ensured, even on
+    // pages that never otherwise touch the fee catalogue.
+    ensure_fee_catalog_schema($pdo);
+
     $cols = $pdo->query("
         SELECT LOWER(COLUMN_NAME) FROM information_schema.COLUMNS
         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'student_class_payments'
@@ -1284,8 +1492,7 @@ function ensure_package_billing_columns(PDO $pdo): void
     $add = [];
     if (!in_array('package_id', $cols, true))      $add[] = "ADD COLUMN package_id INT NULL AFTER class_id";
     if (!in_array('subscription_id', $cols, true)) $add[] = "ADD COLUMN subscription_id INT NULL AFTER package_id";
-    if (!in_array('branch_id', $cols, true))       $add[] = "ADD COLUMN branch_id INT NULL AFTER subscription_id";
-    if (!in_array('level_id', $cols, true))        $add[] = "ADD COLUMN level_id INT NULL AFTER branch_id";
+    if (!in_array('level_id', $cols, true))        $add[] = "ADD COLUMN level_id INT NULL AFTER subscription_id";
     if ($add) {
         $pdo->exec("ALTER TABLE student_class_payments " . implode(', ', $add)
             . ", ADD INDEX idx_scp_package (package_id), ADD INDEX idx_scp_level (level_id)");
@@ -1298,6 +1505,15 @@ function ensure_package_billing_columns(PDO $pdo): void
         $pdo->exec("ALTER TABLE student_class_payments ADD COLUMN item_label VARCHAR(160) NULL AFTER level_id");
     }
 
+    // Points a one-time fee line back at the fee_catalog row that created it, so
+    // its category (e.g. DEPOSIT) can be told apart from other one-time fees
+    // without string-matching item_label. Used by the deposit tracker.
+    if (!in_array('fee_catalog_id', $cols, true)) {
+        $pdo->exec("ALTER TABLE student_class_payments
+            ADD COLUMN fee_catalog_id INT NULL AFTER item_label,
+            ADD INDEX idx_scp_fee_catalog (fee_catalog_id)");
+    }
+
     // Allow class_id to be NULL — package invoices are not tied to a class.
     $classIdNullable = $pdo->query("
         SELECT IS_NULLABLE FROM information_schema.COLUMNS
@@ -1306,6 +1522,14 @@ function ensure_package_billing_columns(PDO $pdo): void
     ")->fetchColumn();
     if ($classIdNullable === 'NO') {
         $pdo->exec("ALTER TABLE student_class_payments MODIFY class_id INT NULL");
+    }
+
+    // Upgrade path: package invoices used to stamp a branch_id (denormalized
+    // from the package, which was branch-scoped at the time). Packages are
+    // global now, so drop it — the class's own branch_id (for legacy
+    // class-billed rows) is still available via billing_item_joins(). Idempotent.
+    if (in_array('branch_id', $cols, true)) {
+        $pdo->exec("ALTER TABLE student_class_payments DROP COLUMN branch_id");
     }
 }
 
@@ -1342,18 +1566,20 @@ function billing_item_label(array $row): string
 
 /**
  * SQL fragment: the LEFT JOINs that attach class / package / level / programme /
- * branch context to a `student_class_payments scp` query. The branch is resolved
- * from the class (legacy billing) OR the package invoice via COALESCE. Pair with
+ * branch context to a `student_class_payments scp` query. Packages/levels are
+ * global (no branch), so the branch only ever comes from the class — a
+ * package-only invoice has no branch to show, which is correct. Pair with
  * billing_item_columns(). Aliases: c, pk, lv, pr, b.
  */
 function billing_item_joins(): string
 {
     return "
-        LEFT JOIN classes    c  ON scp.class_id   = c.id
-        LEFT JOIN packages   pk ON scp.package_id = pk.id
-        LEFT JOIN levels     lv ON scp.level_id   = lv.id
-        LEFT JOIN programmes pr ON lv.programme_id = pr.id
-        LEFT JOIN branches   b  ON b.id = COALESCE(c.branch_id, scp.branch_id)
+        LEFT JOIN classes    c    ON scp.class_id   = c.id
+        LEFT JOIN packages   pk   ON scp.package_id = pk.id
+        LEFT JOIN levels     lv   ON scp.level_id   = lv.id
+        LEFT JOIN programmes pr   ON lv.programme_id = pr.id
+        LEFT JOIN branches   b    ON b.id = c.branch_id
+        LEFT JOIN fee_catalog fcat ON scp.fee_catalog_id = fcat.id
     ";
 }
 
@@ -1371,7 +1597,8 @@ function billing_item_columns(): string
         pk.label AS package_label,
         pr.name  AS bill_programme_name,
         lv.name  AS bill_level_name,
-        b.branch_name AS bill_branch_name
+        b.branch_name AS bill_branch_name,
+        fcat.category AS fee_category
     ";
 }
 
@@ -1442,6 +1669,188 @@ function ensure_fee_catalog_schema(PDO $pdo): void
             UNIQUE KEY uniq_fee_name (name)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
+}
+
+/* =========================
+   Refundable deposits
+   Tracks the held/returned lifecycle of a deposit charge. A deposit is charged
+   as an ordinary ONE_TIME student_class_payments line (fee_catalog_id pointing
+   at a DEPOSIT-category fee) — once that line is fully PAID, deposit_charge()
+   records it here as HELD. Two entry points feed this: Record Package Sale
+   (pays instantly) and New Student Invoice's existing deposit fee (paid later
+   via Record Payment or a proof approval). See sell-package.php,
+   record-payment.php, proof-review.php.
+========================= */
+
+/** Creates the student_deposits table if missing. Idempotent. */
+function ensure_deposits_schema(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS student_deposits (
+            id                        INT AUTO_INCREMENT PRIMARY KEY,
+            student_id                INT           NOT NULL,
+            student_class_payment_id  INT           NULL,
+            amount                    DECIMAL(10,2) NOT NULL,
+            status                    ENUM('HELD','RETURNED') NOT NULL DEFAULT 'HELD',
+            collected_at              DATE          NOT NULL,
+            returned_at               DATE          NULL,
+            returned_amount           DECIMAL(10,2) NULL,
+            returned_method           VARCHAR(30)   NULL,
+            note                      VARCHAR(255)  NOT NULL DEFAULT '',
+            created_by                INT           NULL,
+            returned_by               INT           NULL,
+            created_at                TIMESTAMP     DEFAULT CURRENT_TIMESTAMP,
+            updated_at                TIMESTAMP     DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uniq_sd_payment (student_class_payment_id),
+            INDEX idx_sd_student (student_id),
+            INDEX idx_sd_status  (status)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+}
+
+/** Active fee_catalog rows in the DEPOSIT category, for charge-time pickers. */
+function deposit_fee_catalog_options(PDO $pdo): array
+{
+    return $pdo->query("
+        SELECT id, name, amount
+        FROM fee_catalog
+        WHERE category = 'DEPOSIT' AND status = 'ACTIVE'
+        ORDER BY name
+    ")->fetchAll();
+}
+
+/**
+ * Records a deposit as HELD, linked to the invoice line that charged it.
+ * Guarded by student_deposits.uniq_sd_payment — calling this twice for the
+ * same $paymentId throws a PDOException (duplicate key) instead of double-
+ * charging; callers that might re-run (e.g. a re-submitted payment) should
+ * catch it. Returns the new student_deposits id.
+ */
+function deposit_charge(PDO $pdo, int $studentId, int $paymentId, float $amount, string $collectedAt, ?int $createdBy = null): int
+{
+    $stmt = $pdo->prepare("
+        INSERT INTO student_deposits
+            (student_id, student_class_payment_id, amount, status, collected_at, created_by)
+        VALUES
+            (:student_id, :payment_id, :amount, 'HELD', :collected_at, :created_by)
+    ");
+    $stmt->execute([
+        'student_id'   => $studentId,
+        'payment_id'   => $paymentId,
+        'amount'       => $amount,
+        'collected_at' => $collectedAt,
+        'created_by'   => $createdBy ?? ($_SESSION['user_id'] ?? null),
+    ]);
+    return (int)$pdo->lastInsertId();
+}
+
+/**
+ * Marks a HELD deposit as RETURNED, and records the refund as a negative
+ * payment_transactions row against the invoice line that originally charged
+ * it — so it shows up in that invoice's "Payment Transactions" history
+ * (billing/view.php) and the global Transactions list (billing/transactions.php)
+ * alongside the original charge, net zero. The invoice's own amount_paid /
+ * payment_status are left untouched (it accurately records that the deposit
+ * WAS collected; the refund is a separate, later ledger entry).
+ * Returns false (no-op) if the deposit doesn't exist or was already
+ * returned, guarding against double-return.
+ */
+function deposit_return(PDO $pdo, int $depositId, float $returnedAmount, string $method, string $note, int $returnedBy): bool
+{
+    $depStmt = $pdo->prepare("
+        SELECT student_class_payment_id FROM student_deposits
+        WHERE id = :id AND status = 'HELD' LIMIT 1
+    ");
+    $depStmt->execute(['id' => $depositId]);
+    $deposit = $depStmt->fetch();
+    if (!$deposit) {
+        return false;
+    }
+
+    $ownTransaction = !$pdo->inTransaction();
+    if ($ownTransaction) {
+        $pdo->beginTransaction();
+    }
+
+    try {
+        $stmt = $pdo->prepare("
+            UPDATE student_deposits
+            SET status = 'RETURNED',
+                returned_at = :returned_at,
+                returned_amount = :returned_amount,
+                returned_method = :method,
+                note = :note,
+                returned_by = :returned_by
+            WHERE id = :id AND status = 'HELD'
+        ");
+        $stmt->execute([
+            'returned_at'     => app_today(),
+            'returned_amount' => $returnedAmount,
+            'method'          => $method,
+            'note'            => $note,
+            'returned_by'     => $returnedBy,
+            'id'              => $depositId,
+        ]);
+
+        if ($stmt->rowCount() === 0) {
+            if ($ownTransaction) {
+                $pdo->rollBack();
+            }
+            return false;
+        }
+
+        if (!empty($deposit['student_class_payment_id'])) {
+            $pdo->prepare("
+                INSERT INTO payment_transactions
+                    (student_class_payment_id, payment_date, amount, payment_method, reference_no, remarks)
+                VALUES
+                    (:payment_id, :payment_date, :amount, :method, '', :remarks)
+            ")->execute([
+                'payment_id'   => $deposit['student_class_payment_id'],
+                'payment_date' => app_today(),
+                'amount'       => -$returnedAmount,
+                'method'       => $method,
+                'remarks'      => 'Deposit returned to student' . ($note !== '' ? ' — ' . $note : ''),
+            ]);
+        }
+
+        if ($ownTransaction) {
+            $pdo->commit();
+        }
+        return true;
+    } catch (PDOException $e) {
+        if ($ownTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $e;
+    }
+}
+
+/** All deposits (held + returned) for a student, newest first — for the profile page. */
+function student_deposits_for_student(PDO $pdo, int $studentId): array
+{
+    $stmt = $pdo->prepare("
+        SELECT sd.*, scp.item_label
+        FROM student_deposits sd
+        LEFT JOIN student_class_payments scp ON sd.student_class_payment_id = scp.id
+        WHERE sd.student_id = :student_id
+        ORDER BY sd.collected_at DESC, sd.id DESC
+    ");
+    $stmt->execute(['student_id' => $studentId]);
+    return $stmt->fetchAll();
+}
+
+/** Count + total of a student's currently-HELD deposits. */
+function student_deposit_held_summary(PDO $pdo, int $studentId): array
+{
+    $stmt = $pdo->prepare("
+        SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total
+        FROM student_deposits
+        WHERE student_id = :student_id AND status = 'HELD'
+    ");
+    $stmt->execute(['student_id' => $studentId]);
+    $row = $stmt->fetch();
+    return ['count' => (int)$row['n'], 'total' => (float)$row['total']];
 }
 
 /* =========================
@@ -1928,7 +2337,14 @@ function get_missing_attendance(PDO $pdo, string $startDate, string $endDate, ?i
     foreach ($sessions as $s)     { $sessionIdSet[(int)$s['class_session_id']] = true; }
     foreach ($replacements as $r) { $sessionIdSet[(int)$r['class_session_id']] = true; }
     $sessionIds = array_keys($sessionIdSet);
-    $sidInClause = implode(',', array_fill(0, count($sessionIds), '?'));
+    $sidParamNames = [];
+    $sidParams = [];
+    foreach ($sessionIds as $i => $sid) {
+        $name = "sid$i";
+        $sidParamNames[] = ":$name";
+        $sidParams[$name] = $sid;
+    }
+    $sidInClause = implode(',', $sidParamNames);
 
     // 3. Bookings for those sessions within the window.
     $bookStmt = $pdo->prepare("
@@ -1940,7 +2356,7 @@ function get_missing_attendance(PDO $pdo, string $startDate, string $endDate, ?i
           AND b.session_date BETWEEN :start_date AND :cutoff
           AND b.status = 'BOOKED'
     ");
-    $bookStmt->execute(array_merge($sessionIds, ['start_date' => $startDate, 'cutoff' => $cutoff]));
+    $bookStmt->execute(array_merge($sidParams, ['start_date' => $startDate, 'cutoff' => $cutoff]));
     $bookedByKey = [];
     foreach ($bookStmt->fetchAll() as $b) {
         $bookedByKey[$b['class_session_id'] . '|' . $b['session_date']][] = $b;
@@ -2099,6 +2515,68 @@ function ensure_class_session_teacher_assignments_table(PDO $pdo): void
     ");
 }
 
+/**
+ * Creates the append-only teaching-history log. class_session_teacher_assignments
+ * only ever holds the CURRENT assignment (upserted on takeover, deleted on
+ * release), so it can't answer "who actually taught this session over time" —
+ * this table is the durable record for that, used for reporting (e.g. hours
+ * taught per teacher). Never updated or deleted, only inserted into.
+ */
+function ensure_class_session_teacher_log_table(PDO $pdo): void
+{
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS class_session_teacher_log (
+            id               INT AUTO_INCREMENT PRIMARY KEY,
+            class_session_id INT      NOT NULL,
+            session_date     DATE     NOT NULL,
+            teacher_id       INT      NOT NULL,
+            action           ENUM('ASSIGNED','RELEASED') NOT NULL,
+            created_by       INT      NULL,
+            created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_cstl_teacher (teacher_id),
+            INDEX idx_cstl_session (class_session_id, session_date),
+            INDEX idx_cstl_date (session_date)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+}
+
+/** Appends one row to the teaching-history log. */
+function log_session_teacher_change(PDO $pdo, int $classSessionId, string $date, int $teacherId, string $action, ?int $createdBy = null): void
+{
+    $pdo->prepare("
+        INSERT INTO class_session_teacher_log (class_session_id, session_date, teacher_id, action, created_by)
+        VALUES (:sid, :d, :tid, :action, :cb)
+    ")->execute([
+        'sid'    => $classSessionId,
+        'd'      => $date,
+        'tid'    => $teacherId,
+        'action' => $action,
+        'cb'     => $createdBy ?? ($_SESSION['user_id'] ?? null),
+    ]);
+}
+
+/**
+ * A teacher's teaching history within a date range, for reporting — joined
+ * to class/session details. Reads class_session_teacher_log, so it reflects
+ * every takeover, not just the current assignment.
+ */
+function teaching_log_for_teacher(PDO $pdo, int $teacherId, string $startDate, string $endDate): array
+{
+    $stmt = $pdo->prepare("
+        SELECT cstl.session_date, cstl.action, cstl.created_at,
+               c.id AS class_id, c.class_name, c.class_code,
+               b.branch_name, cs.start_time, cs.end_time
+        FROM class_session_teacher_log cstl
+        INNER JOIN class_sessions cs ON cstl.class_session_id = cs.id
+        INNER JOIN classes c ON cs.class_id = c.id
+        INNER JOIN branches b ON c.branch_id = b.id
+        WHERE cstl.teacher_id = :tid AND cstl.session_date BETWEEN :start AND :end
+        ORDER BY cstl.session_date DESC, cstl.created_at DESC
+    ");
+    $stmt->execute(['tid' => $teacherId, 'start' => $startDate, 'end' => $endDate]);
+    return $stmt->fetchAll();
+}
+
 /** The teacher assigned to a session occurrence, or null if not yet set. */
 function get_session_teacher(PDO $pdo, int $classSessionId, string $date): ?array
 {
@@ -2115,7 +2593,7 @@ function get_session_teacher(PDO $pdo, int $classSessionId, string $date): ?arra
     return $row ?: null;
 }
 
-/** Assigns (or reassigns) the teacher who taught a session occurrence. */
+/** Assigns (or reassigns) the teacher who taught a session occurrence, and logs the takeover for reporting. */
 function set_session_teacher(PDO $pdo, int $classSessionId, string $date, int $teacherId, ?int $createdBy = null): void
 {
     $pdo->prepare("
@@ -2128,6 +2606,7 @@ function set_session_teacher(PDO $pdo, int $classSessionId, string $date, int $t
         'tid' => $teacherId,
         'cb'  => $createdBy ?? ($_SESSION['user_id'] ?? null),
     ]);
+    log_session_teacher_change($pdo, $classSessionId, $date, $teacherId, 'ASSIGNED', $createdBy);
 }
 
 /**
@@ -2137,16 +2616,22 @@ function set_session_teacher(PDO $pdo, int $classSessionId, string $date, int $t
  * behalf should pass that teacher's id). Historical attendance already marked
  * for that date is untouched — this only clears who's currently down to teach
  * it, so someone else can freely take it over. Returns true if a row was
- * actually cleared.
+ * actually cleared. The release is still logged either way it was reached —
+ * see class_session_teacher_log — so a teacher's earlier stint on this
+ * session isn't lost from reporting.
  */
-function clear_session_teacher(PDO $pdo, int $classSessionId, string $date, int $teacherId): bool
+function clear_session_teacher(PDO $pdo, int $classSessionId, string $date, int $teacherId, ?int $releasedBy = null): bool
 {
     $stmt = $pdo->prepare("
         DELETE FROM class_session_teacher_assignments
         WHERE class_session_id = :sid AND session_date = :d AND teacher_id = :tid
     ");
     $stmt->execute(['sid' => $classSessionId, 'd' => $date, 'tid' => $teacherId]);
-    return $stmt->rowCount() > 0;
+    $cleared = $stmt->rowCount() > 0;
+    if ($cleared) {
+        log_session_teacher_change($pdo, $classSessionId, $date, $teacherId, 'RELEASED', $releasedBy);
+    }
+    return $cleared;
 }
 
 /** True if $teacherId may teach/mark classes at $branchId. Replaces the old classes.teacher_id === self check. */
@@ -2185,6 +2670,31 @@ function get_session_teachers_for_range(PDO $pdo, array $sessionIds, string $sta
         ];
     }
     return $map;
+}
+
+/**
+ * Every ACTIVE teacher with their assigned branch names concatenated, for the
+ * class "default teacher" picker on the create/edit forms — not branch-scoped
+ * since the branch is picked in the same form. branch_ids is a comma-separated
+ * list alongside branches (same order not guaranteed to align 1:1 since both
+ * are independently DISTINCT-concatenated) for callers that need to filter
+ * teachers by branch client-side (e.g. an occurrence-assign picker).
+ */
+function active_teachers_with_branches(PDO $pdo): array
+{
+    $stmt = $pdo->query("
+        SELECT t.id, u.full_name,
+               GROUP_CONCAT(DISTINCT b.branch_name SEPARATOR ', ') AS branches,
+               GROUP_CONCAT(DISTINCT tb.branch_id SEPARATOR ',') AS branch_ids
+        FROM teachers t
+        INNER JOIN users u ON t.user_id = u.id
+        LEFT  JOIN teacher_branches tb ON t.id = tb.teacher_id
+        LEFT  JOIN branches b ON tb.branch_id = b.id
+        WHERE t.status = 'ACTIVE'
+        GROUP BY t.id, u.full_name
+        ORDER BY u.full_name
+    ");
+    return $stmt->fetchAll();
 }
 
 /** Active teachers eligible to teach at $branchId, for the "who taught this?" picker. */
@@ -2664,16 +3174,15 @@ function get_class_session_register(PDO $pdo, int $classSessionId, string $start
  * remark. Call inside a transaction. Validation (class active, date in period / not
  * cancelled, student active & enrolled, permissions) is the CALLER's responsibility.
  *
- * @param array{class_id:int,class_session_id:int,level_id:int,branch_id:int,teacher_id?:?int} $ctx
+ * @param array{class_id:int,class_session_id:int,level_id:int,teacher_id?:?int} $ctx
  */
 function save_attendance_cell(PDO $pdo, array $ctx, int $studentId, string $date, string $status): void
 {
     $classId        = (int)$ctx['class_id'];
     $classSessionId = (int)$ctx['class_session_id'];
     $levelId        = (int)($ctx['level_id'] ?? 0);
-    $branchId       = (int)($ctx['branch_id'] ?? 0);
     $teacherId      = $ctx['teacher_id'] ?? null;
-    $canCredit      = ($levelId > 0 && $branchId > 0);
+    $canCredit      = ($levelId > 0);
 
     $findId = $pdo->prepare("
         SELECT id FROM attendance
@@ -2698,13 +3207,16 @@ function save_attendance_cell(PDO $pdo, array $ctx, int $studentId, string $date
         return;
     }
 
-    // Upsert the status (leaving any existing remark intact). teacher_id is refreshed
-    // on every save so a later reassignment of the occurrence's teacher propagates to
-    // rows already written for it.
+    // Upsert the status (leaving any existing remark intact). teacher_id is set
+    // once, on first insert, and frozen after that — it records who actually
+    // marked this student's attendance, for reporting (see
+    // class_session_teacher_log for the separate "who was assigned/took over
+    // the occurrence" history). A later reassignment of the occurrence must
+    // NOT retroactively repaint rows someone else already wrote.
     $pdo->prepare("
         INSERT INTO attendance (class_id, class_session_id, student_id, attendance_date, status, remarks, teacher_id, level_id)
         VALUES (:class_id, :class_session_id, :student_id, :attendance_date, :status, '', :teacher_id, :level_id)
-        ON DUPLICATE KEY UPDATE status = VALUES(status), teacher_id = VALUES(teacher_id), level_id = VALUES(level_id), updated_at = CURRENT_TIMESTAMP
+        ON DUPLICATE KEY UPDATE status = VALUES(status), level_id = VALUES(level_id), updated_at = CURRENT_TIMESTAMP
     ")->execute([
         'class_id'         => $classId,
         'class_session_id' => $classSessionId,
@@ -2734,7 +3246,7 @@ function save_attendance_cell(PDO $pdo, array $ctx, int $studentId, string $date
     $consumes     = in_array($status, ['PRESENT', 'LATE'], true);
 
     if ($consumes && !$hasDeduction) {
-        credit_record($pdo, $studentId, $branchId, $levelId, -1, 'ATTENDANCE', [
+        credit_record($pdo, $studentId, $levelId, -1, 'ATTENDANCE', [
             'source_type' => 'attendance',
             'source_id'   => $attId,
             'note'        => 'Attended ' . $date,

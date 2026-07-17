@@ -17,6 +17,7 @@ $pdo = $db->connect();
 ensure_payment_proofs_table($pdo);
 ensure_credits_schema($pdo);          // DDL — credit_ledger for package grants
 ensure_package_billing_columns($pdo); // DDL — package invoice columns
+ensure_deposits_schema($pdo);         // DDL — student_deposits for deposit-fee grants
 
 $proofId = (int)($_GET['id'] ?? 0);
 
@@ -135,6 +136,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                                 'source_id'   => (int)$proof['student_class_payment_id'],
                                 'note'        => 'Auto-grant on proof approval (' . $proof['billing_period_start'] . ')',
                             ]);
+                        }
+                    } elseif ($newStatus === 'PAID' && ($proof['fee_category'] ?? null) === 'DEPOSIT') {
+                        // Deposit fee approved and fully paid → track it as held.
+                        // uniq_sd_payment guards against double-recording.
+                        try {
+                            deposit_charge($pdo, (int)$proof['student_id'], (int)$proof['student_class_payment_id'], (float)$proof['amount_due'], app_today());
+                        } catch (PDOException $e) {
+                            // Already recorded — ignore.
                         }
                     }
 

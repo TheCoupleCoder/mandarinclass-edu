@@ -19,7 +19,7 @@ ensure_credits_schema($pdo);  // DDL — outside any transaction
 
 $search = trim($_GET['search'] ?? '');
 
-// Students with their net credit total across all branches/levels.
+// Students with their net credit total across all levels (global, not per branch).
 $sql = "
     SELECT
         s.id,
@@ -28,7 +28,7 @@ $sql = "
         u.full_name,
         u.email,
         COALESCE(SUM(cl.delta), 0) AS net_credits,
-        COUNT(DISTINCT CONCAT(cl.branch_id, '-', cl.level_id)) AS bucket_count
+        COUNT(DISTINCT cl.level_id) AS bucket_count
     FROM students s
     INNER JOIN users u ON s.user_id = u.id
     LEFT JOIN credit_ledger cl ON cl.student_id = s.id
@@ -52,7 +52,7 @@ $students = $stmt->fetchAll();
 
 // Money owed for negative credits, per student (shared helper → the billing page
 // shows the same figures). Estimate at today's lowest active package prices; a
-// negative branch/level bucket with no active package is excluded ("unpriced").
+// negative level bucket with no active package is excluded ("unpriced").
 $owedByStudent = credit_owed_by_student($pdo);
 
 // Owed totals for the summary cards — summed over the (possibly filtered) list.
@@ -208,7 +208,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         </div>
         <?php if ($unpricedTotal > 0): ?>
             <p class="muted-text mt-1" style="font-size:12px;">
-                * Some negative credits are at a branch/level with no active package price, so they can't be valued and are excluded from the amount owed.
+                * Some negative credits are at a level with no active package price, so they can't be valued and are excluded from the amount owed.
             </p>
         <?php endif; ?>
 
@@ -219,7 +219,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <p class="muted-text">
                         Net credits = total purchased minus attended. Negative means the student
                         attended more classes than they paid credits for. <strong>Owed (RM)</strong> values
-                        each negative branch/level balance at that level's lowest active package price.
+                        each negative level balance at that level's lowest active package price.
                     </p>
                 </div>
             </div>

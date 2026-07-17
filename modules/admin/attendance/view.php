@@ -19,6 +19,7 @@ $db  = new Database();
 $pdo = $db->connect();
 
 ensure_credits_schema($pdo); // credit_ledger used when marking from the matrix
+ensure_student_levels_schema($pdo);
 ensure_class_session_teacher_assignments_table($pdo);
 ensure_attendance_flex_columns($pdo);
 
@@ -61,7 +62,7 @@ if ($isTeacher) {
 $sessionStmt = $pdo->prepare("
     SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
            c.id AS class_id, c.class_name, c.class_code, c.status AS class_status,
-           c.branch_id, c.level_id, b.branch_name
+           c.branch_id, b.branch_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     INNER JOIN branches b ON c.branch_id = b.id
@@ -124,21 +125,32 @@ $records = $recordsStmt->fetchAll();
 // taken there). Cells stay gated by enrolment and "not held".
 $register = get_class_session_register($pdo, $classSessionId, $startDate, $endDate, false, false);
 
-// Credit balance per student, shown in the register next to each name so the
-// marker can see who's run out. Level belongs to the STUDENT now, not the class
-// — each one's own active subscription (if exactly one for this branch)
-// determines which (branch, level) bucket to show. Ambiguous (0 or 2+ active
-// levels) students show no badge here; resolved per-row at save time instead.
+// Level + credit balance per student, shown in the register next to each name.
+// Both are global now — level is directly assigned per student (see
+// student_current_level()) and credits carry across every branch — so this
+// is shown for every student who has a level assigned, not scoped to this
+// session's branch.
 $creditByStudent  = [];
+$studentLevelId   = [];
 $studentLevelName = [];
 foreach ($register['students'] as $st) {
-    $sid        = (int)$st['id'];
-    $candidates = student_level_candidates($pdo, $sid, (int)$session['branch_id']);
-    if (count($candidates) === 1) {
-        $studentLevelName[$sid] = $candidates[0]['level_name'];
-        $creditByStudent[$sid]  = credit_balance($pdo, $sid, (int)$session['branch_id'], (int)$candidates[0]['level_id']);
+    $sid = (int)$st['id'];
+    $lvl = student_current_level($pdo, $sid);
+    if ($lvl !== null) {
+        $studentLevelId[$sid]   = (int)$lvl['level_id'];
+        $studentLevelName[$sid] = $lvl['level_name'];
+        $creditByStudent[$sid]  = credit_balance($pdo, $sid, (int)$lvl['level_id']);
     }
 }
+
+// Every ACTIVE level (grouped by programme), for the register's level-assign picker.
+$levelOptions = $pdo->query("
+    SELECT l.id, l.name AS level_name, p.name AS programme_name
+    FROM levels l
+    INNER JOIN programmes p ON l.programme_id = p.id
+    WHERE l.status = 'ACTIVE'
+    ORDER BY p.name, l.sort_order, l.name
+")->fetchAll();
 
 $regCell = [
     'PRESENT' => ['P',  'reg-present'],
@@ -285,9 +297,167 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <?php if ($canTakeAttendance && $classActive && $regSelectedDate !== null): ?>
-                <div style="margin:0 0 16px;">
-                    <label style="font-weight:600;">Teacher for <?php echo e(date('D, j M Y', strtotime($regSelectedDate))); ?></label>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;">
+                <div class="att-walkin" style="margin:0 0 18px;padding:14px 16px;border:1px solid var(--border-light);border-radius:12px;background:var(--page-bg);">
+                    <label style="font-weight:700;font-size:14.5px;">Add a student for <?php echo e(date('D, j M Y', strtotime($regSelectedDate))); ?></label>
+                    <p class="muted-text" style="margin:2px 0 8px;">
+                        Students aren't locked into a fixed weekly roster — search a name or code, then tap it to book them into this class session.
+                    </p>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <div style="position:relative;min-width:240px;flex:1 1 320px;max-width:420px;">
+                            <input type="text" id="walkInSearch" class="filter-input" style="width:100%;"
+                                   placeholder="Search by name or code..." autocomplete="off">
+                            <div id="walkInResults" style="display:none;position:absolute;z-index:20;top:100%;left:0;right:0;
+                                 background:var(--card-bg);border:1px solid var(--border);border-radius:8px;margin-top:4px;
+                                 max-height:260px;overflow-y:auto;box-shadow:0 6px 18px rgba(0,0,0,.12);"></div>
+                        </div>
+                        <span id="walkInStatus" class="muted-text"></span>
+                    </div>
+                </div>
+                <script>
+                (function () {
+                    var searchInput = document.getElementById('walkInSearch');
+                    var results     = document.getElementById('walkInResults');
+                    var status      = document.getElementById('walkInStatus');
+                    if (!searchInput || !results) { return; }
+
+                    var debounceTimer = null;
+                    var currentQuery  = 0;
+                    var currentItems  = [];
+                    var activeIndex   = -1;
+                    var busy          = false;
+
+                    function hideResults() {
+                        results.style.display = 'none';
+                        results.innerHTML = '';
+                        currentItems = [];
+                        activeIndex = -1;
+                    }
+
+                    function highlight() {
+                        Array.prototype.forEach.call(results.children, function (row, i) {
+                            row.style.background = (i === activeIndex) ? 'var(--page-bg)' : '';
+                        });
+                    }
+
+                    function addStudent(s) {
+                        if (busy) { return; }
+                        busy = true;
+                        searchInput.disabled = true;
+                        status.textContent = 'Adding ' + s.full_name + '...';
+                        hideResults();
+
+                        var body = new FormData();
+                        body.append('csrf_token', '<?php echo e(csrf_token()); ?>');
+                        body.append('class_session_id', '<?php echo e($classSessionId); ?>');
+                        body.append('date', '<?php echo e($regSelectedDate); ?>');
+                        body.append('student_code', s.student_code);
+
+                        fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/book-student.php', {
+                            method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
+                        })
+                            .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+                            .then(function (d) {
+                                if (d && d.ok) {
+                                    status.textContent = 'Added ' + d.student_name + ' — reloading...';
+                                    setTimeout(function () { window.location.reload(); }, 500);
+                                } else {
+                                    busy = false;
+                                    searchInput.disabled = false;
+                                    searchInput.value = '';
+                                    searchInput.focus();
+                                    status.textContent = (d && d.error) || 'Could not add student.';
+                                }
+                            })
+                            .catch(function () {
+                                busy = false;
+                                searchInput.disabled = false;
+                                status.textContent = 'Network error — student not added.';
+                            });
+                    }
+
+                    function renderResults(items) {
+                        currentItems = items;
+                        activeIndex = -1;
+                        results.innerHTML = '';
+                        if (!items.length) {
+                            results.style.display = 'none';
+                            return;
+                        }
+                        items.forEach(function (s, i) {
+                            var row  = document.createElement('div');
+                            row.style.cssText = 'padding:10px 12px;cursor:pointer;';
+                            var name = document.createElement('span');
+                            name.textContent = s.full_name;
+                            name.style.fontWeight = '700';
+                            var code = document.createElement('span');
+                            code.textContent = ' ' + s.student_code;
+                            code.style.cssText = 'color:var(--text-muted);font-size:12px;';
+                            row.appendChild(name);
+                            row.appendChild(code);
+                            row.addEventListener('mouseenter', function () { activeIndex = i; highlight(); });
+                            row.addEventListener('click', function () { addStudent(s); });
+                            results.appendChild(row);
+                        });
+                        results.style.display = 'block';
+                    }
+
+                    searchInput.addEventListener('input', function () {
+                        status.textContent = '';
+                        var q = searchInput.value.trim();
+                        clearTimeout(debounceTimer);
+                        if (q.length < 2) { hideResults(); return; }
+                        debounceTimer = setTimeout(function () {
+                            var myQuery = ++currentQuery;
+                            fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/search-students.php?q=' + encodeURIComponent(q), {
+                                headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
+                            })
+                                .then(function (r) { return r.json().catch(function () { return []; }); })
+                                .then(function (items) {
+                                    if (myQuery !== currentQuery) { return; } // a newer keystroke already superseded this
+                                    renderResults(items);
+                                })
+                                .catch(function () { hideResults(); });
+                        }, 250);
+                    });
+
+                    // Arrow keys move through results, Enter books the highlighted one (or the
+                    // only match) — lets a teacher add a student without touching the mouse.
+                    searchInput.addEventListener('keydown', function (e) {
+                        if (!currentItems.length) { return; }
+                        if (e.key === 'ArrowDown') {
+                            e.preventDefault();
+                            activeIndex = Math.min(activeIndex + 1, currentItems.length - 1);
+                            highlight();
+                        } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            activeIndex = Math.max(activeIndex - 1, 0);
+                            highlight();
+                        } else if (e.key === 'Enter') {
+                            e.preventDefault();
+                            var pick = activeIndex >= 0 ? currentItems[activeIndex]
+                                     : (currentItems.length === 1 ? currentItems[0] : null);
+                            if (pick) { addStudent(pick); }
+                        } else if (e.key === 'Escape') {
+                            hideResults();
+                        }
+                    });
+
+                    document.addEventListener('click', function (e) {
+                        if (e.target !== searchInput && !results.contains(e.target)) { hideResults(); }
+                    });
+                })();
+                </script>
+            <?php endif; ?>
+
+            <h3 style="margin:4px 0 8px;">Register</h3>
+            <?php require __DIR__ . '/../../../includes/partials/attendance_register.php'; ?>
+
+            <?php if ($canTakeAttendance && $classActive && $regSelectedDate !== null): ?>
+                <details class="att-more" style="margin:0 0 12px;">
+                    <summary style="cursor:pointer;font-weight:600;font-size:14px;color:var(--text-body);padding:8px 0;">
+                        Set teacher for <?php echo e(date('D, j M Y', strtotime($regSelectedDate))); ?>
+                    </summary>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;padding-bottom:4px;">
                         <select id="occTeacherSel" class="filter-input">
                             <option value="">— Not set —</option>
                             <?php foreach ($branchTeachers as $bt): ?>
@@ -298,7 +468,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </select>
                         <span id="occTeacherStatus" class="muted-text"></span>
                     </div>
-                </div>
+                </details>
                 <script>
                 (function () {
                     var sel = document.getElementById('occTeacherSel');
@@ -329,128 +499,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </script>
             <?php endif; ?>
 
-            <?php if ($canTakeAttendance && $classActive && $regSelectedDate !== null): ?>
-                <div style="margin:0 0 16px;">
-                    <label style="font-weight:600;">Add a student for <?php echo e(date('D, j M Y', strtotime($regSelectedDate))); ?></label>
-                    <p class="muted-text" style="margin:2px 0 6px;">
-                        Students aren't locked into a fixed weekly roster — search and book anyone in for this date.
-                    </p>
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                        <div style="position:relative;min-width:240px;">
-                            <input type="text" id="walkInSearch" class="filter-input" style="width:100%;"
-                                   placeholder="Search by name or code..." autocomplete="off">
-                            <div id="walkInResults" style="display:none;position:absolute;z-index:20;top:100%;left:0;right:0;
-                                 background:var(--card-bg);border:1px solid var(--border);border-radius:8px;margin-top:4px;
-                                 max-height:220px;overflow-y:auto;box-shadow:0 6px 18px rgba(0,0,0,.12);"></div>
-                        </div>
-                        <button type="button" id="walkInBtn" class="btn-dark" disabled>Add to this date</button>
-                        <span id="walkInStatus" class="muted-text"></span>
-                    </div>
-                </div>
-                <script>
-                (function () {
-                    var searchInput = document.getElementById('walkInSearch');
-                    var results     = document.getElementById('walkInResults');
-                    var btn         = document.getElementById('walkInBtn');
-                    var status      = document.getElementById('walkInStatus');
-                    if (!searchInput || !btn) { return; }
-
-                    var selectedCode = null;
-                    var debounceTimer = null;
-                    var currentQuery = 0;
-
-                    function clearSelection() {
-                        selectedCode = null;
-                        btn.disabled = true;
-                    }
-
-                    function hideResults() {
-                        results.style.display = 'none';
-                        results.innerHTML = '';
-                    }
-
-                    function renderResults(items) {
-                        results.innerHTML = '';
-                        if (!items.length) {
-                            results.style.display = 'none';
-                            return;
-                        }
-                        items.forEach(function (s) {
-                            var row = document.createElement('div');
-                            row.textContent = s.full_name + ' (' + s.student_code + ')';
-                            row.style.cssText = 'padding:8px 12px;cursor:pointer;';
-                            row.addEventListener('mouseenter', function () { row.style.background = 'var(--page-bg)'; });
-                            row.addEventListener('mouseleave', function () { row.style.background = ''; });
-                            row.addEventListener('click', function () {
-                                searchInput.value = s.full_name + ' (' + s.student_code + ')';
-                                selectedCode = s.student_code;
-                                btn.disabled = false;
-                                hideResults();
-                            });
-                            results.appendChild(row);
-                        });
-                        results.style.display = 'block';
-                    }
-
-                    searchInput.addEventListener('input', function () {
-                        clearSelection();
-                        var q = searchInput.value.trim();
-                        clearTimeout(debounceTimer);
-                        if (q.length < 2) { hideResults(); return; }
-                        debounceTimer = setTimeout(function () {
-                            var myQuery = ++currentQuery;
-                            fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/search-students.php?q=' + encodeURIComponent(q), {
-                                headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
-                            })
-                                .then(function (r) { return r.json().catch(function () { return []; }); })
-                                .then(function (items) {
-                                    if (myQuery !== currentQuery) { return; } // a newer keystroke already superseded this
-                                    renderResults(items);
-                                })
-                                .catch(function () { hideResults(); });
-                        }, 250);
-                    });
-
-                    document.addEventListener('click', function (e) {
-                        if (e.target !== searchInput && !results.contains(e.target)) { hideResults(); }
-                    });
-
-                    btn.addEventListener('click', function () {
-                        if (!selectedCode) { return; }
-                        var body = new FormData();
-                        body.append('csrf_token', '<?php echo e(csrf_token()); ?>');
-                        body.append('class_session_id', '<?php echo e($classSessionId); ?>');
-                        body.append('date', '<?php echo e($regSelectedDate); ?>');
-                        body.append('student_code', selectedCode);
-                        btn.disabled = true;
-                        fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/book-student.php', {
-                            method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
-                        })
-                            .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
-                            .then(function (d) {
-                                if (d && d.ok) {
-                                    status.textContent = 'Added ' + d.student_name + ' — reloading...';
-                                    setTimeout(function () { window.location.reload(); }, 600);
-                                } else {
-                                    btn.disabled = false;
-                                    status.textContent = (d && d.error) || 'Could not add student.';
-                                }
-                            })
-                            .catch(function () {
-                                btn.disabled = false;
-                                status.textContent = 'Network error.';
-                            });
-                    });
-                })();
-                </script>
-            <?php endif; ?>
-
-            <h3 style="margin:4px 0 8px;">Register</h3>
-            <?php require __DIR__ . '/../../../includes/partials/attendance_register.php'; ?>
-
             <?php if ($canTakeAttendance): ?>
-                <div style="margin-top:6px;padding-top:16px;border-top:1px solid var(--border-light);">
-                    <h3 style="margin:0 0 4px;">Sessions not held / replacements</h3>
+                <details class="att-more" style="margin-top:6px;padding-top:16px;border-top:1px solid var(--border-light);"<?php echo !empty($cancelledCols) ? ' open' : ''; ?>>
+                    <summary style="cursor:pointer;font-weight:600;font-size:14px;color:var(--text-body);padding:2px 0 8px;">Sessions not held / replacements</summary>
                     <p class="muted-text" style="margin:0 0 12px;">Mark a date the class didn't run, then optionally schedule a makeup.</p>
 
                     <?php if (!$classActive): ?>
@@ -533,10 +584,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             </div>
                         <?php endif; ?>
                     <?php endif; ?>
-                </div>
+                </details>
             <?php endif; ?>
 
-            <h3 style="margin:18px 0 8px;">Detailed records</h3>
+            <details class="att-more" style="margin-top:18px;">
+                <summary style="cursor:pointer;font-weight:600;font-size:14px;color:var(--text-body);padding:2px 0 8px;">
+                    Detailed records (<?php echo count($records); ?>)
+                </summary>
             <div class="table-scroll">
                 <table>
                     <thead>
@@ -597,6 +651,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 Showing <?php echo count($records); ?> record<?php echo count($records) !== 1 ? 's' : ''; ?>
                 from <?php echo e($startDate); ?> to <?php echo e($endDate); ?>.
             </p>
+            </details>
         </div>
     </div>
 

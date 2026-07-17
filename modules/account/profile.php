@@ -19,7 +19,9 @@ require_once __DIR__ . '/../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
-$days = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
+$days  = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
+$today = date('Y-m-d');
+$studentOccTeachers = [];
 
 $currentUserId = (int)($_SESSION['user_id'] ?? 0);
 $currentRole   = current_user_role();
@@ -27,8 +29,10 @@ $isAdmin       = in_array($currentRole, [ROLE_SUPER_ADMIN, ROLE_ADMIN], true);
 
 /* -------------------------------------------------------------------------
    Resolve whose profile we're viewing.
-   No params  => your own profile (any role).
-   ?teacher_id / ?student_id => admin/super-admin viewing someone else.
+   No params      => your own profile (any role).
+   ?teacher_id / ?user_id => admin/super-admin viewing someone else.
+   ?student_id    => admin/super-admin (any student), or a teacher viewing a
+                      student at a branch they're assigned to (read-only).
 ------------------------------------------------------------------------- */
 $viewTeacherId = isset($_GET['teacher_id']) ? (int)$_GET['teacher_id'] : 0;
 $viewStudentId = isset($_GET['student_id']) ? (int)$_GET['student_id'] : 0;
@@ -40,9 +44,37 @@ $backLink     = null;
 $editLink     = null;
 $editLabel    = '';
 
+// A teacher may view (but not edit) a student's profile — scoped to students
+// at a branch they're assigned to — for the same reason they can take
+// attendance/assign a level for that student: they need the context, but
+// account-level editing (username, email, address, ...) stays admin-only.
+$currentTeacherId = null;
+if ($currentRole === ROLE_TEACHER) {
+    $tSelf = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :uid LIMIT 1");
+    $tSelf->execute(['uid' => $currentUserId]);
+    $currentTeacherId = (int)$tSelf->fetchColumn() ?: null;
+}
+$isTeacherViewingStudent = ($currentRole === ROLE_TEACHER && $viewStudentId > 0 && $viewTeacherId === 0 && $viewUserId === 0);
+
 if ($viewTeacherId > 0 || $viewStudentId > 0 || $viewUserId > 0) {
-    if (!$isAdmin) {
+    if (!$isAdmin && !$isTeacherViewingStudent) {
         redirect('modules/account/profile.php'); // only staff may view others
+    }
+
+    if ($isTeacherViewingStudent) {
+        if (!$currentTeacherId) {
+            render_error_page('Teacher profile not found.', 404);
+        }
+        $inBranch = $pdo->prepare("
+            SELECT 1 FROM student_branches sb
+            INNER JOIN teacher_branches tb ON sb.branch_id = tb.branch_id
+            WHERE sb.student_id = :sid AND tb.teacher_id = :tid
+            LIMIT 1
+        ");
+        $inBranch->execute(['sid' => $viewStudentId, 'tid' => $currentTeacherId]);
+        if (!$inBranch->fetchColumn()) {
+            render_error_page('You are not assigned to this student\'s branch.', 403);
+        }
     }
 
     if ($viewTeacherId > 0) {
@@ -61,11 +93,13 @@ if ($viewTeacherId > 0 || $viewStudentId > 0 || $viewUserId > 0) {
         $r->execute(['id' => $viewStudentId]);
         $owner = $r->fetchColumn();
         if (!$owner) {
-            redirect('modules/admin/students/index.php');
+            redirect($isAdmin ? 'modules/admin/students/index.php' : 'modules/account/profile.php');
         }
         $targetUserId = (int)$owner;
-        $backLink  = BASE_URL . '/modules/admin/students/index.php';
-        $editLink  = BASE_URL . '/modules/admin/students/edit.php?id=' . $viewStudentId;
+        // Editing the account stays admin-only; a teacher gets a read view with
+        // no Edit button and no admin-only Back link.
+        $backLink  = $isAdmin ? BASE_URL . '/modules/admin/students/index.php' : null;
+        $editLink  = $isAdmin ? BASE_URL . '/modules/admin/students/edit.php?id=' . $viewStudentId : null;
         $editLabel = 'Edit Student';
     } else {
         // Viewing by user id (e.g. from the Users list).
@@ -177,13 +211,57 @@ if ($role === ROLE_STUDENT) {
             ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
         ");
         $schStmt->execute(['student_id' => $studentProfile['id']]);
-        foreach ($schStmt->fetchAll() as $s) {
+        $studentSchedule = $schStmt->fetchAll();
+        foreach ($studentSchedule as $s) {
             $sessionsByDay[$s['day_of_week']][] = $s;
             $scheduleCount++;
         }
 
+        // Who's actually confirmed to teach each occurrence this week — a takeover
+        // can differ from the class's default teacher_name fetched above.
+        ensure_class_session_teacher_assignments_table($pdo);
+        $weekStartForSchedule = getSessionDateForSelectedWeek($today, 'MONDAY');
+        $weekEndForSchedule   = date('Y-m-d', strtotime($weekStartForSchedule . ' +6 days'));
+        $studentOccTeachers = get_session_teachers_for_range(
+            $pdo,
+            array_column($studentSchedule, 'session_id'),
+            $weekStartForSchedule,
+            $weekEndForSchedule
+        );
+
         ensure_enrollment_history_table($pdo);
         $enrollmentHistory = get_enrollment_history($pdo, (int)$studentProfile['id']);
+    }
+}
+
+/* ---------------- Current level (global — same at every branch) ---------------- */
+// Editable by admin, or by the teacher already validated above as sharing a
+// branch with this student — never by the student viewing their own profile
+// (still shown there, read-only). Credits are global too — one balance per
+// level, shown next to the level pill.
+$currentLevel   = null;
+$levelOptions   = [];
+$canManageLevel = $studentProfile && !$isSelf && ($isAdmin || $currentRole === ROLE_TEACHER);
+
+$studentDeposits = [];
+
+if ($studentProfile) {
+    ensure_packages_schema($pdo);
+    ensure_credits_schema($pdo);
+    ensure_student_levels_schema($pdo);
+    ensure_deposits_schema($pdo);
+
+    $currentLevel    = student_current_level($pdo, (int)$studentProfile['id']);
+    $studentDeposits = student_deposits_for_student($pdo, (int)$studentProfile['id']);
+
+    if ($canManageLevel) {
+        $levelOptions = $pdo->query("
+            SELECT l.id, l.name AS level_name, p.name AS programme_name
+            FROM levels l
+            INNER JOIN programmes p ON l.programme_id = p.id
+            WHERE l.status = 'ACTIVE'
+            ORDER BY p.name, l.sort_order, l.name
+        ")->fetchAll();
     }
 }
 
@@ -270,6 +348,159 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             </div>
         </div>
 
+        <?php if ($studentProfile): ?>
+        <div class="content-card">
+            <h2>Current Level</h2>
+            <p class="muted-text">This is the same level everywhere — it isn't set per branch.</p>
+
+            <?php if ($currentLevel):
+                $currentBalance = credit_balance($pdo, (int)$studentProfile['id'], (int)$currentLevel['level_id']); ?>
+                <span class="pill pill-success level-pill"><?php echo e($currentLevel['programme_name'] . ' · ' . $currentLevel['level_name']); ?></span>
+                <span class="pill <?php echo $currentBalance <= 0 ? 'pill-danger' : 'pill-success'; ?> level-pill"><?php echo $currentBalance; ?> credit<?php echo $currentBalance === 1 ? '' : 's'; ?></span>
+            <?php else: ?>
+                <span class="pill pill-warning level-pill">No level assigned</span>
+            <?php endif; ?>
+
+            <?php if ($canManageLevel): ?>
+                <button type="button" class="level-edit-toggle" aria-expanded="false" aria-controls="level-edit-global">
+                    <span aria-hidden="true">&#9998;</span> Change level
+                </button>
+                <div class="level-edit-row" id="level-edit-global" hidden>
+                    <select class="level-assign-sel form-control" data-student="<?php echo (int)$studentProfile['id']; ?>">
+                        <option value="">— No level —</option>
+                        <?php $curProg = null; foreach ($levelOptions as $lo):
+                            if ($lo['programme_name'] !== $curProg):
+                                if ($curProg !== null) echo '</optgroup>';
+                                $curProg = $lo['programme_name'];
+                                echo '<optgroup label="' . e($curProg) . '">';
+                            endif;
+                        ?>
+                            <option value="<?php echo (int)$lo['id']; ?>" <?php echo ($currentLevel && (int)$currentLevel['level_id'] === (int)$lo['id']) ? 'selected' : ''; ?>>
+                                <?php echo e($lo['level_name']); ?>
+                            </option>
+                        <?php endforeach; if ($curProg !== null) echo '</optgroup>'; ?>
+                    </select>
+                    <span class="level-assign-status muted-text"></span>
+                </div>
+                <p class="muted-text" style="margin-top:10px;">Changing this applies at every branch this student attends. It doesn't move existing credit balances between levels.</p>
+            <?php endif; ?>
+        </div>
+
+        <?php if (!empty($studentDeposits)): ?>
+        <div class="content-card">
+            <h2>Deposit</h2>
+            <p class="muted-text" style="margin-top:-4px;">Refundable deposits charged to this student, and whether they've been returned.</p>
+
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                    <tr>
+                        <th>Deposit</th>
+                        <th>Amount</th>
+                        <th>Collected</th>
+                        <th>Status</th>
+                        <?php if ($isAdmin): ?><th></th><?php endif; ?>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <?php foreach ($studentDeposits as $dep): ?>
+                        <tr>
+                            <td data-label="Deposit"><?php echo e($dep['item_label'] ?: 'Deposit (refundable)'); ?></td>
+                            <td data-label="Amount">RM<?php echo number_format((float)$dep['amount'], 2); ?></td>
+                            <td data-label="Collected"><?php echo e($dep['collected_at']); ?></td>
+                            <td data-label="Status">
+                                <?php if ($dep['status'] === 'HELD'): ?>
+                                    <span class="pill pill-warning">Held</span>
+                                <?php else: ?>
+                                    <span class="pill pill-neutral">Returned</span><br>
+                                    <small style="color:var(--text-muted);">
+                                        RM<?php echo number_format((float)$dep['returned_amount'], 2); ?> on <?php echo e($dep['returned_at']); ?>
+                                    </small>
+                                <?php endif; ?>
+                            </td>
+                            <?php if ($isAdmin): ?>
+                            <td data-label="">
+                                <?php if ($dep['status'] === 'HELD' && can('create', 'module_billing')): ?>
+                                    <a href="<?php echo BASE_URL; ?>/modules/admin/billing/return-deposit.php?id=<?php echo (int)$dep['id']; ?>">Return</a>
+                                <?php endif; ?>
+                            </td>
+                            <?php endif; ?>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        <?php endif; ?>
+
+        <style>
+            .level-pill { font-size:14px; padding:7px 16px; }
+            .level-edit-toggle {
+                background:none; border:1px dashed transparent; cursor:pointer; font:inherit;
+                padding:3px 8px; border-radius:6px; color:var(--primary); margin-left:10px;
+                font-size:12px; font-weight:600; display:inline-flex; align-items:center; gap:4px;
+            }
+            .level-edit-toggle:hover, .level-edit-toggle:focus-visible { border-color:var(--primary); background:var(--page-bg); outline:none; }
+            .level-edit-row { display:flex; flex-direction:column; gap:6px; width:100%; max-width:360px; margin-top:10px; }
+        </style>
+
+        <?php if ($canManageLevel): ?>
+        <script>
+        (function () {
+            document.querySelectorAll('.level-edit-toggle').forEach(function (btn) {
+                btn.addEventListener('click', function () {
+                    var row = document.getElementById(btn.getAttribute('aria-controls'));
+                    if (!row) { return; }
+                    var willOpen = row.hidden;
+                    row.hidden = !willOpen;
+                    btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+                    if (willOpen) {
+                        var sel = row.querySelector('select');
+                        if (sel) { sel.focus(); }
+                    }
+                });
+            });
+
+            var CSRF = '<?php echo e(csrf_token()); ?>';
+            document.querySelectorAll('.level-assign-sel').forEach(function (sel) {
+                var prev = sel.value;
+                sel.addEventListener('change', function () {
+                    var status = sel.closest('.level-edit-row').querySelector('.level-assign-status');
+                    if (!sel.value) { sel.value = prev; return; }
+
+                    var body = new FormData();
+                    body.append('csrf_token', CSRF);
+                    body.append('student_id', sel.getAttribute('data-student'));
+                    body.append('level_id', sel.value);
+
+                    sel.disabled = true;
+                    if (status) { status.textContent = 'Saving…'; }
+                    fetch('<?php echo BASE_URL; ?>/modules/admin/attendance/promote-level.php', {
+                        method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
+                    })
+                        .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
+                        .then(function (d) {
+                            if (d && d.ok) {
+                                if (status) { status.textContent = 'Saved — reloading…'; }
+                                window.location.reload();
+                            } else {
+                                sel.disabled = false;
+                                sel.value = prev;
+                                if (status) { status.textContent = (d && d.error) ? d.error : 'Could not save.'; }
+                            }
+                        })
+                        .catch(function () {
+                            sel.disabled = false;
+                            sel.value = prev;
+                            if (status) { status.textContent = 'Network error.'; }
+                        });
+                });
+            });
+        })();
+        </script>
+        <?php endif; ?>
+        <?php endif; ?>
+
         <div class="content-card">
             <h2>Account Details</h2>
             <div class="detail-grid">
@@ -281,6 +512,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <span class="detail-label">Username</span>
                     <span class="detail-value"><?php echo e($user['username']); ?></span>
                 </div>
+                <?php if (!$isTeacherViewingStudent): ?>
                 <div class="detail-item">
                     <span class="detail-label">Email</span>
                     <span class="detail-value"><?php echo e($user['email']); ?></span>
@@ -289,10 +521,12 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <span class="detail-label">Mobile Number</span>
                     <span class="detail-value"><?php echo e($user['mobile_number'] ?: '—'); ?></span>
                 </div>
+                <?php endif; ?>
                 <div class="detail-item">
                     <span class="detail-label">Gender</span>
                     <span class="detail-value"><?php echo e($user['gender'] ?: '—'); ?></span>
                 </div>
+                <?php if (!$isTeacherViewingStudent): ?>
                 <div class="detail-item">
                     <span class="detail-label">Date of Birth</span>
                     <span class="detail-value"><?php echo e($user['date_of_birth'] ?: '—'); ?></span>
@@ -301,6 +535,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <span class="detail-label">ID Number</span>
                     <span class="detail-value"><?php echo e($user['id_number'] ?: '—'); ?></span>
                 </div>
+                <?php endif; ?>
                 <div class="detail-item">
                     <span class="detail-label">Account Created</span>
                     <span class="detail-value"><?php echo e($user['created_at'] ?: '—'); ?></span>
@@ -312,6 +547,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             </div>
         </div>
 
+        <?php if (!$isTeacherViewingStudent): ?>
         <div class="content-card">
             <h2>Address</h2>
             <div class="detail-grid">
@@ -344,6 +580,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 </div>
             </div>
         </div>
+        <?php endif; ?>
 
         <?php if ($teacherProfile): ?>
         <div class="content-card">
@@ -470,7 +707,14 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         </div>
 
                         <?php foreach ($sessions as $s): ?>
-                        <?php $accentColor = $cardColors[$s['class_id'] % count($cardColors)]; ?>
+                        <?php
+                            $accentColor = $cardColors[$s['class_id'] % count($cardColors)];
+                            $occTeacherName = null;
+                            if ($studentProfile) {
+                                $occDate = getSessionDateForSelectedWeek($today, $day);
+                                $occTeacherName = $studentOccTeachers[$s['session_id'] . '|' . $occDate]['full_name'] ?? null;
+                            }
+                        ?>
                         <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">
                             <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
                             <div class="kanban-card-code"><?php echo e($s['class_code']); ?></div>
@@ -484,7 +728,11 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                                 </span>
                                 <span class="kanban-card-students">
                                     <?php if ($studentProfile): ?>
-                                        <?php echo e($s['teacher_name'] ?? '—'); ?>
+                                        <?php if ($occTeacherName): ?>
+                                            <?php echo e($occTeacherName); ?>
+                                        <?php else: ?>
+                                            <?php echo e($s['teacher_name'] ?? '—'); ?>
+                                        <?php endif; ?>
                                     <?php else: ?>
                                         <?php echo e($s['student_count']); ?> student<?php echo (int)$s['student_count'] !== 1 ? 's' : ''; ?>
                                     <?php endif; ?>

@@ -295,3 +295,52 @@ ALTER TABLE student_class_payments DROP INDEX idx_scp_student_status, DROP INDEX
 | File | Purpose | Required? |
 |------|---------|-----------|
 | `sql/09_performance_indexes.sql` | Adds 27 indexes across 11 base tables | Recommended (safe to skip — app works identically, just slower on large tables) |
+
+---
+
+## 2026-07-17 — Refundable Deposit Tracker
+
+### What this release adds
+- **`student_deposits`** — tracks a deposit's lifecycle: HELD → RETURNED. A
+  deposit is charged as an ordinary `ONE_TIME` `student_class_payments` line
+  (via a `DEPOSIT`-category `fee_catalog` fee); once that line is fully paid,
+  it's recorded here as held.
+- **`student_class_payments.fee_catalog_id`** — new nullable column linking a
+  one-time fee invoice line back to the `fee_catalog` row that created it, so
+  a deposit charge can be told apart from any other one-time fee by category
+  instead of matching on the free-text label.
+- Two entry points now create a tracked deposit: **Record Package Sale**
+  (`billing/sell-package.php`) has a new "Also charge a refundable deposit"
+  option that pays instantly, and the existing "Deposit (refundable)" fee on
+  **New Student Invoice** (`billing/first-invoice.php`) is tracked once it's
+  paid in full — whether via **Record Payment** or a **proof approval**.
+- New admin page **Return Deposit** (`billing/return-deposit.php`): lists
+  every currently-held deposit and records the return (amount, method, note).
+  Linked from Billing's new "Deposits Held" stat card / button.
+- The student's **Profile** (self-view, admin view, or read-only teacher view)
+  shows a "Deposit" card listing every deposit charged and its status, with a
+  direct "Return" link for admins.
+
+### Deploy steps
+1. Pull source (git).
+2. Run the migration:
+   ```
+   mysql -u <user> -p <database> < sql/10_student_deposits.sql
+   ```
+   > Or rely on runtime `ensure_deposits_schema()` / `ensure_package_billing_columns()`,
+   > which create the same table/column on first load of any billing page.
+3. Verify: **Billing → Record Package Sale** → sell a package with the deposit
+   checkbox ticked → the student's **Profile** shows the deposit as Held →
+   **Billing → Return Deposit** → return it → status flips to Returned.
+
+### Rollback
+Additive. To reverse (only if no deposits have been charged yet):
+```sql
+DROP TABLE IF EXISTS student_deposits;
+ALTER TABLE student_class_payments DROP COLUMN fee_catalog_id;
+```
+
+### Files
+| File | Purpose | Required? |
+|------|---------|-----------|
+| `sql/10_student_deposits.sql` | Creates `student_deposits`, adds `student_class_payments.fee_catalog_id` | Yes (or rely on runtime auto-create) |

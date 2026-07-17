@@ -16,6 +16,7 @@ $pdo = $db->connect();
 
 ensure_credits_schema($pdo);          // DDL — outside any transaction
 ensure_package_billing_columns($pdo); // DDL
+ensure_deposits_schema($pdo);         // DDL
 
 $id = (int)($_GET['id'] ?? 0);
 
@@ -107,6 +108,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'note'        => 'Auto-grant on full payment (' . $payment['billing_period_start'] . ')',
                     ]);
                     $creditsGranted = true;
+                }
+            } elseif ($newStatus === 'PAID' && ($payment['fee_category'] ?? null) === 'DEPOSIT') {
+                // Deposit fee paid in full → track it as held. uniq_sd_payment
+                // guards against double-recording on a re-submitted request.
+                try {
+                    deposit_charge($pdo, (int)$payment['student_id'], $id, (float)$payment['amount_due'], app_today());
+                } catch (PDOException $e) {
+                    // Already recorded — ignore.
                 }
             }
 

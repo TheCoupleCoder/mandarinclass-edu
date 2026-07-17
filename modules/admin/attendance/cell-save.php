@@ -40,9 +40,11 @@ $db  = new Database();
 $pdo = $db->connect();
 
 ensure_credits_schema($pdo);
+ensure_student_levels_schema($pdo);
 ensure_class_session_cancellations_table($pdo);
 ensure_class_session_replacements_table($pdo);
 ensure_class_session_teacher_assignments_table($pdo);
+ensure_class_session_teacher_log_table($pdo);
 ensure_class_session_bookings_table($pdo);
 ensure_attendance_flex_columns($pdo);
 
@@ -157,26 +159,11 @@ if (!$occTeacher && $isTeacher) {
     $occTeacher = ['teacher_id' => (int)$teacher['id']];
 }
 
-// Level belongs to the STUDENT, not the class — resolve which (branch, level)
-// credit bucket this student's attendance should spend from. The common case is
-// exactly one active subscription at this branch; zero means no deduction (same
-// silent no-op as the old "class has no level" case); more than one requires an
-// explicit level_id in the request (a mid-transition edge case) — otherwise the
-// mark is still saved, just without a credit deduction.
-$branchId        = (int)($session['branch_id'] ?? 0);
-$levelCandidates = $branchId > 0 ? student_level_candidates($pdo, $studentId, $branchId) : [];
-$levelId         = 0;
-if (count($levelCandidates) === 1) {
-    $levelId = (int)$levelCandidates[0]['level_id'];
-} elseif (count($levelCandidates) > 1) {
-    $requestedLevel = (int)($_POST['level_id'] ?? 0);
-    foreach ($levelCandidates as $lc) {
-        if ((int)$lc['level_id'] === $requestedLevel) {
-            $levelId = $requestedLevel;
-            break;
-        }
-    }
-}
+// Level belongs to the STUDENT, not the class — it's a single global
+// assignment (see student_current_level()), and credits are global too — no
+// level assigned means no deduction, but the mark is still saved either way.
+$currentLevel = student_current_level($pdo, $studentId);
+$levelId      = $currentLevel ? (int)$currentLevel['level_id'] : 0;
 
 try {
     $pdo->beginTransaction();
@@ -184,7 +171,6 @@ try {
         'class_id'         => (int)$session['class_id'],
         'class_session_id' => $classSessionId,
         'level_id'         => $levelId,
-        'branch_id'        => $branchId,
         'teacher_id'       => $occTeacher['teacher_id'] ?? null,
     ], $studentId, $date, $status);
     $pdo->commit();
@@ -204,14 +190,12 @@ audit_log(
 // Report back the student's fresh balance for the resolved level so the register
 // can update the credit badge live, without a page reload.
 $creditBalance = null;
-if ($levelId > 0 && $branchId > 0) {
-    $creditBalance = credit_balance($pdo, $studentId, $branchId, $levelId);
+if ($levelId > 0) {
+    $creditBalance = credit_balance($pdo, $studentId, $levelId);
 }
 
 echo json_encode([
-    'ok'               => true,
-    'status'           => $status,
-    'credit_balance'   => $creditBalance,
-    'level_ambiguous'  => count($levelCandidates) > 1 && $levelId === 0,
-    'level_candidates' => count($levelCandidates) > 1 ? $levelCandidates : [],
+    'ok'             => true,
+    'status'         => $status,
+    'credit_balance' => $creditBalance,
 ]);

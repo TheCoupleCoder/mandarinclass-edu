@@ -21,8 +21,6 @@ $pdo = $db->connect();
 
 ensure_fee_type_options($pdo);     // DDL — outside any transaction
 ensure_online_class_columns($pdo); // DDL
-ensure_packages_schema($pdo);      // DDL — levels table for the level selector
-ensure_credits_schema($pdo);       // DDL — classes.level_id column
 
 $error   = '';
 $heading = $isTeacher ? 'Create Class' : 'Add Class';
@@ -38,6 +36,8 @@ $branches = $pdo->query("
     ORDER BY branch_name
 ")->fetchAll();
 
+$teachersList = active_teachers_with_branches($pdo);
+
 $days = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
 
 // normalizeSessions() lives in includes/functions.php (shared by admin & teacher class forms).
@@ -46,6 +46,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $classCode = strtoupper(trim($_POST['class_code'] ?? ''));
     $className = trim($_POST['class_name'] ?? '');
     $branchId  = (int)($_POST['branch_id'] ?? 0);
+    $teacherId = (int)($_POST['teacher_id'] ?? 0) ?: null;
     $feeType   = $_POST['fee_type'] ?? 'MONTHLY';
     $feeAmount = $_POST['fee_amount'] !== '' ? (float)$_POST['fee_amount'] : 0.00;
 
@@ -92,16 +93,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $stmt = $pdo->prepare("
                 INSERT INTO classes
-                    (class_code, class_name, branch_id, fee_type, fee_amount,
+                    (class_code, class_name, branch_id, teacher_id, fee_type, fee_amount,
                      is_online, subject, capacity, start_date, end_date, status)
                 VALUES
-                    (:class_code, :class_name, :branch_id, :fee_type, :fee_amount,
+                    (:class_code, :class_name, :branch_id, :teacher_id, :fee_type, :fee_amount,
                      :is_online, :subject, :capacity, :start_date, :end_date, 'ACTIVE')
             ");
             $stmt->execute([
                 'class_code' => $classCode,
                 'class_name' => $className,
                 'branch_id'  => $branchId,
+                'teacher_id' => $teacherId,
                 'fee_type'   => $feeType,
                 'fee_amount' => $feeAmount,
                 'is_online'  => $isOnline,
@@ -205,11 +207,22 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endforeach; ?>
                 </select>
 
+                <label>Default Teacher</label>
+                <select name="teacher_id" class="form-control">
+                    <option value="">— No default teacher —</option>
+                    <?php foreach ($teachersList as $t): ?>
+                        <option value="<?php echo (int)$t['id']; ?>"
+                            <?php echo (int)($_POST['teacher_id'] ?? 0) === (int)$t['id'] ? 'selected' : ''; ?>>
+                            <?php echo e($t['full_name']); ?><?php echo $t['branches'] ? ' — ' . e($t['branches']) : ''; ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <p class="muted-text">The teacher expected to teach this class by default. Any teacher assigned to the
+                    branch can still take over — or this teacher can release — a specific session from the attendance
+                    screen, per date.</p>
+
                 <p class="muted-text">A class no longer has one fixed level — students in the same session can be at
                     different levels. Attendance deducts 1 credit from each student's own level bucket automatically.</p>
-
-                <p class="muted-text">Any teacher assigned to this class's branch can teach a given session — pick who
-                    actually taught it from the attendance screen, per date.</p>
 
                 <h3>Class Period</h3>
 
