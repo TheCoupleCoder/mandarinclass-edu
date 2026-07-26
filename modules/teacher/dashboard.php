@@ -45,11 +45,12 @@ $teacherId = $teacher['teacher_id'];
 
 $totalClassesStmt = $pdo->prepare("
     SELECT COUNT(*) AS total
-    FROM classes
-    WHERE status = 'ACTIVE'
+    FROM classes c
+    WHERE c.status = 'ACTIVE'
+      AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
 ");
 
-$totalClassesStmt->execute();
+$totalClassesStmt->execute(['teacher_id' => $teacherId]);
 
 $totalClasses = $totalClassesStmt->fetch()['total'] ?? 0;
 
@@ -58,9 +59,10 @@ $totalStudentsStmt = $pdo->prepare("
     FROM student_classes sc
     INNER JOIN classes c ON sc.class_id = c.id
     WHERE c.status = 'ACTIVE'
+      AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
 ");
 
-$totalStudentsStmt->execute();
+$totalStudentsStmt->execute(['teacher_id' => $teacherId]);
 
 $totalStudents = $totalStudentsStmt->fetch()['total'] ?? 0;
 
@@ -109,6 +111,7 @@ if ($showAttendance) {
         WHERE cs.day_of_week = :today_day
           AND c.status = 'ACTIVE'
           AND cs.status = 'ACTIVE'
+          AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
           AND NOT EXISTS (
               SELECT 1
               FROM attendance a
@@ -118,8 +121,9 @@ if ($showAttendance) {
     ");
 
     $pendingAttendanceStmt->execute([
-        'today_day'  => $todayDay,
-        'today'      => $today,
+        'today_day'   => $todayDay,
+        'today'       => $today,
+        'teacher_id'  => $teacherId,
     ]);
 
     $pendingAttendance = $pendingAttendanceStmt->fetch()['total'] ?? 0;
@@ -167,6 +171,9 @@ $upcomingSessions = $upcomingSessionsStmt->fetchAll();
 $weekDays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
 $weekByBranch = [];
 foreach ($upcomingSessions as $s) {
+    if ($s['day_of_week'] === $todayDay) {
+        continue; // today is already surfaced in the "Today's Sessions" table above
+    }
     $bid = (int)$s['branch_id'];
     if (!isset($weekByBranch[$bid])) {
         $weekByBranch[$bid] = [
@@ -181,6 +188,23 @@ foreach ($upcomingSessions as $s) {
     }
 }
 uasort($weekByBranch, fn($a, $b) => strcasecmp($a['branch_name'], $b['branch_name']));
+
+// Default the branch-tab board to a branch the teacher is actually assigned to,
+// instead of whichever branch sorts first alphabetically.
+$teacherBranchIdsStmt = $pdo->prepare("SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id");
+$teacherBranchIdsStmt->execute(['teacher_id' => $teacherId]);
+$teacherBranchIds = array_map('intval', array_column($teacherBranchIdsStmt->fetchAll(), 'branch_id'));
+
+$defaultBranchId = null;
+foreach ($weekByBranch as $bid => $branchData) {
+    if (in_array($bid, $teacherBranchIds, true)) {
+        $defaultBranchId = $bid;
+        break;
+    }
+}
+if ($defaultBranchId === null && !empty($weekByBranch)) {
+    $defaultBranchId = array_key_first($weekByBranch);
+}
 
 // Who's currently assigned to teach each occurrence this week — batched into one
 // query rather than per-row, keyed "class_session_id|date" (see set-teacher.php /
@@ -259,6 +283,55 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         from { opacity: 0; transform: translateY(3px); }
         to   { opacity: 1; transform: none; }
     }
+
+    /* Pending Attendance card doubles as a link now — give it a persistent
+       (not just hover) accent bar when there's actually something pending. */
+    .dashboard-card-alert::after {
+        opacity: 1;
+        background: linear-gradient(90deg, #d9534f 0%, #a83229 100%);
+    }
+
+    /* "Now" / "Next" badges on the Today's Sessions table, so a teacher can spot
+       the current or upcoming class without reading every start time. */
+    .pill-live, .pill-next {
+        display: inline-flex; align-items: center; gap: 4px;
+        font-size: 10px; font-weight: 800; text-transform: uppercase;
+        letter-spacing: .4px; padding: 2px 8px; border-radius: 999px;
+        margin-left: 8px; vertical-align: middle;
+    }
+    .pill-live { background: #fdeaea; color: #c0392b; }
+    .pill-live::before {
+        content: ''; width: 6px; height: 6px; border-radius: 50%; background: #c0392b;
+        animation: pillLivePulse 1.4s ease-in-out infinite;
+    }
+    @keyframes pillLivePulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+    .pill-next { background: var(--border-light); color: var(--text-muted); }
+    tr.session-row-live { background: rgba(192, 57, 43, .06); }
+    tr.session-row-next { background: rgba(109, 88, 74, .05); }
+
+    /* Slim welcome line instead of a full content-card — the greeting itself
+       carries little day-to-day value, so it shouldn't push the actionable
+       cards further down the page. */
+    .teacher-welcome-bar {
+        display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;
+        margin-bottom: 18px;
+    }
+    .teacher-welcome-name {
+        font-family: 'Playfair Display', serif; font-size: 19px; font-weight: 700;
+        color: var(--text-main);
+    }
+    .teacher-welcome-meta { font-size: 13px; color: var(--text-muted); }
+
+    /* Offset for the sticky topbar when the "Today's Sessions" stat card
+       jumps down to this section via #today-sessions. */
+    #today-sessions { scroll-margin-top: 90px; }
+
+    /* Take Attendance / View, greyed out until the teacher has taken over an
+       unassigned (or someone else's) session — nudges "claim it first". */
+    .disabled-link {
+        color: var(--text-muted); opacity: .55; cursor: not-allowed;
+        text-decoration: none;
+    }
 </style>
 
 <main class="main-content">
@@ -267,47 +340,44 @@ require_once __DIR__ . '/../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
-        <div class="content-card">
-            <h2>Welcome, <?php echo e($teacher['full_name']); ?></h2>
-            <p class="muted-text">
-                Employee Code: <strong><?php echo e($teacher['employee_code']); ?></strong>
+        <div class="teacher-welcome-bar">
+            <span class="teacher-welcome-name">Welcome, <?php echo e($teacher['full_name']); ?></span>
+            <span class="teacher-welcome-meta">
+                <?php echo e($teacher['employee_code']); ?>
                 <?php if (!empty($teacher['specialization'])): ?>
-                    | Specialization: <strong><?php echo e($teacher['specialization']); ?></strong>
+                    &middot; <?php echo e($teacher['specialization']); ?>
                 <?php endif; ?>
-            </p>
+            </span>
         </div>
 
         <div class="dashboard-grid">
             <div class="dashboard-card">
-                <h3>Total Classes</h3>
+                <h3>Branch Classes</h3>
                 <div class="number"><?php echo e($totalClasses); ?></div>
             </div>
 
             <div class="dashboard-card">
-                <h3>Total Students</h3>
+                <h3>My Students</h3>
                 <div class="number"><?php echo e($totalStudents); ?></div>
             </div>
 
-            <div class="dashboard-card">
+            <a href="#today-sessions" class="dashboard-card">
                 <h3>Today’s Sessions</h3>
                 <div class="number"><?php echo count($todaySessions); ?></div>
-            </div>
+            </a>
 
             <?php if ($showAttendance): ?>
-            <div class="dashboard-card">
+            <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="dashboard-card<?php echo $pendingAttendance > 0 ? ' dashboard-card-alert' : ''; ?>">
                 <h3>Pending Attendance</h3>
                 <div class="number"><?php echo e($pendingAttendance); ?></div>
-            </div>
+            </a>
             <?php endif; ?>
         </div>
 
-        <div class="content-card">
+        <div class="content-card" id="today-sessions">
             <div class="page-title-row">
                 <div>
-                    <h2>Today’s Sessions</h2>
-                    <p class="muted-text">
-                        <?php echo e($today); ?>, <?php echo e($todayDay); ?>
-                    </p>
+                    <h2><?php echo e($today); ?> <span class="muted-text" style="font-weight:400;">(<?php echo e($todayDay); ?>)</span></h2>
                 </div>
 
                 <?php if ($showAttendance): ?>
@@ -325,26 +395,36 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <th>Class</th>
                         <th>Branch</th>
                         <th>Students</th>
-                        <th>Action</th>
+                        <th>Attendance</th>
+                        <th>Teacher</th>
                     </tr>
                     </thead>
 
                     <tbody>
                     <?php if (empty($todaySessions)): ?>
                         <tr>
-                            <td data-label="" colspan="5">No sessions scheduled today.</td>
+                            <td data-label="" colspan="6">No sessions scheduled today.</td>
                         </tr>
                     <?php endif; ?>
 
+                    <?php $nowTime = date('H:i:s'); $nextMarked = false; ?>
                     <?php foreach ($todaySessions as $session):
                         $occTeacher = $sessionTeachers[$session['class_session_id'] . '|' . $today] ?? null;
                         $isMine     = $occTeacher && $occTeacher['teacher_id'] === (int)$teacherId;
+                        $isLive     = $nowTime >= $session['start_time'] && $nowTime < $session['end_time'];
+                        $isNext     = !$isLive && !$nextMarked && $session['start_time'] > $nowTime;
+                        if ($isNext) { $nextMarked = true; }
                     ?>
-                        <tr>
+                        <tr class="<?php echo $isLive ? 'session-row-live' : ($isNext ? 'session-row-next' : ''); ?>">
                             <td data-label="Time">
                                 <?php echo e(substr($session['start_time'], 0, 5)); ?>
                                 -
                                 <?php echo e(substr($session['end_time'], 0, 5)); ?>
+                                <?php if ($isLive): ?>
+                                    <span class="pill pill-live">Now</span>
+                                <?php elseif ($isNext): ?>
+                                    <span class="pill pill-next">Next</span>
+                                <?php endif; ?>
                             </td>
 
                             <td data-label="Class">
@@ -356,17 +436,25 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
                             <td data-label="Students"><?php echo e($session['student_count']); ?></td>
 
-                            <td data-label="">
-                                <?php if ($showAttendance): ?>
+                            <td data-label="Attendance">
+                                <?php if ($showAttendance && $isMine): ?>
                                 <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/take.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">
                                     Take Attendance
                                 </a>
-                                |
+                                <br>
                                 <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">
                                     View
                                 </a>
+                                <?php elseif ($showAttendance): ?>
+                                <span class="disabled-link" title="Take over this session to manage its attendance">Take Attendance</span>
                                 <br>
+                                <span class="disabled-link" title="Take over this session to manage its attendance">View</span>
+                                <?php else: ?>
+                                <span class="muted-text">&mdash;</span>
                                 <?php endif; ?>
+                            </td>
+
+                            <td data-label="Teacher">
                                 <span class="session-teacher-control" data-session="<?php echo (int)$session['class_session_id']; ?>" data-date="<?php echo e($today); ?>">
                                     <?php if ($isMine): ?>
                                         <span class="pill pill-success">You're teaching</span>
@@ -403,8 +491,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
                 <div class="branch-tabs" role="tablist">
                     <?php $branchTabIndex = 0; ?>
-                    <?php foreach ($weekByBranch as $branchData): ?>
-                    <button type="button" role="tab" class="branch-tab<?php echo $branchTabIndex === 0 ? ' active' : ''; ?>" data-branch-tab="<?php echo $branchTabIndex; ?>">
+                    <?php foreach ($weekByBranch as $bid => $branchData): ?>
+                    <button type="button" role="tab" class="branch-tab<?php echo $bid === $defaultBranchId ? ' active' : ''; ?>" data-branch-tab="<?php echo $branchTabIndex; ?>">
                         <?php echo e($branchData['branch_name']); ?>
                         <span class="branch-tab-count"><?php echo $branchData['count']; ?></span>
                     </button>
@@ -414,8 +502,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
                 <div class="branch-tab-panels">
                     <?php $branchTabIndex = 0; ?>
-                    <?php foreach ($weekByBranch as $branchData): ?>
-                    <div class="branch-tab-panel<?php echo $branchTabIndex === 0 ? ' active' : ''; ?>" data-branch-panel="<?php echo $branchTabIndex; ?>">
+                    <?php foreach ($weekByBranch as $bid => $branchData): ?>
+                    <div class="branch-tab-panel<?php echo $bid === $defaultBranchId ? ' active' : ''; ?>" data-branch-panel="<?php echo $branchTabIndex; ?>">
                         <?php $activeDays = array_filter($branchData['days'], fn($s) => !empty($s)); ?>
                         <div class="kanban-board">
                             <?php foreach ($activeDays as $day => $sessions): ?>
@@ -496,6 +584,11 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         var releaseBtn = e.target.closest('.sessReleaseBtn');
         var btn        = takeBtn || releaseBtn;
         if (!btn) { return; }
+
+        var confirmMsg = takeBtn
+            ? 'Take over this session? You will be marked as the teacher for this occurrence.'
+            : 'Release this session? It will become unassigned again.';
+        if (!confirm(confirmMsg)) { return; }
 
         var wrap   = btn.closest('.session-teacher-control');
         var status = wrap.querySelector('.control-status');
