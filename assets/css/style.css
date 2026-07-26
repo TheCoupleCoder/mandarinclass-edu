@@ -2313,9 +2313,21 @@ body.ui-contrast .muted-text { color: #333 !important; }
 .cs-time { font-size: 11px; font-weight: 700; color: var(--primary); letter-spacing: .2px; }
 .cs-name { font-size: 13px; font-weight: 700; color: var(--text-main); line-height: 1.35; margin-top: 2px; }
 .cs-subject { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
-.cs-online-badge {
-    display: inline-block; margin-top: 6px; font-size: 10px; font-weight: 700; color: #1971c2;
-    background: rgba(25,113,194,.1); border-radius: 999px; padding: 2px 8px;
+
+.cs-meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.cs-avatar {
+    flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--primary); color: var(--card-bg);
+    font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+}
+.cs-avatar.unassigned { background: var(--border); color: var(--text-muted); }
+.cs-spots {
+    font-size: 10.5px; font-weight: 700; color: #2f9e44; background: rgba(47,158,68,.12);
+    border-radius: 999px; padding: 2px 8px;
+}
+.cs-spots.full { color: #c92a2a; background: rgba(201,42,42,.1); }
+.cs-online {
+    font-size: 9.5px; font-weight: 700; color: #1971c2; background: rgba(25,113,194,.1);
+    border-radius: 999px; padding: 2px 7px; margin-left: auto;
 }
 
 .class-slot-detail {

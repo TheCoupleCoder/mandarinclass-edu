@@ -78,6 +78,17 @@ if (!empty($branchIds)) {
 
 function schedFmtTime(string $t): string { return date('g:ia', strtotime($t)); }
 
+/** Up to 2 uppercase initials from a teacher's name, or '?' when unassigned. */
+function schedTeacherInitials(?string $name): string {
+    if (!$name || trim($name) === '') return '?';
+    $parts = preg_split('/\s+/', trim($name));
+    $initials = mb_strtoupper(mb_substr($parts[0], 0, 1));
+    if (count($parts) > 1) {
+        $initials .= mb_strtoupper(mb_substr($parts[count($parts) - 1], 0, 1));
+    }
+    return $initials;
+}
+
 /** Formats a branch's address fields into one display line, skipping empties. */
 function schedBranchAddress(array $branch): string {
     return implode(', ', array_filter([
@@ -187,7 +198,16 @@ function schedBranchCoords(array $branch, array $cityCoords): ?array {
                                             <div class="cs-time"><?php echo e(schedFmtTime($s['start_time'])); ?> – <?php echo e(schedFmtTime($s['end_time'])); ?></div>
                                             <div class="cs-name"><?php echo e($s['class_name']); ?></div>
                                             <?php if ($s['subject']): ?><div class="cs-subject"><?php echo e($s['subject']); ?></div><?php endif; ?>
-                                            <?php if ($s['is_online']): ?><span class="cs-online-badge">💻 Online</span><?php endif; ?>
+
+                                            <div class="cs-meta">
+                                                <span class="cs-avatar<?php echo $s['teacher_name'] ? '' : ' unassigned'; ?>" title="<?php echo $s['teacher_name'] ? e($s['teacher_name']) : 'Teacher to be confirmed'; ?>">
+                                                    <?php echo e(schedTeacherInitials($s['teacher_name'])); ?>
+                                                </span>
+                                                <?php if ($spotsKnown): ?>
+                                                    <span class="cs-spots<?php echo $isFull ? ' full' : ''; ?>"><?php echo $isFull ? 'Full' : ((int)$s['enrolled_count'] . '/' . (int)$s['capacity']); ?></span>
+                                                <?php endif; ?>
+                                                <?php if ($s['is_online']): ?><span class="cs-online">Online</span><?php endif; ?>
+                                            </div>
 
                                             <div class="class-slot-detail">
                                                 <div class="csd-name"><?php echo e($s['class_name']); ?></div>
