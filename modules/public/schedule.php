@@ -50,13 +50,14 @@ if (!empty($branchIds)) {
         SELECT cs.id AS class_session_id, cs.day_of_week, cs.start_time, cs.end_time,
                c.id AS class_id, c.class_name, c.class_code, c.subject, c.capacity, c.is_online,
                c.branch_id,
-               u.full_name AS teacher_name,
+               u.full_name AS teacher_name, t.is_public AS teacher_is_public, ua.filename AS avatar_file,
                (SELECT COUNT(*) FROM student_classes sc WHERE sc.class_id = c.id) AS enrolled_count
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
         INNER JOIN branches b ON c.branch_id = b.id
         LEFT JOIN teachers t ON c.teacher_id = t.id
         LEFT JOIN users u ON t.user_id = u.id
+        LEFT JOIN user_avatars ua ON ua.user_id = u.id
         WHERE c.status = 'ACTIVE' AND cs.status = 'ACTIVE' AND b.status = 'ACTIVE'
         ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
     ")->fetchAll();
@@ -70,24 +71,19 @@ if (!empty($branchIds)) {
         $s['session_date'] = getSessionDateForSelectedWeek($monday, $s['day_of_week']);
         $takeoverKey = $s['class_session_id'] . '|' . $s['session_date'];
         if (isset($takeovers[$takeoverKey])) {
-            $s['teacher_name'] = $takeovers[$takeoverKey]['full_name'];
+            $s['teacher_name']      = $takeovers[$takeoverKey]['full_name'];
+            $s['teacher_is_public'] = $takeovers[$takeoverKey]['is_public'];
+            $s['avatar_file']       = $takeovers[$takeoverKey]['avatar_file'];
         }
+        // A teacher's photo is only shown where they've consented to public exposure
+        // (the same `is_public` flag that gates the public teacher directory) — the
+        // name still shows either way, matching the page's existing behavior.
+        $s['public_avatar_file'] = $s['teacher_is_public'] ? $s['avatar_file'] : null;
         $byBranch[$branchId][$s['day_of_week']][] = $s;
     }
 }
 
 function schedFmtTime(string $t): string { return date('g:ia', strtotime($t)); }
-
-/** Up to 2 uppercase initials from a teacher's name, or '?' when unassigned. */
-function schedTeacherInitials(?string $name): string {
-    if (!$name || trim($name) === '') return '?';
-    $parts = preg_split('/\s+/', trim($name));
-    $initials = mb_strtoupper(mb_substr($parts[0], 0, 1));
-    if (count($parts) > 1) {
-        $initials .= mb_strtoupper(mb_substr($parts[count($parts) - 1], 0, 1));
-    }
-    return $initials;
-}
 
 /** Formats a branch's address fields into one display line, skipping empties. */
 function schedBranchAddress(array $branch): string {
@@ -200,8 +196,8 @@ function schedBranchCoords(array $branch, array $cityCoords): ?array {
                                             <?php if ($s['subject']): ?><div class="cs-subject"><?php echo e($s['subject']); ?></div><?php endif; ?>
 
                                             <div class="cs-meta">
-                                                <span class="cs-avatar<?php echo $s['teacher_name'] ? '' : ' unassigned'; ?>" title="<?php echo $s['teacher_name'] ? e($s['teacher_name']) : 'Teacher to be confirmed'; ?>">
-                                                    <?php echo e(schedTeacherInitials($s['teacher_name'])); ?>
+                                                <span class="cs-avatar-wrap" title="<?php echo $s['teacher_name'] ? e($s['teacher_name']) : 'Teacher to be confirmed'; ?>">
+                                                    <?php echo render_avatar($s['public_avatar_file'], $s['teacher_name'] ?: 'Teacher to be confirmed', 'cs-avatar' . ($s['teacher_name'] ? '' : ' cs-avatar-unassigned')); ?>
                                                 </span>
                                                 <?php if ($spotsKnown): ?>
                                                     <span class="cs-spots<?php echo $isFull ? ' full' : ''; ?>"><?php echo $isFull ? 'Full' : ((int)$s['enrolled_count'] . '/' . (int)$s['capacity']); ?></span>

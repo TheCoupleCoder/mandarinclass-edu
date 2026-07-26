@@ -2697,10 +2697,12 @@ function get_session_teachers_for_range(PDO $pdo, array $sessionIds, string $sta
     }
     $ph = implode(',', array_fill(0, count($sessionIds), '?'));
     $stmt = $pdo->prepare("
-        SELECT csta.class_session_id, csta.session_date, csta.teacher_id, u.full_name
+        SELECT csta.class_session_id, csta.session_date, csta.teacher_id, u.full_name,
+               t.is_public, ua.filename AS avatar_file
         FROM class_session_teacher_assignments csta
         INNER JOIN teachers t ON csta.teacher_id = t.id
         INNER JOIN users    u ON t.user_id = u.id
+        LEFT JOIN user_avatars ua ON ua.user_id = u.id
         WHERE csta.class_session_id IN ($ph)
           AND csta.session_date BETWEEN ? AND ?
     ");
@@ -2708,8 +2710,10 @@ function get_session_teachers_for_range(PDO $pdo, array $sessionIds, string $sta
     $map = [];
     foreach ($stmt->fetchAll() as $r) {
         $map[$r['class_session_id'] . '|' . $r['session_date']] = [
-            'teacher_id' => (int)$r['teacher_id'],
-            'full_name'  => $r['full_name'],
+            'teacher_id'  => (int)$r['teacher_id'],
+            'full_name'   => $r['full_name'],
+            'is_public'   => (bool)$r['is_public'],
+            'avatar_file' => $r['avatar_file'],
         ];
     }
     return $map;

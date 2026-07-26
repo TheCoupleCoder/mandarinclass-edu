@@ -2315,11 +2315,16 @@ body.ui-contrast .muted-text { color: #333 !important; }
 .cs-subject { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
 
 .cs-meta { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-.cs-avatar {
-    flex: none; width: 20px; height: 20px; border-radius: 50%; background: var(--primary); color: var(--card-bg);
-    font-size: 9px; font-weight: 700; display: flex; align-items: center; justify-content: center;
+.cs-avatar-wrap { display: flex; flex: none; }
+.avatar.cs-avatar {
+    width: 20px; height: 20px; border-radius: 50%; border: none; flex: none;
 }
-.cs-avatar.unassigned { background: var(--border); color: var(--text-muted); }
+.avatar-placeholder.cs-avatar {
+    width: 20px; height: 20px; border-radius: 50%; border: none; flex: none;
+    font-family: inherit; font-weight: 700; font-size: 9px; letter-spacing: 0;
+    color: var(--card-bg); background: var(--primary);
+}
+.avatar-placeholder.cs-avatar-unassigned { color: var(--text-muted); background: var(--border); }
 .cs-spots {
     font-size: 10.5px; font-weight: 700; color: #2f9e44; background: rgba(47,158,68,.12);
     border-radius: 999px; padding: 2px 8px;
