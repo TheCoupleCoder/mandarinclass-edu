@@ -61,10 +61,17 @@ if (!empty($branchIds)) {
         ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
     ")->fetchAll();
 
+    $sessionIds = array_values(array_unique(array_map(fn($s) => (int)$s['class_session_id'], $sessions)));
+    $takeovers  = get_session_teachers_for_range($pdo, $sessionIds, $monday, $sunday);
+
     foreach ($sessions as $s) {
         $branchId = (int)$s['branch_id'];
         if (!isset($byBranch[$branchId])) continue;
         $s['session_date'] = getSessionDateForSelectedWeek($monday, $s['day_of_week']);
+        $takeoverKey = $s['class_session_id'] . '|' . $s['session_date'];
+        if (isset($takeovers[$takeoverKey])) {
+            $s['teacher_name'] = $takeovers[$takeoverKey]['full_name'];
+        }
         $byBranch[$branchId][$s['day_of_week']][] = $s;
     }
 }
