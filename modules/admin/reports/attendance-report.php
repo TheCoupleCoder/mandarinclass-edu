@@ -1,7 +1,22 @@
 <?php
-$pageTitle = 'Attendance Report';
+/**
+ * Attendance Report — marked attendance in a date range, from three angles:
+ *   - per mark   (the records table)
+ *   - per teacher (the "By Teacher" summary, folded in from what used to be a
+ *     separate teacher-utilization report — same attendance rows, grouped
+ *     differently, so keeping two pages meant maintaining two versions of the
+ *     same date/branch filtering)
+ *   - the two integrity checks that make the numbers trustworthy: marks with no
+ *     matching booking, and past sessions never marked at all.
+ *
+ * Loaded before includes/header.php so the Excel export can send its own headers
+ * — see includes/report_export.php.
+ */
 
-require_once __DIR__ . '/../../../includes/header.php';
+require_once __DIR__ . '/../../../includes/auth.php';
+require_once __DIR__ . '/../../../includes/functions.php';
+require_once __DIR__ . '/../../../includes/report_export.php';
+require_login();
 
 if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
     redirect('index.php');
@@ -15,18 +30,28 @@ $db = new Database();
 $pdo = $db->connect();
 
 ensure_class_session_bookings_table($pdo);
-ensure_attendance_flex_columns($pdo);
+ensure_attendance_flex_columns($pdo);                // DDL — teacher_id/level_id on attendance
+ensure_class_session_teacher_assignments_table($pdo); // DDL — take-over claims, may predate any attendance
 
 $startDate   = $_GET['start_date'] ?? date('Y-m-01');
 $endDate     = $_GET['end_date'] ?? date('Y-m-t');
 $status      = $_GET['status'] ?? '';
 $branchId    = $_GET['branch_id'] ?? '';
+$teacherId   = $_GET['teacher_id'] ?? '';
 $onlyFlagged = isset($_GET['only_flagged']) && $_GET['only_flagged'] === '1';
 
 $branches = $pdo->query("
     SELECT id, branch_name, branch_code
     FROM branches
     ORDER BY branch_name
+")->fetchAll();
+
+$teacherOptions = $pdo->query("
+    SELECT t.id, u.full_name
+    FROM teachers t
+    INNER JOIN users u ON t.user_id = u.id
+    WHERE t.status = 'ACTIVE'
+    ORDER BY u.full_name
 ")->fetchAll();
 
 $sql = "
@@ -77,6 +102,11 @@ if ($branchId !== '') {
     $params['branch_id'] = $branchId;
 }
 
+if ($teacherId !== '') {
+    $sql .= " AND a.teacher_id = :teacher_id ";
+    $params['teacher_id'] = $teacherId;
+}
+
 if ($onlyFlagged) {
     $sql .= "
         AND NOT EXISTS (
@@ -117,15 +147,417 @@ $counts = [
 
 $flaggedCount = 0;
 
+$report = [];
+
 foreach ($records as $record) {
     if (isset($counts[$record['status']])) {
         $counts[$record['status']]++;
     }
-    if ((int)$record['enrolled_on_date'] === 0) {
+
+    $outside = (int)$record['enrolled_on_date'] === 0;
+    if ($outside) {
         $flaggedCount++;
+    }
+
+    $report[] = [
+        'attendance_date' => $record['attendance_date'],
+        'student_name'    => $record['student_name'],
+        'student_code'    => $record['student_code'],
+        'class_name'      => $record['class_name'],
+        'class_code'      => $record['class_code'],
+        'branch_name'     => $record['branch_name'],
+        'session'         => trim(($record['day_of_week'] ?? '') . ' '
+            . substr((string)$record['start_time'], 0, 5) . '-' . substr((string)$record['end_time'], 0, 5)),
+        'teacher_name'    => $record['teacher_name'] ?: '',
+        'level_name'      => $record['level_name'] ?: '',
+        'status'          => $record['status'],
+        'booking'         => $outside ? 'No booking' : 'Booked',
+        'remarks'         => $record['remarks'] ?: '',
+    ];
+}
+
+// The single number a school owner reads first. HOLIDAY marks are excluded from
+// the denominator — a class that did not run is not an attendance opportunity,
+// and leaving it in would quietly drag every rate down. LATE counts as attended:
+// the student was in the room.
+$attendanceOpportunities = $counts['PRESENT'] + $counts['ABSENT'] + $counts['LATE'] + $counts['MC'];
+$attendanceRate = $attendanceOpportunities > 0
+    ? (($counts['PRESENT'] + $counts['LATE']) / $attendanceOpportunities) * 100
+    : 0.0;
+$absenceRate = $attendanceOpportunities > 0
+    ? (($counts['ABSENT'] + $counts['MC']) / $attendanceOpportunities) * 100
+    : 0.0;
+
+/* ------------------------------------------------------ per teacher ------ */
+
+// Roster-first: every ACTIVE teacher appears even with zero sessions in range —
+// an idle teacher is exactly the kind of thing this section exists to surface,
+// and an aggregate-only query would silently omit them.
+//
+// Two separate signals, deliberately not merged into one number:
+//   - "Sessions Taught" = attendance actually marked (real, completed work).
+//   - "Assigned"        = class_session_teacher_assignments claims in range,
+//     regardless of whether attendance has been marked yet. A take-over shows
+//     up here the moment it's claimed — attendance.teacher_id only gets
+//     re-stamped retroactively on rows that already exist, so a same-day or
+//     future take-over with nothing marked yet would otherwise be invisible.
+$teacherSql = "
+    SELECT
+        t.id AS teacher_id,
+        u.full_name AS teacher_name,
+        t.employee_code,
+        COALESCE(agg.sessions_taught, 0)   AS sessions_taught,
+        COALESCE(agg.classes_taught, 0)    AS classes_taught,
+        COALESCE(agg.unique_students, 0)   AS unique_students,
+        COALESCE(agg.total_marks, 0)       AS total_marks,
+        COALESCE(agg.present_count, 0)     AS present_count,
+        COALESCE(agg.absent_count, 0)      AS absent_count,
+        COALESCE(agg.late_count, 0)        AS late_count,
+        COALESCE(agg.mc_count, 0)          AS mc_count,
+        COALESCE(assign_agg.assigned_sessions, 0) AS assigned_sessions
+    FROM teachers t
+    INNER JOIN users u ON t.user_id = u.id
+    " . ($branchId !== '' ? "INNER JOIN teacher_branches tb ON tb.teacher_id = t.id AND tb.branch_id = :roster_branch_id" : "") . "
+    LEFT JOIN (
+        SELECT
+            a.teacher_id,
+            COUNT(DISTINCT CONCAT(a.class_id, '_', a.attendance_date)) AS sessions_taught,
+            COUNT(DISTINCT a.class_id)   AS classes_taught,
+            COUNT(DISTINCT a.student_id) AS unique_students,
+            COUNT(*)                     AS total_marks,
+            SUM(a.status = 'PRESENT')    AS present_count,
+            SUM(a.status = 'ABSENT')     AS absent_count,
+            SUM(a.status = 'LATE')       AS late_count,
+            SUM(a.status = 'MC')         AS mc_count
+        FROM attendance a
+        INNER JOIN classes c ON a.class_id = c.id
+        WHERE a.attendance_date BETWEEN :start_date AND :end_date
+        " . ($branchId !== '' ? "AND c.branch_id = :agg_branch_id" : "") . "
+        GROUP BY a.teacher_id
+    ) agg ON agg.teacher_id = t.id
+    LEFT JOIN (
+        SELECT
+            csta.teacher_id,
+            COUNT(DISTINCT CONCAT(csta.class_session_id, '_', csta.session_date)) AS assigned_sessions
+        FROM class_session_teacher_assignments csta
+        LEFT JOIN class_sessions cs ON csta.class_session_id = cs.id
+        LEFT JOIN classes ac ON cs.class_id = ac.id
+        WHERE csta.session_date BETWEEN :assign_start_date AND :assign_end_date
+        " . ($branchId !== '' ? "AND ac.branch_id = :assign_branch_id" : "") . "
+        GROUP BY csta.teacher_id
+    ) assign_agg ON assign_agg.teacher_id = t.id
+    WHERE t.status = 'ACTIVE'
+";
+
+$teacherParams = [
+    'start_date' => $startDate,
+    'end_date' => $endDate,
+    'assign_start_date' => $startDate,
+    'assign_end_date' => $endDate,
+];
+
+if ($branchId !== '') {
+    $teacherParams['roster_branch_id'] = $branchId;
+    $teacherParams['agg_branch_id'] = $branchId;
+    $teacherParams['assign_branch_id'] = $branchId;
+}
+
+if ($teacherId !== '') {
+    $teacherSql .= " AND t.id = :teacher_id ";
+    $teacherParams['teacher_id'] = $teacherId;
+}
+
+$teacherSql .= " ORDER BY sessions_taught DESC, teacher_name ASC ";
+
+$teacherStmt = $pdo->prepare($teacherSql);
+$teacherStmt->execute($teacherParams);
+
+$teacherRows = [];
+$idleCount = 0;
+
+foreach ($teacherStmt->fetchAll() as $t) {
+    $sessions = (int)$t['sessions_taught'];
+    $assigned = (int)$t['assigned_sessions'];
+    $denom    = (int)$t['present_count'] + (int)$t['late_count'] + (int)$t['absent_count'];
+    $isIdle   = $sessions === 0 && $assigned === 0;
+
+    if ($isIdle) {
+        $idleCount++;
+    }
+
+    $teacherRows[] = [
+        'teacher_id'      => (int)$t['teacher_id'],
+        'teacher_name'    => $t['teacher_name'],
+        'employee_code'   => $t['employee_code'] ?: '',
+        'classes_taught'  => (int)$t['classes_taught'],
+        'sessions_taught' => $sessions,
+        'assigned'        => $assigned,
+        'unique_students' => (int)$t['unique_students'],
+        'avg_class_size'  => $sessions > 0 ? round((int)$t['total_marks'] / $sessions, 1) : null,
+        'present'         => (int)$t['present_count'],
+        'absent'          => (int)$t['absent_count'],
+        'late'            => (int)$t['late_count'],
+        'mc'              => (int)$t['mc_count'],
+        'rate'            => $denom > 0
+            ? round(((int)$t['present_count'] + (int)$t['late_count']) / $denom * 100, 1)
+            : null,
+        'flag'            => $isIdle ? 'Idle this period' : '',
+    ];
+}
+
+/* ------------------------------------------------ teacher × month -------- */
+
+// "How did each teacher do in each month" — the same marks again, but pivoted
+// so a month reads down a column and a teacher across a row. The whole-range
+// summary above answers "who carries the load"; this answers "when", and makes
+// a teacher who quietly stopped teaching in March obvious at a glance.
+//
+// One metric is shown at a time (?metric=), because five numbers per cell over
+// twenty months is unreadable. All of them are computed here, so switching is
+// one page load and the Excel export always matches what is on screen.
+$metrics = [
+    'sessions' => 'Sessions taught',
+    'classes'  => 'Distinct classes',
+    'students' => 'Students taught',
+    'marks'    => 'Marks recorded',
+    'rate'     => 'Attendance rate',
+];
+$metric = $_GET['metric'] ?? 'sessions';
+if (!isset($metrics[$metric])) {
+    $metric = 'sessions';
+}
+
+// Which face of the By Teacher section is showing: one row per teacher for the
+// whole range, or that range broken out per month. Summary stays the default —
+// it is the quicker read, and the month view is what you open when a number in
+// it looks wrong.
+$teacherView = ($_GET['tview'] ?? 'summary') === 'monthly' ? 'monthly' : 'summary';
+
+$monthlySql = "
+    SELECT
+        a.teacher_id,
+        DATE_FORMAT(a.attendance_date, '%Y-%m') AS ym,
+        COUNT(DISTINCT CONCAT(a.class_id, '_', a.attendance_date)) AS sessions,
+        COUNT(DISTINCT a.class_id)   AS classes,
+        COUNT(DISTINCT a.student_id) AS students,
+        COUNT(*)                     AS marks,
+        SUM(a.status = 'PRESENT')    AS present_count,
+        SUM(a.status = 'LATE')       AS late_count,
+        SUM(a.status = 'ABSENT')     AS absent_count
+    FROM attendance a
+    INNER JOIN classes c ON a.class_id = c.id
+    WHERE a.attendance_date BETWEEN :start_date AND :end_date
+      AND a.teacher_id IS NOT NULL
+";
+$monthlyParams = ['start_date' => $startDate, 'end_date' => $endDate];
+
+if ($branchId !== '') {
+    $monthlySql .= " AND c.branch_id = :branch_id ";
+    $monthlyParams['branch_id'] = $branchId;
+}
+if ($teacherId !== '') {
+    $monthlySql .= " AND a.teacher_id = :teacher_id ";
+    $monthlyParams['teacher_id'] = $teacherId;
+}
+
+$monthlySql .= " GROUP BY a.teacher_id, ym ";
+
+$monthlyStmt = $pdo->prepare($monthlySql);
+$monthlyStmt->execute($monthlyParams);
+
+$monthlyByTeacher = [];
+foreach ($monthlyStmt->fetchAll() as $m) {
+    $denom = (int)$m['present_count'] + (int)$m['late_count'] + (int)$m['absent_count'];
+    $monthlyByTeacher[(int)$m['teacher_id']][$m['ym']] = [
+        'sessions' => (int)$m['sessions'],
+        'classes'  => (int)$m['classes'],
+        'students' => (int)$m['students'],
+        'marks'    => (int)$m['marks'],
+        // Null, not zero: a month with no marks has no rate to report, and a
+        // 0% cell would read as "everybody was absent".
+        'rate'     => $denom > 0
+            ? round(((int)$m['present_count'] + (int)$m['late_count']) / $denom * 100, 1)
+            : null,
+    ];
+}
+
+// Every month in the filtered range, including ones nobody taught — a gap in
+// the sequence would hide exactly the quiet month worth asking about. Capped so
+// an accidental ten-year range cannot render 120 columns.
+$monthColumns = [];
+$mCursor = (new DateTimeImmutable($startDate))->modify('first day of this month');
+$mEnd    = (new DateTimeImmutable($endDate))->modify('first day of this month');
+while ($mCursor <= $mEnd && count($monthColumns) < 36) {
+    $monthColumns[$mCursor->format('Y-m')] = $mCursor->format('M y');
+    $mCursor = $mCursor->modify('+1 month');
+}
+
+/** One teacher/month cell, or null when that teacher taught nothing that month. */
+function monthly_cell(array $monthly, int $teacherId, string $ym, string $metric)
+{
+    return $monthly[$teacherId][$ym][$metric] ?? null;
+}
+
+/**
+ * A teacher's figure for the whole range. Counts add up; a rate cannot be
+ * averaged from monthly rates without weighting them, so it is taken from the
+ * teacher's own range totals computed in the summary above.
+ */
+function monthly_row_total(array $monthly, array $teacherRow, string $metric)
+{
+    if ($metric === 'rate') {
+        return $teacherRow['rate'];
+    }
+    $sum = 0;
+    foreach ($monthly[$teacherRow['teacher_id']] ?? [] as $cell) {
+        $sum += $cell[$metric] ?? 0;
+    }
+    return $sum;
+}
+
+/* ------------------------------------------------------------- export ---- */
+
+$exportColumns = [
+    ['label' => 'Date',       'key' => 'attendance_date', 'type' => 'date', 'width' => 13],
+    ['label' => 'Student',    'key' => 'student_name',    'type' => 'text', 'width' => 26],
+    ['label' => 'Student ID', 'key' => 'student_code',    'type' => 'text', 'width' => 14],
+    ['label' => 'Class',      'key' => 'class_name',      'type' => 'text', 'width' => 26],
+    ['label' => 'Class Code', 'key' => 'class_code',      'type' => 'text', 'width' => 14],
+    ['label' => 'Branch',     'key' => 'branch_name',     'type' => 'text', 'width' => 18],
+    ['label' => 'Session',    'key' => 'session',         'type' => 'text', 'width' => 20],
+    ['label' => 'Teacher',    'key' => 'teacher_name',    'type' => 'text', 'width' => 22],
+    ['label' => 'Level',      'key' => 'level_name',      'type' => 'text', 'width' => 18],
+    ['label' => 'Status',     'key' => 'status',          'type' => 'text', 'width' => 12],
+    ['label' => 'Booking',    'key' => 'booking',         'type' => 'text', 'width' => 13],
+    ['label' => 'Remarks',    'key' => 'remarks',         'type' => 'text', 'width' => 30],
+];
+
+// Per-teacher summary export. Separate column spec (and its own button) rather
+// than one sheet mixing per-mark and per-teacher rows, which could not be
+// pivoted or summed.
+$teacherExportColumns = [
+    ['label' => 'Teacher',         'key' => 'teacher_name',    'type' => 'text',    'width' => 26],
+    ['label' => 'Employee Code',   'key' => 'employee_code',   'type' => 'text',    'width' => 15],
+    ['label' => 'Classes Taught',  'key' => 'classes_taught',  'type' => 'int',     'width' => 14],
+    ['label' => 'Sessions Taught', 'key' => 'sessions_taught', 'type' => 'int',     'width' => 15],
+    ['label' => 'Assigned',        'key' => 'assigned',        'type' => 'int',     'width' => 11],
+    ['label' => 'Unique Students', 'key' => 'unique_students', 'type' => 'int',     'width' => 15],
+    ['label' => 'Avg Class Size',  'key' => 'avg_class_size',  'type' => 'number',  'width' => 14],
+    ['label' => 'Present',         'key' => 'present',         'type' => 'int',     'width' => 10],
+    ['label' => 'Absent',          'key' => 'absent',          'type' => 'int',     'width' => 10],
+    ['label' => 'Late',            'key' => 'late',            'type' => 'int',     'width' => 10],
+    ['label' => 'MC',              'key' => 'mc',              'type' => 'int',     'width' => 10],
+    ['label' => 'Attendance Rate', 'key' => 'rate',            'type' => 'percent', 'width' => 15],
+    ['label' => 'Flag',            'key' => 'flag',            'type' => 'text',    'width' => 18],
+];
+
+$branchLabel = 'All Branches';
+foreach ($branches as $b) {
+    if ((string)$branchId === (string)$b['id']) {
+        $branchLabel = $b['branch_name'];
+    }
+}
+$teacherLabel = 'All Teachers';
+foreach ($teacherOptions as $t) {
+    if ((string)$teacherId === (string)$t['id']) {
+        $teacherLabel = $t['full_name'];
     }
 }
 
+$reportFilters = [
+    'Date Range'      => date('d M Y', strtotime($startDate)) . ' – ' . date('d M Y', strtotime($endDate)),
+    'Status'          => $status !== '' ? $status : 'All',
+    'Branch'          => $branchLabel,
+    'Teacher'         => $teacherLabel,
+    'Attendance Rate' => number_format($attendanceRate, 1) . '% of ' . number_format($attendanceOpportunities) . ' marks',
+];
+if ($onlyFlagged) {
+    $reportFilters['Filtered To'] = 'Records with no booking on file';
+}
+
+if (($_GET['export'] ?? '') === 'excel') {
+    // Teacher × month pivot. Columns are built from the month list, so the
+    // sheet has the same shape as the table on screen and can be pivoted or
+    // charted directly in Excel.
+    if (($_GET['dataset'] ?? '') === 'monthly') {
+        $pivotColumns = [
+            ['label' => 'Teacher',       'key' => 'teacher_name',  'type' => 'text', 'width' => 26],
+            ['label' => 'Employee Code', 'key' => 'employee_code', 'type' => 'text', 'width' => 15],
+        ];
+        foreach ($monthColumns as $ym => $label) {
+            $pivotColumns[] = [
+                'label' => $label,
+                'key'   => 'm_' . $ym,
+                'type'  => $metric === 'rate' ? 'percent' : 'int',
+                'width' => 11,
+            ];
+        }
+        $pivotColumns[] = [
+            'label' => $metric === 'rate' ? 'Overall rate' : 'Total',
+            'key'   => 'row_total',
+            'type'  => $metric === 'rate' ? 'percent' : 'int',
+            'width' => 13,
+        ];
+
+        $pivotRows = [];
+        foreach ($teacherRows as $t) {
+            $row = ['teacher_name' => $t['teacher_name'], 'employee_code' => $t['employee_code']];
+            foreach (array_keys($monthColumns) as $ym) {
+                $row['m_' . $ym] = monthly_cell($monthlyByTeacher, $t['teacher_id'], $ym, $metric);
+            }
+            $row['row_total'] = monthly_row_total($monthlyByTeacher, $t, $metric);
+            $pivotRows[] = $row;
+        }
+
+        report_send_excel('teacher-monthly-' . $metric . '_' . $startDate . '_to_' . $endDate, [
+            'title'   => 'Teacher Performance by Month — ' . $metrics[$metric],
+            'filters' => $reportFilters + ['Metric' => $metrics[$metric]],
+            'columns' => $pivotColumns,
+            'rows'    => $pivotRows,
+        ]);
+    }
+
+    if (($_GET['dataset'] ?? '') === 'teachers') {
+        report_send_excel('attendance-by-teacher_' . $startDate . '_to_' . $endDate, [
+            'title'   => 'Attendance by Teacher',
+            'filters' => $reportFilters + ['Idle Teachers' => (string)$idleCount],
+            'columns' => $teacherExportColumns,
+            'rows'    => $teacherRows,
+            'totals'  => [
+                'classes_taught'  => array_sum(array_column($teacherRows, 'classes_taught')),
+                'sessions_taught' => array_sum(array_column($teacherRows, 'sessions_taught')),
+                'assigned'        => array_sum(array_column($teacherRows, 'assigned')),
+                'present'         => array_sum(array_column($teacherRows, 'present')),
+                'absent'          => array_sum(array_column($teacherRows, 'absent')),
+                'late'            => array_sum(array_column($teacherRows, 'late')),
+                'mc'              => array_sum(array_column($teacherRows, 'mc')),
+            ],
+        ]);
+    }
+
+    report_send_excel('attendance-report_' . $startDate . '_to_' . $endDate, [
+        'title'   => 'Attendance Report',
+        'filters' => $reportFilters,
+        'columns' => $exportColumns,
+        'rows'    => $report,
+    ]);
+}
+
+// The records table pages like the other reports. A busy centre generates tens
+// of thousands of marks in a year, and rendering them all produced a page of
+// well over 10 MB that the browser struggled to lay out. Totals, the KPI cards,
+// the per-teacher summary and both exports all still read the full $report /
+// $records — only the on-screen table is sliced. The printed copy takes
+// everything, since a PDF that stops at row 50 is worse than no PDF.
+$isPrint      = report_is_print_mode();
+$perPage      = 50;
+$total        = count($records);
+$totalPages   = max(1, (int)ceil($total / $perPage));
+$page         = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
+$pagedRecords = $isPrint ? $records : array_slice($records, ($page - 1) * $perPage, $perPage);
+
+$pageTitle = 'Attendance Report';
+require_once __DIR__ . '/../../../includes/header.php';
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
@@ -138,25 +570,37 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
     <div class="page-content">
+        <?php echo report_print_head('Attendance Report', $reportFilters); ?>
+
         <div class="dashboard-grid">
+            <div class="dashboard-card">
+                <h3>Attendance Rate</h3>
+                <div class="number"><?php echo number_format($attendanceRate, 1); ?>%</div>
+                <p class="muted-text">Present + late, of <?php echo number_format($attendanceOpportunities); ?> marks</p>
+            </div>
+
             <div class="dashboard-card">
                 <h3>Present</h3>
                 <div class="number"><?php echo $counts['PRESENT']; ?></div>
+                <p class="muted-text"><?php echo $counts['LATE']; ?> late arrival<?php echo $counts['LATE'] === 1 ? '' : 's'; ?></p>
             </div>
 
             <div class="dashboard-card">
                 <h3>Absent</h3>
-                <div class="number"><?php echo $counts['ABSENT']; ?></div>
-            </div>
-
-            <div class="dashboard-card">
-                <h3>Late</h3>
-                <div class="number"><?php echo $counts['LATE']; ?></div>
+                <div class="number"><?php echo $counts['ABSENT'] + $counts['MC']; ?></div>
+                <p class="muted-text"><?php echo number_format($absenceRate, 1); ?>% — <?php echo $counts['MC']; ?> on MC</p>
             </div>
 
             <div class="dashboard-card">
                 <h3>Total Records</h3>
                 <div class="number"><?php echo count($records); ?></div>
+                <p class="muted-text"><?php echo $counts['HOLIDAY']; ?> holiday mark<?php echo $counts['HOLIDAY'] === 1 ? '' : 's'; ?> excluded from rates</p>
+            </div>
+
+            <div class="dashboard-card<?php echo $idleCount > 0 ? ' rep-card-warn' : ''; ?>">
+                <h3>Idle Teachers</h3>
+                <div class="number"><?php echo $idleCount; ?></div>
+                <p class="muted-text">0 sessions and 0 take-overs this period</p>
             </div>
 
             <div class="dashboard-card" style="<?php echo $flaggedCount > 0 ? 'border-color:#fbbf24;background:#fffbeb;' : ''; ?>">
@@ -179,9 +623,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <?php endif; ?>
 
         <div class="content-card">
-            <h2>Attendance Records</h2>
+            <h2>Filters</h2>
+            <p class="muted-text">Applies to every section on this page — set a date range to look back over previous months.</p>
 
             <form method="get" class="filter-form">
+                <input type="hidden" name="tview" value="<?php echo e($teacherView); ?>">
+                <input type="hidden" name="metric" value="<?php echo e($metric); ?>">
                 <div>
                     <label>Start Date</label>
                     <input type="date" name="start_date" value="<?php echo e($startDate); ?>" class="filter-input">
@@ -216,6 +663,18 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </select>
                 </div>
 
+                <div>
+                    <label>Teacher</label>
+                    <select name="teacher_id" class="filter-input" onchange="this.form.submit()">
+                        <option value="">All Teachers</option>
+                        <?php foreach ($teacherOptions as $t): ?>
+                            <option value="<?php echo e($t['id']); ?>" <?php echo (string)$teacherId === (string)$t['id'] ? 'selected' : ''; ?>>
+                                <?php echo e($t['full_name']); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
                 <div class="self-end" style="display:flex;align-items:center;gap:8px;height:44px;">
                     <label style="display:flex;align-items:center;gap:7px;margin:0;text-transform:none;letter-spacing:normal;font-size:14px;color:var(--text-body);cursor:pointer;">
                         <input type="checkbox" name="only_flagged" value="1" <?php echo $onlyFlagged ? 'checked' : ''; ?> style="width:16px;height:16px;">
@@ -227,6 +686,226 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <button type="submit" class="primary-btn">Filter</button>
                 </div>
             </form>
+        </div>
+
+        <div class="content-card" id="by-teacher">
+            <div class="page-title-row">
+                <div>
+                    <h2>By Teacher</h2>
+                    <p class="muted-text">The same attendance marks, grouped per teacher, for the range set above.</p>
+                </div>
+                <?php // The export follows whichever view is on screen. ?>
+                <?php echo report_toolbar($teacherView === 'monthly' ? 'monthly' : 'teachers', false); ?>
+            </div>
+
+            <?php
+            // Summary totals the whole range into one row per teacher; month
+            // view breaks the same range out per month. Plain links, so each
+            // view has a shareable URL and works without JS.
+            $viewBase = $_GET;
+            unset($viewBase['page'], $viewBase['export'], $viewBase['print'], $viewBase['dataset']);
+            ?>
+            <div class="tm-metric-switch" role="group" aria-label="How to group the teacher figures">
+                <a class="tm-metric-btn<?php echo $teacherView === 'summary' ? ' is-active' : ''; ?>"
+                   href="?<?php echo e(http_build_query(array_merge($viewBase, ['tview' => 'summary']))); ?>#by-teacher">Summary</a>
+                <a class="tm-metric-btn<?php echo $teacherView === 'monthly' ? ' is-active' : ''; ?>"
+                   href="?<?php echo e(http_build_query(array_merge($viewBase, ['tview' => 'monthly']))); ?>#by-teacher">Month by month</a>
+            </div>
+
+            <?php if ($teacherView === 'summary'): ?>
+            <p class="muted-text">
+                Attendance-rate = (Present + Late) ÷ (Present + Late + Absent) — Medical Certificate and Holiday
+                marks are excluded from that ratio since neither is a no-show. <strong>Sessions Taught</strong> counts distinct
+                class/date occurrences that teacher has attendance marked for.
+                <strong>Assigned</strong> counts take-over claims (via "Set teacher") in the same range —
+                including ones where attendance hasn't been marked yet, which is why this can be higher than
+                Sessions Taught for a teacher who just took something over.
+            </p>
+
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                    <tr>
+                        <th>Teacher</th>
+                        <th>Classes</th>
+                        <th>Sessions Taught</th>
+                        <th>Assigned</th>
+                        <th>Unique Students</th>
+                        <th>Avg Class Size</th>
+                        <th>Present</th>
+                        <th>Absent</th>
+                        <th>Late</th>
+                        <th>MC</th>
+                        <th>Attendance Rate</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <?php if (empty($teacherRows)): ?>
+                        <tr>
+                            <td data-label="" colspan="11">No active teachers match this filter.</td>
+                        </tr>
+                    <?php endif; ?>
+
+                    <?php foreach ($teacherRows as $t): ?>
+                        <?php
+                            $isIdle = $t['flag'] !== '';
+                            $isLowAttendance = $t['rate'] !== null && $t['rate'] < 70.0;
+                        ?>
+                        <tr>
+                            <td data-label="Teacher">
+                                <?php echo e($t['teacher_name']); ?><br>
+                                <small class="muted-text"><?php echo e($t['employee_code']); ?></small>
+                            </td>
+                            <td data-label="Classes"><?php echo $t['classes_taught']; ?></td>
+                            <td data-label="Sessions Taught">
+                                <?php echo $t['sessions_taught']; ?>
+                                <?php if ($isIdle): ?>
+                                    <br><small style="color:var(--danger);font-weight:600;">⚠ Idle this period</small>
+                                <?php endif; ?>
+                            </td>
+                            <td data-label="Assigned"><?php echo $t['assigned']; ?></td>
+                            <td data-label="Unique Students"><?php echo $t['unique_students']; ?></td>
+                            <td data-label="Avg Class Size"><?php echo $t['avg_class_size'] !== null ? $t['avg_class_size'] : '—'; ?></td>
+                            <td data-label="Present"><?php echo $t['present']; ?></td>
+                            <td data-label="Absent"><?php echo $t['absent']; ?></td>
+                            <td data-label="Late"><?php echo $t['late']; ?></td>
+                            <td data-label="MC"><?php echo $t['mc']; ?></td>
+                            <td data-label="Attendance Rate">
+                                <?php if ($t['rate'] !== null): ?>
+                                    <?php echo $t['rate']; ?>%
+                                    <?php if ($isLowAttendance): ?>
+                                        <br><small style="color:var(--danger);font-weight:600;">⚠ Below 70%</small>
+                                    <?php endif; ?>
+                                <?php else: ?>
+                                    —
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <?php else: ?>
+            <?php
+            // Metric switch as plain links so it survives without JS, keeps the
+            // page's filters, and gives each view a shareable URL.
+            $metricBase = $_GET;
+            unset($metricBase['page'], $metricBase['export'], $metricBase['print'], $metricBase['dataset']);
+            $metricBase['tview'] = 'monthly'; // stay on this view when switching metric
+            ?>
+            <div class="tm-metric-switch" role="group" aria-label="Metric shown in the table">
+                <?php foreach ($metrics as $key => $label): ?>
+                    <a class="tm-metric-btn<?php echo $metric === $key ? ' is-active' : ''; ?>"
+                       href="?<?php echo e(http_build_query(array_merge($metricBase, ['metric' => $key]))); ?>#by-teacher">
+                        <?php echo e($label); ?>
+                    </a>
+                <?php endforeach; ?>
+            </div>
+
+            <div class="table-scroll" id="teacher-monthly">
+                <table class="tm-pivot">
+                    <thead>
+                    <tr>
+                        <th class="tm-sticky">Teacher</th>
+                        <?php foreach ($monthColumns as $ym => $label): ?>
+                            <th class="tm-num"><?php echo e($label); ?></th>
+                        <?php endforeach; ?>
+                        <th class="tm-num"><?php echo $metric === 'rate' ? 'Overall' : 'Total'; ?></th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <?php if (empty($teacherRows)): ?>
+                        <tr><td data-label="" colspan="<?php echo count($monthColumns) + 2; ?>">No active teachers match this filter.</td></tr>
+                    <?php endif; ?>
+
+                    <?php foreach ($teacherRows as $t): ?>
+                        <tr>
+                            <td class="tm-sticky" data-label="Teacher">
+                                <?php echo e($t['teacher_name']); ?>
+                                <?php if ($t['employee_code'] !== ''): ?>
+                                    <br><small class="muted-text"><?php echo e($t['employee_code']); ?></small>
+                                <?php endif; ?>
+                            </td>
+
+                            <?php foreach (array_keys($monthColumns) as $ym): ?>
+                                <?php
+                                    $value = monthly_cell($monthlyByTeacher, $t['teacher_id'], $ym, $metric);
+                                    // Below the same 70% line the summary flags.
+                                    $low = $metric === 'rate' && $value !== null && $value < 70.0;
+                                ?>
+                                <td class="tm-num<?php echo $low ? ' tm-low' : ''; ?>" data-label="<?php echo e($monthColumns[$ym]); ?>">
+                                    <?php
+                                    if ($value === null) {
+                                        echo '<span class="tm-zero">—</span>';
+                                    } elseif ($metric === 'rate') {
+                                        echo number_format((float)$value, 1) . '%';
+                                    } else {
+                                        echo number_format((int)$value);
+                                    }
+                                    ?>
+                                </td>
+                            <?php endforeach; ?>
+
+                            <?php $rowTotal = monthly_row_total($monthlyByTeacher, $t, $metric); ?>
+                            <td class="tm-num tm-total" data-label="Total">
+                                <?php
+                                if ($rowTotal === null) {
+                                    echo '—';
+                                } elseif ($metric === 'rate') {
+                                    echo number_format((float)$rowTotal, 1) . '%';
+                                } else {
+                                    echo number_format((int)$rowTotal);
+                                }
+                                ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+
+                    <?php if (!empty($teacherRows) && $metric !== 'rate'): ?>
+                    <tfoot>
+                        <tr>
+                            <td class="tm-sticky"><strong>All teachers</strong></td>
+                            <?php
+                            $grand = 0;
+                            foreach (array_keys($monthColumns) as $ym):
+                                $colTotal = 0;
+                                foreach ($teacherRows as $t) {
+                                    $colTotal += (int)monthly_cell($monthlyByTeacher, $t['teacher_id'], $ym, $metric);
+                                }
+                                $grand += $colTotal;
+                            ?>
+                                <td class="tm-num"><strong><?php echo number_format($colTotal); ?></strong></td>
+                            <?php endforeach; ?>
+                            <td class="tm-num tm-total"><strong><?php echo number_format($grand); ?></strong></td>
+                        </tr>
+                    </tfoot>
+                    <?php endif; ?>
+                </table>
+            </div>
+
+            <p class="muted-text" style="margin-top:12px;">
+                <?php if ($metric === 'rate'): ?>
+                    Attendance rate = (present + late) ÷ (present + late + absent) for the marks that teacher recorded that month.
+                    “Overall” is the whole-range rate, not an average of the monthly ones — averaging would weight a month with three marks
+                    the same as a month with three hundred. Months with no marks show “—”, never 0%.
+                <?php else: ?>
+                    “—” means the teacher recorded nothing that month. Sessions count distinct class/date occurrences, so two classes on the
+                    same day count twice and a class taught weekly counts once per week.
+                <?php endif; ?>
+            </p>
+            <?php endif; ?>
+        </div>
+
+        <div class="content-card">
+            <div class="page-title-row">
+                <div>
+                    <h2>Attendance Records</h2>
+                    <p class="muted-text">Every attendance mark in the selected range.</p>
+                </div>
+                <?php echo report_toolbar(); ?>
+            </div>
+
 
             <div class="table-scroll">
                 <table>
@@ -251,7 +930,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </tr>
                     <?php endif; ?>
 
-                    <?php foreach ($records as $record): ?>
+                    <?php foreach ($pagedRecords as $record): ?>
                         <?php $outside = (int)$record['enrolled_on_date'] === 0; ?>
                         <tr <?php echo $outside ? 'style="background:#fffbeb;"' : ''; ?>>
                             <td data-label="Date"><?php echo e($record['attendance_date']); ?></td>
@@ -286,6 +965,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+
+            <?php if (!$isPrint): ?>
+                <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
+            <?php endif; ?>
         </div>
 
         <div class="content-card" id="missing-attendance">
@@ -352,5 +1035,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
         </div>
     </div>
+
+<?php echo report_print_script(); ?>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

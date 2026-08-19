@@ -71,6 +71,16 @@ $pdo->prepare("
             'Portals', 0)
 ")->execute();
 
+// Public online enrolment ships OFF: the form is built but submission is not
+// wired yet (phase 2), and this page is on the open internet. Release it only
+// once enrolment submissions are actually being received and reviewed.
+$pdo->prepare("
+    INSERT IGNORE INTO feature_flags (flag_key, label, description, category, is_enabled)
+    VALUES ('feature_public_enrollment', 'Public Online Enrolment',
+            'Show the public enrolment form linked from the class schedule page. Leave off while enrolment submissions are not yet processed — visitors are sent to WhatsApp instead.',
+            'Public Site', 0)
+")->execute();
+
 // Database Backup is a SUPER_ADMIN-only tool gated by role (not this flag), so its
 // flag is meaningless here — remove it from release control. Safe and idempotent.
 $pdo->prepare("DELETE FROM feature_flags WHERE flag_key = 'module_backup'")->execute();

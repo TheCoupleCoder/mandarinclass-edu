@@ -2357,6 +2357,10 @@ body.ui-contrast .muted-text { color: #333 !important; }
 }
 .csd-enroll-btn:hover { background: var(--primary-dark); }
 .csd-enroll-btn:disabled { background: var(--border); color: var(--text-muted); cursor: not-allowed; }
+/* Renders as an <a> once online enrolment is released, as a <button> before
+   that — these keep the two visually identical. */
+a.csd-enroll-btn { text-align: center; text-decoration: none; box-sizing: border-box; }
+a.csd-enroll-btn:hover { color: #fff; text-decoration: none; }
 
 .sched-modal-backdrop {
     position: fixed; inset: 0; background: rgba(20,15,10,.55); z-index: 100;
@@ -2390,4 +2394,483 @@ body.ui-contrast .muted-text { color: #333 !important; }
     .class-slot.open .class-slot-detail {
         display: block;
     }
+}
+
+/* =========================
+   Report Centre — export toolbar, print letterhead, print layout
+   Shared by every page under modules/admin/reports/ (see includes/report_export.php).
+========================= */
+
+.report-toolbar {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+/* Section label above a group of KPI cards, so a report with more than one
+   time scope (e.g. a balance and a period movement) can say which is which. */
+.section-heading { font-size: 16px; margin: 24px 0 12px; }
+.dashboard-grid + .section-heading { margin-top: 28px; }
+
+/* One-line explanation under a KPI figure — "42.5% of invoiced", "8 students
+   owing". The number alone rarely answers the question being asked of it. */
+.dashboard-card .muted-text { font-size: 12.5px; margin: 4px 0 0; }
+
+/* A KPI that needs attention (overdue money, deposits held past a year). */
+.rep-card-warn { border-color: var(--danger); }
+
+.report-export-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--card-bg);
+    color: var(--text-body);
+    font-size: 13.5px;
+    font-weight: 600;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.report-export-btn:hover {
+    background: var(--primary);
+    border-color: var(--primary);
+    color: #fff;
+}
+
+/* Letterhead: only ever visible on the printed / saved-as-PDF copy. */
+.report-print-head { display: none; }
+
+@media print {
+    /* Every fixed-position overlay in the app (impersonation bar, simulated-date
+       banner) is inline-styled, so it is targeted structurally rather than by a
+       class it does not have — otherwise it prints as a black band across page 1. */
+    [style*="position:fixed"],
+    .sidebar,
+    .sidebar-toggle,
+    .sidebar-backdrop,
+    .topbar,
+    .filter-form,
+    .pagination,
+    .report-toolbar,
+    .tm-metric-switch,
+    .footer,
+    .no-print {
+        display: none !important;
+    }
+
+    @page {
+        size: A4 landscape;
+        margin: 12mm 10mm;
+    }
+
+    html, body {
+        background: #fff !important;
+        color: #000 !important;
+        font-size: 10.5px;
+    }
+
+    .app-wrapper { display: block !important; }
+
+    .main-content {
+        margin: 0 !important;
+        padding: 0 !important;
+        width: 100% !important;
+        max-width: none !important;
+    }
+
+    .page-content { padding: 0 !important; }
+
+    .report-print-head {
+        display: block;
+        margin-bottom: 14px;
+        padding-bottom: 10px;
+        border-bottom: 2px solid #000;
+    }
+
+    .rph-brand {
+        font-size: 11px;
+        letter-spacing: .12em;
+        text-transform: uppercase;
+        color: #444;
+    }
+
+    .rph-title { font-size: 19px; margin: 2px 0 8px; }
+
+    .rph-meta { width: auto; border: none; margin: 0; font-size: 10.5px; }
+    .rph-meta th,
+    .rph-meta td {
+        border: none;
+        padding: 1px 16px 1px 0;
+        text-align: left;
+        background: none;
+    }
+    .rph-meta th { font-weight: 600; color: #444; width: 110px; }
+
+    .rph-generated { font-size: 10px; color: #555; margin: 6px 0 0; }
+
+    /* Cards keep their figures but drop the screen chrome — a printed report
+       should read as a document, not a screenshot of a dashboard. */
+    .content-card {
+        box-shadow: none !important;
+        border: none !important;
+        background: none !important;
+        padding: 0 !important;
+        margin: 0 0 14px !important;
+        break-inside: avoid;
+    }
+
+    .dashboard-grid {
+        display: grid !important;
+        grid-template-columns: repeat(4, 1fr) !important;
+        gap: 8px !important;
+        margin-bottom: 12px !important;
+        break-inside: avoid;
+    }
+
+    .dashboard-card {
+        box-shadow: none !important;
+        border: 1px solid #999 !important;
+        background: none !important;
+        padding: 8px 10px !important;
+        break-inside: avoid;
+    }
+    .dashboard-card::after { display: none !important; }
+    .dashboard-card h3 { font-size: 10px !important; }
+    .dashboard-card .number { font-size: 15px !important; }
+
+    .section-heading { font-size: 12px; margin: 10px 0 6px; }
+
+    /* The trend chart is sized in px from the on-screen container width, which
+       has nothing to do with the paper. Its viewBox lets it scale, so let it
+       fit the page instead of running off the right edge. */
+    .txn-chart-scroll { overflow: visible !important; }
+    .txn-chart-svg {
+        width: 100% !important;
+        height: auto !important;
+    }
+
+    /* Tables are the point of a printed report: repeat the header on every
+       page and never split a row across a page break. */
+    .table-scroll { overflow: visible !important; }
+
+    table { width: 100% !important; border-collapse: collapse; font-size: 9.5px; }
+    thead { display: table-header-group; }
+    tfoot { display: table-row-group; }
+    tr { break-inside: avoid; page-break-inside: avoid; }
+
+    table th,
+    table td {
+        border: 1px solid #999 !important;
+        padding: 3px 5px !important;
+        background: none !important;
+        color: #000 !important;
+    }
+
+    table th { background: #eee !important; font-weight: 700; }
+
+    .badge {
+        border: 1px solid #666;
+        background: none !important;
+        color: #000 !important;
+        padding: 0 4px;
+    }
+
+    a { text-decoration: none; color: #000 !important; }
+}
+
+/* =========================
+   Public enrolment form (modules/public/enroll.php)
+   Phase 1: form only — no submission endpoint yet.
+========================= */
+
+.enrol-hero { padding: 60px 24px 52px; }
+
+.enrol-wrap { max-width: 860px; margin: 0 auto; padding: 34px 20px 64px; }
+
+.enrol-preview-flag {
+    background: #fff4e5;
+    border: 1px solid #e0a458;
+    color: #7a3a12;
+    border-radius: 10px;
+    padding: 12px 16px;
+    margin-bottom: 16px;
+    font-size: 14.5px;
+}
+
+.enrol-notice {
+    display: flex;
+    gap: 12px;
+    align-items: flex-start;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-left: 4px solid var(--primary);
+    border-radius: 12px;
+    padding: 16px 18px;
+    margin-bottom: 26px;
+    color: var(--text-body);
+    line-height: 1.55;
+}
+.enrol-notice-icon { color: var(--primary); font-size: 19px; line-height: 1.3; flex: none; }
+
+.enrol-card {
+    background: var(--card-bg);
+    border: 1px solid var(--border-light);
+    border-radius: 14px;
+    padding: 22px 24px 26px;
+    margin: 0 0 20px;
+}
+
+.enrol-card legend {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: 'Playfair Display', serif;
+    font-size: 21px;
+    color: var(--text-main);
+    padding: 0 6px 0 0;
+    margin-bottom: 4px;
+}
+
+.enrol-step {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: var(--primary);
+    color: #fff;
+    font-family: 'Inter', sans-serif;
+    font-size: 14px;
+    font-weight: 700;
+    flex: none;
+}
+
+.enrol-card-intro { color: var(--text-muted); margin: 6px 0 14px; font-size: 15px; }
+
+.enrol-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 16px 20px;
+    margin-top: 14px;
+}
+
+.enrol-field { display: flex; flex-direction: column; min-width: 0; }
+.enrol-field-full { grid-column: 1 / -1; }
+
+.enrol-field > label {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-body);
+    margin-bottom: 6px;
+}
+
+.enrol-field input[type="text"],
+.enrol-field input[type="tel"],
+.enrol-field input[type="email"],
+.enrol-field input[type="date"],
+.enrol-field select,
+.enrol-field textarea {
+    width: 100%;
+    padding: 11px 13px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--input-bg);
+    color: var(--text-main);
+    font-family: inherit;
+    font-size: 15.5px;
+}
+
+.enrol-field input:focus,
+.enrol-field select:focus,
+.enrol-field textarea:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(139, 69, 30, 0.14);
+}
+
+.enrol-field textarea { resize: vertical; }
+
+.req { color: var(--danger); font-weight: 700; }
+.enrol-opt { color: var(--text-muted); font-weight: 400; font-size: 13px; }
+.enrol-hint { color: var(--text-muted); font-size: 13px; margin: 6px 0 0; }
+.enrol-hint-inline { color: var(--text-muted); font-weight: 400; font-size: 13px; }
+
+/* A field the visitor needs to come back to after a failed check. */
+.enrol-invalid input,
+.enrol-invalid select,
+.enrol-invalid textarea { border-color: var(--danger); }
+.enrol-invalid > label { color: var(--danger); }
+
+.enrol-radio-row { display: flex; flex-wrap: wrap; gap: 10px 22px; }
+.enrol-radio-col { display: flex; flex-direction: column; gap: 10px; }
+
+.enrol-radio,
+.enrol-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    font-size: 15px;
+    color: var(--text-body);
+    cursor: pointer;
+    line-height: 1.5;
+}
+.enrol-radio input,
+.enrol-check input { width: 17px; height: 17px; margin: 2px 0 0; flex: none; cursor: pointer; }
+
+.enrol-check-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 10px 18px;
+    margin-top: 4px;
+}
+
+.enrol-check-block {
+    border: 1px solid var(--border-light);
+    border-radius: 10px;
+    padding: 13px 15px;
+    margin-bottom: 10px;
+    background: var(--input-bg);
+}
+
+/* The class the visitor arrived with, echoed back so they can see we got it right. */
+.enrol-chosen {
+    background: linear-gradient(135deg, #4a1e0a, #8b451e);
+    color: #fff;
+    border-radius: 12px;
+    padding: 18px 20px;
+    margin-top: 12px;
+}
+.enrol-chosen-label { font-size: 12.5px; text-transform: uppercase; letter-spacing: .1em; opacity: .8; }
+.enrol-chosen-name { font-family: 'Playfair Display', serif; font-size: 22px; margin: 4px 0 8px; }
+.enrol-chosen-meta { font-size: 14.5px; line-height: 1.7; opacity: .95; }
+.enrol-chosen-change {
+    display: inline-block;
+    margin-top: 12px;
+    color: #fff;
+    font-size: 14px;
+    text-decoration: underline;
+}
+.enrol-chosen-change:hover { color: #fff; opacity: .85; }
+
+.enrol-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    margin-top: 10px;
+}
+.enrol-submit { border: none; cursor: pointer; font-family: inherit; }
+.pub-btn-ghost {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--text-body);
+    cursor: pointer;
+    font-family: inherit;
+}
+.pub-btn-ghost:hover { background: var(--input-bg); text-decoration: none; }
+
+.enrol-actions-note { color: var(--text-muted); font-size: 13.5px; margin: 12px 0 0; }
+
+/* Read-back summary shown in place of the form once it validates. */
+.enrol-summary {
+    background: var(--card-bg);
+    border: 1px solid var(--border-light);
+    border-radius: 14px;
+    padding: 26px 24px 28px;
+}
+.enrol-summary h2 { font-family: 'Playfair Display', serif; font-size: 26px; color: var(--text-main); margin: 0 0 8px; }
+.enrol-summary-lead { color: var(--text-muted); margin: 0 0 20px; }
+
+.enrol-summary-list { margin: 0 0 22px; }
+.enrol-summary-section {
+    font-family: 'Playfair Display', serif;
+    font-size: 17px;
+    color: var(--primary);
+    margin: 20px 0 8px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--border-light);
+}
+.enrol-summary-list > .enrol-summary-section:first-child { margin-top: 0; }
+
+.enrol-summary-row {
+    display: grid;
+    grid-template-columns: minmax(140px, 34%) 1fr;
+    gap: 10px 16px;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--border-light);
+}
+.enrol-summary-row dt { color: var(--text-muted); font-size: 14px; }
+.enrol-summary-row dd { margin: 0; color: var(--text-main); font-size: 15px; word-break: break-word; }
+
+@media (max-width: 640px) {
+    .enrol-wrap { padding: 24px 14px 48px; }
+    .enrol-card { padding: 18px 16px 22px; }
+    .enrol-card legend { font-size: 19px; }
+    .enrol-summary-row { grid-template-columns: 1fr; gap: 2px; }
+    .enrol-actions .pub-btn { width: 100%; text-align: center; }
+}
+
+/* =========================
+   Teacher × month pivot (attendance report)
+========================= */
+
+.tm-metric-switch {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 3px;
+    margin: 14px 0 6px;
+    width: fit-content;
+    max-width: 100%;
+}
+
+.tm-metric-btn {
+    padding: 6px 12px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text-muted);
+    text-decoration: none;
+    white-space: nowrap;
+}
+.tm-metric-btn:hover { color: var(--text-body); text-decoration: none; }
+.tm-metric-btn.is-active { background: var(--primary); color: #fff; }
+
+.tm-pivot { min-width: 100%; }
+.tm-pivot .tm-num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tm-pivot th.tm-num { text-align: right; }
+
+/* A month with nothing recorded should recede rather than shout. */
+.tm-pivot .tm-zero { color: var(--border); }
+
+/* Same 70% threshold the per-teacher summary flags. */
+.tm-pivot .tm-low { color: var(--danger); font-weight: 700; }
+
+.tm-pivot .tm-total { font-weight: 700; background: var(--input-bg); }
+
+/* The teacher column stays put while the months scroll sideways — without it
+   you lose track of whose row you are reading by about March. */
+.tm-pivot .tm-sticky {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--card-bg);
+    min-width: 170px;
+}
+.tm-pivot thead .tm-sticky { z-index: 2; }
+.tm-pivot tfoot .tm-sticky { background: var(--input-bg); }
+
+@media (max-width: 900px) {
+    /* The responsive card layout stacks cells and drops the sticky column,
+       which would otherwise pin a 170px block over the stacked rows. */
+    .tm-pivot .tm-sticky { position: static; min-width: 0; }
 }

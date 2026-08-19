@@ -437,6 +437,25 @@ function teacher_videos_enabled(): bool
     return !empty($flags['feature_teacher_videos']);
 }
 
+/**
+ * Public online enrolment. Same default-OFF rule as teacher_videos_enabled():
+ * this one guards a page on the OPEN internet, so a missing flag row must never
+ * be read as "on". Until submission is built (phase 2), leaving it off keeps
+ * real visitors on the WhatsApp path instead of a form that cannot be sent.
+ *
+ * A signed-in super admin always sees it, mirroring require_feature()'s bypass,
+ * so the page can be previewed and demoed before release.
+ */
+function public_enrollment_enabled(): bool
+{
+    if (function_exists('current_user_role') && current_user_role() === ROLE_SUPER_ADMIN) {
+        return true;
+    }
+
+    $flags = get_feature_flags();
+    return !empty($flags['feature_public_enrollment']);
+}
+
 /* =========================
    Role-based permissions (per module × per role × CRUD)
    Layered on top of feature flags: a non-super role may perform an action only

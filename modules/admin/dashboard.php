@@ -192,7 +192,7 @@ if ($showBilling) {
     // LEFT JOIN (via billing_item_joins()) — an INNER JOIN on classes would
     // silently drop every package sale, one-time fee, and deposit
     // charge/return, since those transactions have class_id = NULL. Same bug
-    // class as billing-report.php.
+    // class as the transaction report.
     $recentPaymentsStmt = $pdo->query("
         SELECT
             pt.payment_date,

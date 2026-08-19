@@ -7,6 +7,10 @@ require_once __DIR__ . '/../../config/database.php';
 $db  = new Database();
 $pdo = $db->connect();
 
+// Whether the public enrolment form is released. Off (the default) keeps every
+// "Enroll Now" on the existing WhatsApp path — see public_enrollment_enabled().
+$enrolOpen = public_enrollment_enabled();
+
 // ─── Week resolution ────────────────────────────────────────────────────
 $requestedDate = $_GET['date'] ?? app_today();
 $requestedTs   = strtotime($requestedDate) ?: strtotime(app_today());
@@ -216,9 +220,18 @@ function schedBranchCoords(array $branch, array $cityCoords): ?array {
                                                         🎟️ <?php echo $isFull ? 'Class is full' : ((int)$s['enrolled_count'] . ' / ' . (int)$s['capacity'] . ' spots filled'); ?>
                                                     </div>
                                                 <?php endif; ?>
-                                                <button type="button" class="csd-enroll-btn" data-enroll-class="<?php echo e($s['class_name']); ?>" <?php echo $isFull ? 'disabled' : ''; ?>>
-                                                    <?php echo $isFull ? 'Class Full' : 'Enroll Now'; ?>
-                                                </button>
+                                                <?php // Once online enrolment is released this becomes a real link into the
+                                                      // form, carrying the session so the class is pre-selected. Until then it
+                                                      // stays a button that opens the WhatsApp "coming soon" modal below. ?>
+                                                <?php if ($enrolOpen && !$isFull): ?>
+                                                    <a class="csd-enroll-btn" href="<?php echo BASE_URL; ?>/modules/public/enroll.php?class_session_id=<?php echo (int)$s['class_session_id']; ?>">
+                                                        Enroll Now
+                                                    </a>
+                                                <?php else: ?>
+                                                    <button type="button" class="csd-enroll-btn" data-enroll-class="<?php echo e($s['class_name']); ?>" <?php echo $isFull ? 'disabled' : ''; ?>>
+                                                        <?php echo $isFull ? 'Class Full' : 'Enroll Now'; ?>
+                                                    </button>
+                                                <?php endif; ?>
                                             </div>
                                         </div>
                                     <?php endforeach; ?>
@@ -235,13 +248,22 @@ function schedBranchCoords(array $branch, array $cityCoords): ?array {
 
 <section class="pub-cta-band">
     <h2>Ready to join a class?</h2>
-    <p>Online enrollment is launching soon. In the meantime, message us on WhatsApp to reserve your spot.</p>
-    <div class="pub-cta">
-        <a class="pub-btn pub-btn-wa" href="https://wa.me/60166228057" target="_blank" rel="noopener">WhatsApp +60 16-622 8057</a>
-    </div>
+    <?php if ($enrolOpen): ?>
+        <p>Fill in the enrolment form and we’ll confirm your place and the fees before anything is charged.</p>
+        <div class="pub-cta">
+            <a class="pub-btn pub-btn-primary" href="<?php echo BASE_URL; ?>/modules/public/enroll.php">Enrol Online</a>
+            <a class="pub-btn pub-btn-wa" href="https://wa.me/60166228057" target="_blank" rel="noopener">Or WhatsApp +60 16-622 8057</a>
+        </div>
+    <?php else: ?>
+        <p>Online enrollment is launching soon. In the meantime, message us on WhatsApp to reserve your spot.</p>
+        <div class="pub-cta">
+            <a class="pub-btn pub-btn-wa" href="https://wa.me/60166228057" target="_blank" rel="noopener">WhatsApp +60 16-622 8057</a>
+        </div>
+    <?php endif; ?>
 </section>
 
-<!-- Enroll "coming soon" modal -->
+<?php if (!$enrolOpen): ?>
+<!-- Enroll "coming soon" modal — only rendered while online enrolment is unreleased -->
 <div class="sched-modal-backdrop" id="schedEnrollModal" hidden>
     <div class="sched-modal">
         <button type="button" class="sched-modal-close" id="schedModalClose" aria-label="Close">&times;</button>
@@ -250,6 +272,7 @@ function schedBranchCoords(array $branch, array $cityCoords): ?array {
         <a class="pub-btn pub-btn-wa" href="https://wa.me/60166228057" target="_blank" rel="noopener">WhatsApp Us</a>
     </div>
 </div>
+<?php endif; ?>
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
@@ -332,21 +355,25 @@ document.addEventListener('DOMContentLoaded', function () {
     });
 
     // ─── Enroll "coming soon" modal ────────────────────────────────────
+    // Absent once online enrolment is released: the buttons become real links
+    // into the enrolment form, so there is no modal to wire up.
     var modal = document.getElementById('schedEnrollModal');
     var modalClassName = document.getElementById('schedModalClassName');
 
-    document.querySelectorAll('.csd-enroll-btn').forEach(function (btn) {
-        if (btn.disabled) return;
-        btn.addEventListener('click', function () {
-            modalClassName.textContent = btn.dataset.enrollClass || 'this class';
-            modal.hidden = false;
+    if (modal && modalClassName) {
+        document.querySelectorAll('.csd-enroll-btn').forEach(function (btn) {
+            if (btn.disabled) return;
+            btn.addEventListener('click', function () {
+                modalClassName.textContent = btn.dataset.enrollClass || 'this class';
+                modal.hidden = false;
+            });
         });
-    });
 
-    function closeModal() { modal.hidden = true; }
-    document.getElementById('schedModalClose').addEventListener('click', closeModal);
-    modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
+        var closeModal = function () { modal.hidden = true; };
+        document.getElementById('schedModalClose').addEventListener('click', closeModal);
+        modal.addEventListener('click', function (e) { if (e.target === modal) closeModal(); });
+        document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeModal(); });
+    }
 });
 </script>
 
