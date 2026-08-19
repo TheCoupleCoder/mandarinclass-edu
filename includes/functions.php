@@ -1287,6 +1287,31 @@ function level_prices_map(PDO $pdo, string $basis = 'MIN'): array
     return $map;
 }
 
+/**
+ * True when the current user may carry a student's credit balance over to the
+ * new level while promoting them (see promote-level.php).
+ *
+ * Admins get this through the Packages & Credits module. A teacher gets it too:
+ * they already decide the promotion itself, and the conversion can't create
+ * value out of thin air — the credit COUNT moves 1:1 and any price gap is
+ * invoiced by the server from prices it looks up itself. It still needs the
+ * Packages & Credits feature to be on, plus the same module_attendance 'create'
+ * permission that lets that teacher promote a level in the first place.
+ *
+ * This deliberately does NOT grant a teacher the Packages & Credits module —
+ * they still can't top up, adjust or spend a balance anywhere else.
+ */
+function can_convert_credits_on_promotion(): bool
+{
+    if (can('edit', 'module_packages')) {
+        return true;
+    }
+
+    return current_user_role() === ROLE_TEACHER
+        && is_feature_enabled('module_packages')
+        && can('create', 'module_attendance');
+}
+
 /** All non-zero-history credit balances for a student, with level/programme names. */
 function credit_balances_for_student(PDO $pdo, int $studentId): array
 {

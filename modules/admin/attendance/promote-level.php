@@ -23,9 +23,10 @@
  * value) or if either level's price can't be determined. A level can have
  * several active packages at different price_per_class — price_basis
  * ('low'/'high', default 'low') picks whether the lowest or highest active
- * tier is used, applied to BOTH levels for a consistent comparison. Gated
- * separately behind module_packages 'edit' — a teacher may promote a level
- * but not move money-equivalent credits.
+ * tier is used, applied to BOTH levels for a consistent comparison. Gated by
+ * can_convert_credits_on_promotion() — admins via module_packages 'edit', and
+ * a teacher who may promote this student's level (the balance only moves 1:1
+ * and any gap is priced by the server, so no value can be conjured).
  */
 
 require_once __DIR__ . '/../../../includes/auth.php';
@@ -158,7 +159,7 @@ $oldLevel = student_current_level($pdo, $studentId);
 $oldBalance = 0;
 $owed       = 0.0;
 if ($convert) {
-    if (!can('edit', 'module_packages')) {
+    if (!can_convert_credits_on_promotion()) {
         level_fail(403, 'You do not have permission to convert credits.');
     }
     if ($oldLevel === null) {

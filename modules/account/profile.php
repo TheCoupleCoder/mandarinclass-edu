@@ -244,7 +244,7 @@ $levelOptions      = [];
 $levelPricesLow    = [];
 $levelPricesHigh   = [];
 $canManageLevel    = $studentProfile && !$isSelf && ($isAdmin || $currentRole === ROLE_TEACHER);
-$canConvertCredits = can('edit', 'module_packages');
+$canConvertCredits = can_convert_credits_on_promotion();
 
 $studentDeposits = [];
 

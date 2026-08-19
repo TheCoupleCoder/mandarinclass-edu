@@ -153,12 +153,12 @@ $levelOptions = $pdo->query("
     ORDER BY p.name, l.sort_order, l.name
 ")->fetchAll();
 
-// Only admins may convert a student's credit balance when promoting them (see
-// promote-level.php) — a teacher may still change the level itself. Both price
-// tiers are needed since a level can have several active packages at
-// different price_per_class — the promote popup lets the admin pick which
+// Who may convert a student's credit balance when promoting them (see
+// promote-level.php) — admins, and a teacher who may promote a level here.
+// Both price tiers are needed since a level can have several active packages
+// at different price_per_class — the promote popup lets the user pick which
 // one governs the conversion.
-$canConvertCredits = can('edit', 'module_packages');
+$canConvertCredits = can_convert_credits_on_promotion();
 $levelPricesLow     = $canConvertCredits ? level_prices_map($pdo, 'MIN') : [];
 $levelPricesHigh    = $canConvertCredits ? level_prices_map($pdo, 'MAX') : [];
 

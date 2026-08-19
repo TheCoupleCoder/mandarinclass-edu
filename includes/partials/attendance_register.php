@@ -16,11 +16,11 @@
  *   $levelOptions      array  every ACTIVE level (id, level_name, programme_name) — required
  *                              whenever $canTakeAttendance, for the level-assign picker
  *   $canConvertCredits bool   whether the promote-level popup offers converting credits
- *                              to the new level (module_packages 'edit' — admin only)
+ *                              to the new level (can_convert_credits_on_promotion())
  *   $levelPricesLow    array  level_id => lowest active price_per_class
  *   $levelPricesHigh   array  level_id => highest active price_per_class
  *                              (same value in both when a level has one price tier;
- *                              the conversion popup lets the admin pick between them
+ *                              the conversion popup lets the user pick between them
  *                              when they differ)
  * Used by attendance/view.php. Outputs its own CSS + JS.
  */
