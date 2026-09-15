@@ -65,7 +65,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $teacherStatus     = $_POST['teacher_status'] ?? 'ACTIVE';
     $isPublic          = isset($_POST['is_public']) ? 1 : 0;
     // Student-only
-    $enrollmentDate    = $_POST['enrollment_date'] ?: null;
+    // Stored as a DATETIME moment (see datetime_from_date_input): today's date
+    // carries the current time, a backdated one stays at midnight.
+    $enrollmentDate    = $_POST['enrollment_date'] ? datetime_from_date_input($_POST['enrollment_date']) : null;
     $remarks           = trim($_POST['remarks'] ?? '');
     $studentStatus     = $_POST['student_status'] ?? 'ACTIVE';
 

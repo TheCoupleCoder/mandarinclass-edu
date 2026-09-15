@@ -10,6 +10,7 @@ require_feature('module_billing');
 require_permission('create', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
+require_once __DIR__ . '/../../../includes/receipt.php';
 
 $db = new Database();
 $pdo = $db->connect();
@@ -29,7 +30,9 @@ if (!$payment) {
 $error = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $paymentDate = $_POST['payment_date'] ?? date('Y-m-d');
+    // Stored as a moment: today's date takes the current time, a backdated
+    // one keeps 00:00:00. See datetime_from_date_input().
+    $paymentDate = datetime_from_date_input($_POST['payment_date'] ?? null);
     $amount = $_POST['amount'] !== '' ? (float)$_POST['amount'] : 0;
     $paymentMethod = $_POST['payment_method'] ?? 'CASH';
     $referenceNo = trim($_POST['reference_no'] ?? '');
@@ -67,6 +70,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'reference_no' => $referenceNo,
                 'remarks' => $remarks
             ]);
+
+            // Needed for the receipt below; this is the receipt number.
+            $receiptTxnId = (int)$pdo->lastInsertId();
 
             $newPaidAmount = (float)$payment['amount_paid'] + $amount;
             $amountDue = (float)$payment['amount_due'];
@@ -120,6 +126,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
 
             $pdo->commit();
+
+            // After the commit, never inside it: a mail timeout must not roll
+            // back money that was correctly recorded.
+            if (!empty($receiptTxnId)) {
+                send_payment_receipt($pdo, $receiptTxnId);
+            }
 
             audit_log(
                 'RECORD_PAYMENT',

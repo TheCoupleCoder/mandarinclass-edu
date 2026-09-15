@@ -424,14 +424,14 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <tr>
                             <td data-label="Deposit"><?php echo e($dep['item_label'] ?: 'Deposit (refundable)'); ?></td>
                             <td data-label="Amount">RM<?php echo number_format((float)$dep['amount'], 2); ?></td>
-                            <td data-label="Collected"><?php echo e($dep['collected_at']); ?></td>
+                            <td data-label="Collected" style="white-space:nowrap;"><?php echo e(format_datetime_smart($dep['collected_at'])); ?></td>
                             <td data-label="Status">
                                 <?php if ($dep['status'] === 'HELD'): ?>
                                     <span class="pill pill-warning">Held</span>
                                 <?php else: ?>
                                     <span class="pill pill-neutral">Returned</span><br>
                                     <small style="color:var(--text-muted);">
-                                        RM<?php echo number_format((float)$dep['returned_amount'], 2); ?> on <?php echo e($dep['returned_at']); ?>
+                                        RM<?php echo number_format((float)$dep['returned_amount'], 2); ?> on <?php echo e(format_datetime_smart($dep['returned_at'])); ?>
                                     </small>
                                 <?php endif; ?>
                             </td>

@@ -1,18 +1,29 @@
 <?php
 /**
- * Public enrolment form — PHASE 1: THE FORM ONLY.
+ * Public enrolment form — PHASE 2: THE FORM AND ITS WRITE PATH.
  *
- * Nothing here submits or stores anything yet. The form validates in the
- * browser and then shows the visitor a read-back summary of everything they
- * entered, with the WhatsApp fallback to actually complete the enrolment.
- * Phase 2 adds the POST handler and an enrolment_submissions table; until then
- * there is deliberately no server-side write path, so there is nothing here
- * that can be abused to create records.
+ * Step 1 of the public registration flow:
+ *   1. visitor submits this form            → enrolment_submissions, PENDING   ← here
+ *   2. email with a payment link            → send_enrolment_payment_email()
+ *   3. visitor pays via the DuitNow QR      → enrol-payment.php
+ *   4. visitor uploads proof                → enrol-payment.php
+ *   5. submission flips to PAID             → enrol-payment.php
+ *   6. confirmation email with status link  → send_enrolment_paid_email()
  *
- * Field names are chosen to match the columns they will eventually land in
- * (users.full_name / date_of_birth / id_number / mobile_number / address1… ,
- * students.enrollment_date, and a guardian row on users with role PARENT), so
- * phase 2 is a mapping exercise rather than a redesign.
+ * Phase 1 of this page stored nothing; the summary was a read-back and the real
+ * enrolment happened over WhatsApp. That read-back is kept — it is a genuinely
+ * good confirmation step — but "Confirm and submit" now posts to this same file
+ * and creates a row.
+ *
+ * THIS IS AN UNAUTHENTICATED INSERT ENDPOINT ON THE OPEN INTERNET. Everything
+ * arriving in $_POST is hostile until proven otherwise:
+ *   · every enum-ish field is checked against the maps in includes/enrolment.php
+ *     — a value that is not a key is discarded, never stored and echoed back
+ *   · branch/session/programme ids must resolve to ACTIVE rows, so the id is a
+ *     real choice from the page rather than whatever was typed into the request
+ *   · a honeypot field plus a per-IP hourly cap absorb casual scripted abuse
+ *   · CSRF is enforced even though there is no session to ride, so the endpoint
+ *     cannot be driven from another origin's page
  *
  * Gated by feature_public_enrollment, which ships OFF — see
  * public_enrollment_enabled(). A signed-in super admin always sees it.
@@ -20,27 +31,30 @@
 
 $pageTitle = 'Enrol in a Class';
 
-require_once __DIR__ . '/../../includes/public-header.php';
-require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../includes/auth.php';
+require_once __DIR__ . '/../../includes/enrolment.php';
 
 $db  = new Database();
 $pdo = $db->connect();
 
 // Not released yet → send visitors back to the schedule, where the WhatsApp
-// "coming soon" path still lives. Not a hard 404: the page genuinely exists,
-// it just isn't open.
+// path still lives. Not a hard 404: the page genuinely exists, it just isn't
+// open. Checked before the POST handler so the flag closes the write path too,
+// not only the view.
 if (!public_enrollment_enabled()) {
     redirect('modules/public/schedule.php');
 }
 
 $previewOnly = !is_feature_enabled('feature_public_enrollment'); // super admin previewing an unreleased page
 
+ensure_enrolment_schema($pdo);
+
 /* ------------------------------------------------------------- context --- */
 
 // Which class the visitor clicked "Enrol Now" on, if any. Everything is
 // re-derived from the database rather than trusted from the query string —
 // the class name shown must be the real one, not whatever was in the URL.
-$requestedSessionId = (int)($_GET['class_session_id'] ?? 0);
+$requestedSessionId = (int)($_GET['class_session_id'] ?? $_POST['class_session_id'] ?? 0);
 $requestedClassId   = (int)($_GET['class_id'] ?? 0);
 
 $selectedSession = null;
@@ -124,17 +138,367 @@ function enrolSessionLabel(array $s): string
     return $label;
 }
 
-$waUrl = 'https://wa.me/60166228057';
+/** Age in whole years at today's (possibly simulated) date, or null. */
+function enrolAgeYears(?string $dob): ?int
+{
+    if (!$dob) {
+        return null;
+    }
+    $d = DateTime::createFromFormat('Y-m-d', $dob);
+    if (!$d || $d->format('Y-m-d') !== $dob) {
+        return null;
+    }
+    return (int)$d->diff(new DateTime(app_today()))->y;
+}
 
-// Malaysian states — a free-text state field produces "KL", "K.L.", "Kuala
-// Lumpur" and "Wilayah Persekutuan" for the same place, which is painful to
-// clean up later.
-$states = [
-    'Johor', 'Kedah', 'Kelantan', 'Melaka', 'Negeri Sembilan', 'Pahang',
-    'Perak', 'Perlis', 'Pulau Pinang', 'Sabah', 'Sarawak', 'Selangor',
-    'Terengganu', 'W.P. Kuala Lumpur', 'W.P. Labuan', 'W.P. Putrajaya',
-    'Outside Malaysia',
-];
+$waUrl      = 'https://wa.me/60166228057';
+$states     = enrolment_state_options();
+$goals      = enrolment_goal_options();
+$genders    = enrolment_gender_options();
+$relations  = enrolment_relationship_options();
+$formats    = enrolment_class_format_options();
+$experience = enrolment_experience_options();
+$referrals  = enrolment_referral_options();
+$hskLevels  = enrolment_hsk_options();
+$fee        = enrolment_registration_fee();
+
+/* -------------------------------------------------------- POST handler --- */
+
+$errors = [];
+$old    = [];
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    enforce_csrf_protection();
+
+    $old = $_POST;
+    $ip  = client_ip();
+
+    /**
+     * Trimmed scalar from $_POST, capped at the column width.
+     * Truncating rather than rejecting is deliberate: a 300-character address
+     * is a long address, not an attack, and bouncing the whole form over it
+     * would lose everything else the visitor typed.
+     */
+    $str = function (string $key, int $max) {
+        $v = trim((string)($_POST[$key] ?? ''));
+        return $v === '' ? null : mb_substr($v, 0, $max);
+    };
+
+    /** Value only if it is a key of $options, else null. The whitelist gate. */
+    $pick = function (string $key, array $options) {
+        $v = trim((string)($_POST[$key] ?? ''));
+        return isset($options[$v]) ? $v : null;
+    };
+
+    // ── Bot traps ────────────────────────────────────────────────────────
+    // "website" is invisible to people and irresistible to form-filling bots.
+    // A filled honeypot is answered with the ordinary success redirect rather
+    // than an error, so a bot cannot tell it was caught and retry differently.
+    $honeypot = trim((string)($_POST['website'] ?? ''));
+
+    if ($honeypot === '' && enrolment_recent_submission_count($pdo, $ip) >= enrolment_submission_rate_limit()) {
+        $errors[] = 'We have received several registrations from your connection in the last hour. '
+            . 'Please wait a little while, or message us on WhatsApp and we will complete it for you.';
+    }
+
+    // ── Consent: refused consent is not a validation nicety, it is the ────
+    // ── lawful basis for storing any of this at all. Checked first.    ────
+    $consentPdpa  = !empty($_POST['consent_pdpa']);
+    $consentTerms = !empty($_POST['consent_terms']);
+    $consentMedia = !empty($_POST['consent_media']);
+
+    if (!$consentPdpa) {
+        $errors[] = 'Please agree to how we use your details before submitting.';
+    }
+    if (!$consentTerms) {
+        $errors[] = 'Please confirm you understand this is a request to enrol, not a confirmed place.';
+    }
+
+    // ── Student ──────────────────────────────────────────────────────────
+    $fullName = $str('full_name', 100);
+    if ($fullName === null) {
+        $errors[] = 'Please enter the student’s full name.';
+    }
+
+    $dob     = $str('date_of_birth', 10);
+    $ageYears = enrolAgeYears($dob);
+    if ($dob === null) {
+        $errors[] = 'Please enter the student’s date of birth.';
+    } elseif ($ageYears === null) {
+        $errors[] = 'That date of birth is not a valid date.';
+    } elseif ($dob > app_today()) {
+        $errors[] = 'The date of birth cannot be in the future.';
+    } elseif ($ageYears > 120) {
+        $errors[] = 'Please check the date of birth.';
+    }
+
+    $enrolFor = $pick('enrol_for', ['SELF' => 1, 'CHILD' => 1]) ?? 'SELF';
+
+    // ── Contact ──────────────────────────────────────────────────────────
+    $mobile = $str('mobile_number', 30);
+    if ($mobile === null) {
+        $errors[] = 'Please enter a mobile number we can reach you on.';
+    }
+
+    $email = $str('email', 100);
+    if ($email === null) {
+        $errors[] = 'Please enter an email address.';
+    } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+        $errors[] = 'That email address does not look right. The payment link is sent there, so it needs to be correct.';
+    }
+
+    $guardianEmail = $str('guardian_email', 100);
+    if ($guardianEmail !== null && !filter_var($guardianEmail, FILTER_VALIDATE_EMAIL)) {
+        $errors[] = 'The parent / guardian email address does not look right.';
+    }
+
+    // ── Guardian: required by the student's actual AGE, not only by the ──
+    // ── radio button. Someone can pick "Myself" and enter a DOB that    ──
+    // ── makes them 12; the age wins whenever it is known. Mirrors the   ──
+    // ── same rule in the page's JavaScript.                             ──
+    $needsGuardian = ($enrolFor === 'CHILD') || ($ageYears !== null && $ageYears < 18);
+
+    $guardianName     = $str('guardian_name', 100);
+    $guardianRelation = $pick('guardian_relationship', $relations);
+    $guardianMobile   = $str('guardian_mobile', 30);
+
+    if ($needsGuardian) {
+        if ($guardianName === null) {
+            $errors[] = 'Please give us a parent or guardian’s name — it is required for a student under 18.';
+        }
+        if ($guardianRelation === null) {
+            $errors[] = 'Please tell us the guardian’s relationship to the student.';
+        }
+        if ($guardianMobile === null) {
+            $errors[] = 'Please give us a parent or guardian’s mobile number.';
+        }
+    }
+
+    // ── Mandarin background ──────────────────────────────────────────────
+    $experienceVal = $pick('experience', $experience);
+    if ($experienceVal === null) {
+        $errors[] = 'Please tell us how much Mandarin the student already has.';
+    }
+
+    // ── Class choice ─────────────────────────────────────────────────────
+    // The id must resolve to an ACTIVE row, not merely be an integer: without
+    // this, a request could attach a submission to a deleted or another
+    // branch's class and the review screen would show a class that isn't real.
+    $branchId = (int)($_POST['branch_id'] ?? 0);
+    $validBranch = null;
+    foreach ($branches as $b) {
+        if ((int)$b['id'] === $branchId) {
+            $validBranch = $branchId;
+            break;
+        }
+    }
+    if ($validBranch === null) {
+        $errors[] = 'Please choose which branch you would like to attend.';
+    }
+
+    $sessionId      = (int)($_POST['class_session_id'] ?? 0);
+    $validSessionId = null;
+    foreach ($allSessions as $s) {
+        if ((int)$s['class_session_id'] === $sessionId) {
+            $validSessionId = $sessionId;
+            break;
+        }
+    }
+
+    $programmeId      = (int)($_POST['programme_id'] ?? 0);
+    $validProgrammeId = null;
+    foreach ($programmes as $p) {
+        if ((int)$p['id'] === $programmeId) {
+            $validProgrammeId = $programmeId;
+            break;
+        }
+    }
+
+    // A start date in the past is a typo, not a request. Dropped rather than
+    // rejected — it is an optional preference, not something to fail over.
+    $preferredStart = $str('preferred_start', 10);
+    if ($preferredStart !== null && $preferredStart < app_today()) {
+        $preferredStart = null;
+    }
+
+    // ── Goals: keep only recognised keys, then store as CSV ──────────────
+    $goalKeys = [];
+    foreach ((array)($_POST['goals'] ?? []) as $g) {
+        if (isset($goals[$g]) && !in_array($g, $goalKeys, true)) {
+            $goalKeys[] = $g;
+        }
+    }
+
+    if ($honeypot === '' && !$errors) {
+        $token = enrolment_new_access_token();
+
+        try {
+            $pdo->beginTransaction();
+
+            $insert = $pdo->prepare("
+                INSERT INTO enrolment_submissions (
+                    access_token, status,
+                    branch_id, class_session_id, programme_id, preferred_start, class_format,
+                    enrol_for, full_name, preferred_name, chinese_name, date_of_birth, gender,
+                    id_number, nationality, school_name,
+                    guardian_name, guardian_relationship, guardian_mobile, guardian_email,
+                    mobile_number, email, address1, address2, postcode, city, state,
+                    experience, prior_study, hsk_level, goals,
+                    referral_source, referral_name, notes,
+                    consent_pdpa, consent_terms, consent_media,
+                    amount_due, submitted_ip, user_agent
+                ) VALUES (
+                    :access_token, 'PENDING',
+                    :branch_id, :class_session_id, :programme_id, :preferred_start, :class_format,
+                    :enrol_for, :full_name, :preferred_name, :chinese_name, :date_of_birth, :gender,
+                    :id_number, :nationality, :school_name,
+                    :guardian_name, :guardian_relationship, :guardian_mobile, :guardian_email,
+                    :mobile_number, :email, :address1, :address2, :postcode, :city, :state,
+                    :experience, :prior_study, :hsk_level, :goals,
+                    :referral_source, :referral_name, :notes,
+                    :consent_pdpa, :consent_terms, :consent_media,
+                    :amount_due, :submitted_ip, :user_agent
+                )
+            ");
+
+            $insert->execute([
+                'access_token'          => $token,
+                'branch_id'             => $validBranch,
+                'class_session_id'      => $validSessionId,
+                'programme_id'          => $validProgrammeId,
+                'preferred_start'       => $preferredStart,
+                'class_format'          => $pick('class_format', $formats) ?? 'PHYSICAL',
+                'enrol_for'             => $enrolFor,
+                'full_name'             => $fullName,
+                'preferred_name'        => $str('preferred_name', 60),
+                'chinese_name'          => $str('chinese_name', 60),
+                'date_of_birth'         => $dob,
+                'gender'                => $pick('gender', $genders),
+                'id_number'             => $str('id_number', 50),
+                'nationality'           => $str('nationality', 60),
+                'school_name'           => $str('school_name', 120),
+                'guardian_name'         => $guardianName,
+                'guardian_relationship' => $guardianRelation,
+                'guardian_mobile'       => $guardianMobile,
+                'guardian_email'        => $guardianEmail,
+                'mobile_number'         => $mobile,
+                'email'                 => $email,
+                'address1'              => $str('address1', 255),
+                'address2'              => $str('address2', 255),
+                'postcode'              => $str('postcode', 20),
+                'city'                  => $str('city', 100),
+                'state'                 => $pick('state', $states),
+                'experience'            => $experienceVal,
+                'prior_study'           => $str('prior_study', 150),
+                'hsk_level'             => $pick('hsk_level', $hskLevels),
+                'goals'                 => implode(',', $goalKeys),
+                'referral_source'       => $pick('referral_source', $referrals),
+                'referral_name'         => $str('referral_name', 100),
+                'notes'                 => $str('notes', 1000),
+                'consent_pdpa'          => $consentPdpa ? 1 : 0,
+                'consent_terms'         => $consentTerms ? 1 : 0,
+                'consent_media'         => $consentMedia ? 1 : 0,
+                // Frozen from the config value at submit time: a later fee
+                // change must not reprice a registration already in flight.
+                'amount_due'            => $fee,
+                'submitted_ip'          => mb_substr($ip, 0, 45),
+                'user_agent'            => mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255),
+            ]);
+
+            $submissionId = (int)$pdo->lastInsertId();
+            $reference    = enrolment_assign_reference_code($pdo, $submissionId);
+
+            $pdo->commit();
+        } catch (Throwable $ex) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            // The visitor gets a plain apology; the detail goes to the error log
+            // where it belongs. Echoing a PDO message onto a public page leaks
+            // table and column names.
+            error_log('Enrolment submission failed: ' . $ex->getMessage());
+            $errors[] = 'Sorry — something went wrong saving your registration. '
+                . 'Please try again, or message us on WhatsApp and we will take your details there.';
+            $submissionId = 0;
+        }
+
+        if (!empty($submissionId)) {
+            audit_log('PUBLIC_ENROLMENT_SUBMITTED', 'ENROLMENT',
+                'Public enrolment ' . $reference . ' received for ' . $fullName . ' (' . $email . ')');
+
+            // Step 2: the payment link by email. Best-effort — send_email() is a
+            // no-op until the Email Notifications flag is on, and never throws.
+            // The redirect below lands the visitor on that same link regardless,
+            // so a mail outage cannot strand a registration.
+            $sent = send_enrolment_payment_email([
+                'id'             => $submissionId,
+                'reference_code' => $reference,
+                'access_token'   => $token,
+                'full_name'      => $fullName,
+                'email'          => $email,
+                'guardian_email' => $guardianEmail,
+                'guardian_name'  => $guardianName,
+                'enrol_for'      => $enrolFor,
+                'amount_due'     => $fee,
+            ]);
+
+            // Naming the addresses is deliberate. The student and guardian
+            // emails both get a copy (deduplicated when they are the same
+            // address — sending two identical mails reads as a broken system),
+            // and spelling out where it went is the difference between a
+            // visitor trusting the link arrived and re-submitting the form.
+            $sentTo = implode(' and ', enrolment_notify_addresses([
+                'email'          => $email,
+                'guardian_email' => $guardianEmail,
+            ]));
+
+            flash_set('success', $sent
+                ? 'Registration ' . $reference . ' received — we have emailed this payment link to ' . $sentTo . '.'
+                : 'Registration ' . $reference . ' received. Please bookmark this page: it is where you pay and check your status.');
+
+            redirect('modules/public/enrol-payment.php?t=' . urlencode($token));
+        }
+    } elseif ($honeypot !== '') {
+        // Silently discarded. Same redirect a real submission gets, minus the row.
+        redirect('modules/public/schedule.php');
+    }
+}
+
+/* ------------------------------------------------- redisplay helpers ----- */
+
+// On a validation failure the page re-renders with what the visitor typed.
+// Without this a single bad email address costs them the whole form, which is
+// the fastest way to lose an enrolment.
+
+/** Previously submitted text value for $key, or $default on a fresh load. */
+$old_v = function (string $key, string $default = '') use ($old) {
+    return array_key_exists($key, $old) && is_scalar($old[$key]) ? (string)$old[$key] : $default;
+};
+
+/** ' selected' when $key was submitted as $value. */
+$old_sel = function (string $key, $value) use ($old) {
+    return array_key_exists($key, $old) && (string)$old[$key] === (string)$value ? ' selected' : '';
+};
+
+/** ' checked' for a radio: the submitted value, or $isDefault on a fresh load. */
+$old_radio = function (string $key, $value, bool $isDefault = false) use ($old) {
+    if (!array_key_exists($key, $old)) {
+        return $isDefault ? ' checked' : '';
+    }
+    return (string)$old[$key] === (string)$value ? ' checked' : '';
+};
+
+/** ' checked' for a standalone checkbox. */
+$old_check = function (string $key) use ($old) {
+    return !empty($old[$key]) ? ' checked' : '';
+};
+
+/** ' checked' for one box in the goals[] group. */
+$old_goal = function (string $value) use ($old) {
+    return in_array($value, (array)($old['goals'] ?? []), true) ? ' checked' : '';
+};
+
+require_once __DIR__ . '/../../includes/public-header.php';
 ?>
 
 <section class="pub-hero enrol-hero">
@@ -147,21 +511,46 @@ $states = [
     <?php if ($previewOnly): ?>
         <div class="enrol-preview-flag">
             <strong>Super admin preview.</strong> This page is not public yet — Release Control → Public Site →
-            “Public Online Enrolment” switches it on for visitors.
+            “Public Online Enrolment” switches it on for visitors. Submitting here creates a real
+            registration record.
+        </div>
+    <?php endif; ?>
+
+    <?php flash_render(); ?>
+
+    <?php if ($errors): ?>
+        <div class="enrol-errors" role="alert">
+            <strong>We could not submit this just yet:</strong>
+            <ul>
+                <?php foreach ($errors as $err): ?>
+                    <li><?php echo e($err); ?></li>
+                <?php endforeach; ?>
+            </ul>
+            <p>Everything you typed is still below — please correct the points above and submit again.</p>
         </div>
     <?php endif; ?>
 
     <div class="enrol-notice">
         <span class="enrol-notice-icon" aria-hidden="true">ⓘ</span>
         <div>
-            <strong>Online submission isn’t switched on yet.</strong>
-            You can fill in the form below and review your details, but it can’t be sent to us from here just yet.
-            To secure your place today, <a href="<?php echo e($waUrl); ?>" target="_blank" rel="noopener">message us on WhatsApp</a>
-            and we’ll take it from there.
+            <strong>How this works.</strong>
+            Submit this form and we will show you a payment page with a DuitNow QR, where you also upload
+            your receipt. The registration fee is <strong>RM <?php echo e(number_format($fee, 2)); ?></strong>.
+            Prefer to talk to a person? <a href="<?php echo e($waUrl); ?>" target="_blank" rel="noopener">Message us on WhatsApp</a>.
         </div>
     </div>
 
-    <form class="enrol-form" id="enrolForm" novalidate>
+    <form class="enrol-form" id="enrolForm" method="post"
+          action="<?php echo BASE_URL; ?>/modules/public/enroll.php" novalidate>
+
+        <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+
+        <!-- Honeypot: hidden from people, tempting to bots. Never remove the
+             label — a field with no label is a screen-reader trap. -->
+        <div class="enrol-hp" aria-hidden="true">
+            <label for="website">Leave this field empty</label>
+            <input type="text" id="website" name="website" tabindex="-1" autocomplete="off">
+        </div>
 
         <!-- ─────────────────────────── 1. Class ─────────────────────────── -->
         <fieldset class="enrol-card">
@@ -191,8 +580,12 @@ $states = [
                     <select id="branch_id" name="branch_id" required>
                         <option value="">Please choose…</option>
                         <?php foreach ($branches as $b): ?>
-                            <option value="<?php echo e($b['id']); ?>"
-                                <?php echo $selectedSession && (int)$selectedSession['branch_id'] === (int)$b['id'] ? 'selected' : ''; ?>>
+                            <?php
+                                $branchSelected = $old
+                                    ? $old_sel('branch_id', $b['id'])
+                                    : ($selectedSession && (int)$selectedSession['branch_id'] === (int)$b['id'] ? ' selected' : '');
+                            ?>
+                            <option value="<?php echo e($b['id']); ?>"<?php echo $branchSelected; ?>>
                                 <?php echo e($b['branch_name']); ?><?php echo $b['city'] ? ' — ' . e($b['city']) : ''; ?>
                             </option>
                         <?php endforeach; ?>
@@ -204,14 +597,15 @@ $states = [
                     <select id="class_session_id" name="class_session_id">
                         <option value="">I’m not sure yet — please advise</option>
                         <?php foreach ($sessionsByBranch as $branchId => $sessions): ?>
-                            <?php
-                                $branchName = $sessions[0]['branch_name'];
-                            ?>
-                            <optgroup label="<?php echo e($branchName); ?>" data-branch="<?php echo (int)$branchId; ?>">
+                            <optgroup label="<?php echo e($sessions[0]['branch_name']); ?>" data-branch="<?php echo (int)$branchId; ?>">
                                 <?php foreach ($sessions as $s): ?>
+                                    <?php
+                                        $sessSelected = $old
+                                            ? $old_sel('class_session_id', $s['class_session_id'])
+                                            : ($selectedSession && (int)$selectedSession['class_session_id'] === (int)$s['class_session_id'] ? ' selected' : '');
+                                    ?>
                                     <option value="<?php echo e($s['class_session_id']); ?>"
-                                            data-branch="<?php echo (int)$branchId; ?>"
-                                        <?php echo $selectedSession && (int)$selectedSession['class_session_id'] === (int)$s['class_session_id'] ? 'selected' : ''; ?>>
+                                            data-branch="<?php echo (int)$branchId; ?>"<?php echo $sessSelected; ?>>
                                         <?php echo e(enrolSessionLabel($s)); ?>
                                     </option>
                                 <?php endforeach; ?>
@@ -226,7 +620,7 @@ $states = [
                     <select id="programme_id" name="programme_id">
                         <option value="">No preference</option>
                         <?php foreach ($programmes as $p): ?>
-                            <option value="<?php echo e($p['id']); ?>" data-audience="<?php echo e($p['audience']); ?>">
+                            <option value="<?php echo e($p['id']); ?>" data-audience="<?php echo e($p['audience']); ?>"<?php echo $old_sel('programme_id', $p['id']); ?>>
                                 <?php echo e($p['name']); ?><?php echo $p['audience'] !== 'GENERAL' ? ' (' . e(ucfirst(strtolower($p['audience']))) . ')' : ''; ?>
                             </option>
                         <?php endforeach; ?>
@@ -236,15 +630,18 @@ $states = [
                 <div class="enrol-field">
                     <label for="preferred_start">Preferred start date</label>
                     <input type="date" id="preferred_start" name="preferred_start"
-                           min="<?php echo e(app_today()); ?>" value="">
+                           min="<?php echo e(app_today()); ?>" value="<?php echo e($old_v('preferred_start')); ?>">
                 </div>
 
                 <div class="enrol-field enrol-field-full">
                     <label>Class format</label>
                     <div class="enrol-radio-row">
-                        <label class="enrol-radio"><input type="radio" name="class_format" value="PHYSICAL" checked> In person at the centre</label>
-                        <label class="enrol-radio"><input type="radio" name="class_format" value="ONLINE"> Online</label>
-                        <label class="enrol-radio"><input type="radio" name="class_format" value="EITHER"> Either is fine</label>
+                        <?php foreach ($formats as $val => $label): ?>
+                            <label class="enrol-radio">
+                                <input type="radio" name="class_format" value="<?php echo e($val); ?>"<?php echo $old_radio('class_format', $val, $val === 'PHYSICAL'); ?>>
+                                <?php echo e($label); ?>
+                            </label>
+                        <?php endforeach; ?>
                     </div>
                 </div>
             </div>
@@ -258,10 +655,10 @@ $states = [
                 <label>Who is this enrolment for? <span class="req">*</span></label>
                 <div class="enrol-radio-row">
                     <label class="enrol-radio">
-                        <input type="radio" name="enrol_for" value="SELF" checked> Myself (adult learner)
+                        <input type="radio" name="enrol_for" value="SELF"<?php echo $old_radio('enrol_for', 'SELF', true); ?>> Myself (adult learner)
                     </label>
                     <label class="enrol-radio">
-                        <input type="radio" name="enrol_for" value="CHILD"> My child or someone under my care
+                        <input type="radio" name="enrol_for" value="CHILD"<?php echo $old_radio('enrol_for', 'CHILD'); ?>> My child or someone under my care
                     </label>
                 </div>
             </div>
@@ -269,24 +666,26 @@ $states = [
             <div class="enrol-grid">
                 <div class="enrol-field">
                     <label for="full_name">Student’s full name (as per IC / passport) <span class="req">*</span></label>
-                    <input type="text" id="full_name" name="full_name" maxlength="100" required autocomplete="name">
+                    <input type="text" id="full_name" name="full_name" maxlength="100" required autocomplete="name"
+                           value="<?php echo e($old_v('full_name')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="preferred_name">Preferred name</label>
                     <input type="text" id="preferred_name" name="preferred_name" maxlength="60"
-                           placeholder="What we should call the student">
+                           placeholder="What we should call the student" value="<?php echo e($old_v('preferred_name')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="chinese_name">Chinese name 中文名</label>
-                    <input type="text" id="chinese_name" name="chinese_name" maxlength="60" lang="zh">
+                    <input type="text" id="chinese_name" name="chinese_name" maxlength="60" lang="zh"
+                           value="<?php echo e($old_v('chinese_name')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="date_of_birth">Date of birth <span class="req">*</span></label>
                     <input type="date" id="date_of_birth" name="date_of_birth" required
-                           max="<?php echo e(app_today()); ?>">
+                           max="<?php echo e(app_today()); ?>" value="<?php echo e($old_v('date_of_birth')); ?>">
                     <p class="enrol-hint" id="ageHint" hidden></p>
                 </div>
 
@@ -294,27 +693,29 @@ $states = [
                     <label for="gender">Gender</label>
                     <select id="gender" name="gender">
                         <option value="">Prefer not to say</option>
-                        <option value="MALE">Male</option>
-                        <option value="FEMALE">Female</option>
-                        <option value="OTHER">Other</option>
+                        <?php foreach ($genders as $val => $label): ?>
+                            <option value="<?php echo e($val); ?>"<?php echo $old_sel('gender', $val); ?>><?php echo e($label); ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
 
                 <div class="enrol-field">
                     <label for="id_number">IC / Passport number</label>
                     <input type="text" id="id_number" name="id_number" maxlength="50"
-                           placeholder="e.g. 010203-14-5678">
+                           placeholder="e.g. 010203-14-5678" value="<?php echo e($old_v('id_number')); ?>">
                     <p class="enrol-hint">Needed before the first class — you can leave it blank for now.</p>
                 </div>
 
                 <div class="enrol-field">
                     <label for="nationality">Nationality</label>
-                    <input type="text" id="nationality" name="nationality" maxlength="60" value="Malaysian">
+                    <input type="text" id="nationality" name="nationality" maxlength="60"
+                           value="<?php echo e($old_v('nationality', 'Malaysian')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="school_name">School / company <span class="enrol-opt">(optional)</span></label>
-                    <input type="text" id="school_name" name="school_name" maxlength="120">
+                    <input type="text" id="school_name" name="school_name" maxlength="120"
+                           value="<?php echo e($old_v('school_name')); ?>">
                 </div>
             </div>
         </fieldset>
@@ -327,30 +728,31 @@ $states = [
             <div class="enrol-grid">
                 <div class="enrol-field">
                     <label for="guardian_name">Parent / guardian name <span class="req">*</span></label>
-                    <input type="text" id="guardian_name" name="guardian_name" maxlength="100" autocomplete="name">
+                    <input type="text" id="guardian_name" name="guardian_name" maxlength="100" autocomplete="name"
+                           value="<?php echo e($old_v('guardian_name')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="guardian_relationship">Relationship to student <span class="req">*</span></label>
                     <select id="guardian_relationship" name="guardian_relationship">
                         <option value="">Please choose…</option>
-                        <option value="MOTHER">Mother</option>
-                        <option value="FATHER">Father</option>
-                        <option value="GRANDPARENT">Grandparent</option>
-                        <option value="GUARDIAN">Legal guardian</option>
-                        <option value="OTHER">Other</option>
+                        <?php foreach ($relations as $val => $label): ?>
+                            <option value="<?php echo e($val); ?>"<?php echo $old_sel('guardian_relationship', $val); ?>><?php echo e($label); ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
 
                 <div class="enrol-field">
                     <label for="guardian_mobile">Parent / guardian mobile <span class="req">*</span></label>
                     <input type="tel" id="guardian_mobile" name="guardian_mobile" maxlength="30"
-                           placeholder="+60 12-345 6789" autocomplete="tel">
+                           placeholder="+60 12-345 6789" autocomplete="tel" value="<?php echo e($old_v('guardian_mobile')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="guardian_email">Parent / guardian email</label>
-                    <input type="email" id="guardian_email" name="guardian_email" maxlength="100" autocomplete="email">
+                    <input type="email" id="guardian_email" name="guardian_email" maxlength="100" autocomplete="email"
+                           value="<?php echo e($old_v('guardian_email')); ?>">
+                    <p class="enrol-hint">If given, the payment link is sent here too.</p>
                 </div>
             </div>
         </fieldset>
@@ -363,44 +765,47 @@ $states = [
                 <div class="enrol-field">
                     <label for="mobile_number">Mobile number <span class="req">*</span></label>
                     <input type="tel" id="mobile_number" name="mobile_number" maxlength="30" required
-                           placeholder="+60 12-345 6789" autocomplete="tel">
+                           placeholder="+60 12-345 6789" autocomplete="tel" value="<?php echo e($old_v('mobile_number')); ?>">
                     <p class="enrol-hint">We’ll WhatsApp you the class confirmation.</p>
                 </div>
 
                 <div class="enrol-field">
                     <label for="email">Email address <span class="req">*</span></label>
-                    <input type="email" id="email" name="email" maxlength="100" required autocomplete="email">
+                    <input type="email" id="email" name="email" maxlength="100" required autocomplete="email"
+                           value="<?php echo e($old_v('email')); ?>">
+                    <p class="enrol-hint">Your payment link is sent here — please double-check it.</p>
                 </div>
 
                 <div class="enrol-field enrol-field-full">
                     <label for="address1">Address <span class="enrol-opt">(optional)</span></label>
                     <input type="text" id="address1" name="address1" maxlength="255"
-                           placeholder="Street address" autocomplete="address-line1">
+                           placeholder="Street address" autocomplete="address-line1" value="<?php echo e($old_v('address1')); ?>">
                 </div>
 
                 <div class="enrol-field enrol-field-full">
                     <input type="text" id="address2" name="address2" maxlength="255"
                            placeholder="Apartment, unit, building (optional)" autocomplete="address-line2"
-                           aria-label="Address line 2">
+                           aria-label="Address line 2" value="<?php echo e($old_v('address2')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="postcode">Postcode</label>
                     <input type="text" id="postcode" name="postcode" maxlength="20"
-                           inputmode="numeric" autocomplete="postal-code">
+                           inputmode="numeric" autocomplete="postal-code" value="<?php echo e($old_v('postcode')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="city">City / town</label>
-                    <input type="text" id="city" name="city" maxlength="100" autocomplete="address-level2">
+                    <input type="text" id="city" name="city" maxlength="100" autocomplete="address-level2"
+                           value="<?php echo e($old_v('city')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="state">State</label>
                     <select id="state" name="state" autocomplete="address-level1">
                         <option value="">Please choose…</option>
-                        <?php foreach ($states as $st): ?>
-                            <option value="<?php echo e($st); ?>"><?php echo e($st); ?></option>
+                        <?php foreach ($states as $val => $label): ?>
+                            <option value="<?php echo e($val); ?>"<?php echo $old_sel('state', $val); ?>><?php echo e($label); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -414,10 +819,12 @@ $states = [
             <div class="enrol-field enrol-field-full">
                 <label>How much Mandarin does the student already have? <span class="req">*</span></label>
                 <div class="enrol-radio-col">
-                    <label class="enrol-radio"><input type="radio" name="experience" value="NONE" required> Complete beginner — no Mandarin at all</label>
-                    <label class="enrol-radio"><input type="radio" name="experience" value="BASIC"> Knows some words and phrases</label>
-                    <label class="enrol-radio"><input type="radio" name="experience" value="INTERMEDIATE"> Can hold a simple conversation</label>
-                    <label class="enrol-radio"><input type="radio" name="experience" value="ADVANCED"> Comfortable speaking, wants to improve reading/writing</label>
+                    <?php foreach ($experience as $val => $label): ?>
+                        <label class="enrol-radio">
+                            <input type="radio" name="experience" value="<?php echo e($val); ?>" required<?php echo $old_radio('experience', $val); ?>>
+                            <?php echo e($label); ?>
+                        </label>
+                    <?php endforeach; ?>
                 </div>
             </div>
 
@@ -425,15 +832,15 @@ $states = [
                 <div class="enrol-field">
                     <label for="prior_study">Where has the student studied before? <span class="enrol-opt">(optional)</span></label>
                     <input type="text" id="prior_study" name="prior_study" maxlength="150"
-                           placeholder="School, centre, tutor, self-taught…">
+                           placeholder="School, centre, tutor, self-taught…" value="<?php echo e($old_v('prior_study')); ?>">
                 </div>
 
                 <div class="enrol-field">
                     <label for="hsk_level">HSK level held <span class="enrol-opt">(optional)</span></label>
                     <select id="hsk_level" name="hsk_level">
                         <option value="">None / not sure</option>
-                        <?php foreach (['HSK 1', 'HSK 2', 'HSK 3', 'HSK 4', 'HSK 5', 'HSK 6'] as $hsk): ?>
-                            <option value="<?php echo e($hsk); ?>"><?php echo e($hsk); ?></option>
+                        <?php foreach ($hskLevels as $val => $label): ?>
+                            <option value="<?php echo e($val); ?>"<?php echo $old_sel('hsk_level', $val); ?>><?php echo e($label); ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -442,18 +849,9 @@ $states = [
             <div class="enrol-field enrol-field-full">
                 <label>What’s the main goal? <span class="enrol-hint-inline">Choose any that apply</span></label>
                 <div class="enrol-check-grid">
-                    <?php
-                    $goals = [
-                        'SCHOOL'   => 'Support school work',
-                        'EXAM'     => 'Sit the HSK exam',
-                        'BUSINESS' => 'Work / business use',
-                        'TRAVEL'   => 'Travel & daily conversation',
-                        'HERITAGE' => 'Family / heritage language',
-                        'INTEREST' => 'Personal interest',
-                    ];
-                    foreach ($goals as $value => $label): ?>
+                    <?php foreach ($goals as $value => $label): ?>
                         <label class="enrol-check">
-                            <input type="checkbox" name="goals[]" value="<?php echo e($value); ?>"
+                            <input type="checkbox" name="goals[]" value="<?php echo e($value); ?>"<?php echo $old_goal($value); ?>
                                    data-summary-group="Main goal" data-summary-label="<?php echo e($label); ?>">
                             <?php echo e($label); ?>
                         </label>
@@ -471,25 +869,22 @@ $states = [
                     <label for="referral_source">How did you hear about us?</label>
                     <select id="referral_source" name="referral_source">
                         <option value="">Please choose…</option>
-                        <option value="GOOGLE">Google search</option>
-                        <option value="FACEBOOK">Facebook</option>
-                        <option value="INSTAGRAM">Instagram</option>
-                        <option value="FRIEND">Friend or family</option>
-                        <option value="EXISTING_STUDENT">I’m already a student here</option>
-                        <option value="WALK_IN">Walked past the centre</option>
-                        <option value="OTHER">Other</option>
+                        <?php foreach ($referrals as $val => $label): ?>
+                            <option value="<?php echo e($val); ?>"<?php echo $old_sel('referral_source', $val); ?>><?php echo e($label); ?></option>
+                        <?php endforeach; ?>
                     </select>
                 </div>
 
                 <div class="enrol-field">
                     <label for="referral_name">Who referred you? <span class="enrol-opt">(optional)</span></label>
-                    <input type="text" id="referral_name" name="referral_name" maxlength="100">
+                    <input type="text" id="referral_name" name="referral_name" maxlength="100"
+                           value="<?php echo e($old_v('referral_name')); ?>">
                 </div>
 
                 <div class="enrol-field enrol-field-full">
                     <label for="notes">Questions, medical or learning needs, scheduling constraints</label>
                     <textarea id="notes" name="notes" rows="4" maxlength="1000"
-                              placeholder="Anything that helps us place the student in the right class."></textarea>
+                              placeholder="Anything that helps us place the student in the right class."><?php echo e($old_v('notes')); ?></textarea>
                 </div>
             </div>
         </fieldset>
@@ -499,7 +894,7 @@ $states = [
             <legend><span class="enrol-step" data-step-consent>7</span> Consent</legend>
 
             <label class="enrol-check enrol-check-block">
-                <input type="checkbox" name="consent_pdpa" id="consent_pdpa" required
+                <input type="checkbox" name="consent_pdpa" id="consent_pdpa" required<?php echo $old_check('consent_pdpa'); ?>
                        data-summary-group="Consent" data-summary-label="Agreed to data use (PDPA)">
                 <span>
                     <strong>I agree to EDU Mandarin holding and using these details</strong> to process this
@@ -509,7 +904,7 @@ $states = [
             </label>
 
             <label class="enrol-check enrol-check-block">
-                <input type="checkbox" name="consent_terms" id="consent_terms" required
+                <input type="checkbox" name="consent_terms" id="consent_terms" required<?php echo $old_check('consent_terms'); ?>
                        data-summary-group="Consent" data-summary-label="Understands this is a request, not a confirmed place">
                 <span>
                     <strong>I understand this is a request to enrol, not a confirmed place.</strong>
@@ -519,7 +914,7 @@ $states = [
             </label>
 
             <label class="enrol-check enrol-check-block">
-                <input type="checkbox" name="consent_media"
+                <input type="checkbox" name="consent_media"<?php echo $old_check('consent_media'); ?>
                        data-summary-group="Consent" data-summary-label="Happy for class photos to be used">
                 <span>
                     I’m happy for photos or videos taken in class to be used in EDU Mandarin’s materials.
@@ -530,26 +925,32 @@ $states = [
 
         <div class="enrol-actions">
             <button type="submit" class="pub-btn pub-btn-primary enrol-submit">Review my details</button>
-            <a class="pub-btn pub-btn-wa" href="<?php echo e($waUrl); ?>" target="_blank" rel="noopener">Or WhatsApp us</a>
         </div>
         <p class="enrol-actions-note">
-            “Review my details” checks the form and shows you a summary. It doesn’t send anything yet —
-            online submission is coming in the next release.
+            “Review my details” checks the form and shows you a summary first — nothing is sent until you
+            confirm it on the next screen.
         </p>
     </form>
 
-    <!-- Read-back summary, filled by JS once the form validates -->
+    <!-- Read-back summary, filled by JS once the form validates. The confirm
+         button here is what actually posts the form. -->
     <section class="enrol-summary" id="enrolSummary" hidden aria-live="polite">
-        <h2>Here’s what you entered</h2>
+        <h2>Please check your details</h2>
         <p class="enrol-summary-lead">
-            Nothing has been sent yet. Copy this across to WhatsApp, or keep this page open —
-            once online submission goes live, this is exactly what we’ll receive.
+            Nothing has been sent yet. Read this through — once you confirm, we will save your registration
+            and take you to the payment page.
         </p>
         <dl class="enrol-summary-list" id="enrolSummaryList"></dl>
         <div class="enrol-actions">
-            <a class="pub-btn pub-btn-wa" href="<?php echo e($waUrl); ?>" target="_blank" rel="noopener">Send it to us on WhatsApp</a>
+            <button type="button" class="pub-btn pub-btn-primary enrol-submit" id="enrolConfirmBtn">
+                Confirm and submit
+            </button>
             <button type="button" class="pub-btn pub-btn-ghost" id="enrolEditBtn">Back to the form</button>
         </div>
+        <p class="enrol-actions-note">
+            Next: a payment page with our DuitNow QR, where you also upload your receipt.
+            Registration fee RM <?php echo e(number_format($fee, 2)); ?>.
+        </p>
     </section>
 </div>
 
@@ -578,7 +979,8 @@ $states = [
 
     // The guardian block is required by the student's actual age, not only by
     // the radio: someone can pick "Myself" and then enter a date of birth that
-    // makes them 12. Age wins whenever it is known.
+    // makes them 12. Age wins whenever it is known. The POST handler applies
+    // exactly the same rule — this is the convenience copy, not the authority.
     function syncGuardian() {
         var forChild = form.querySelector('input[name="enrol_for"]:checked').value === 'CHILD';
         var years = age(dobInput.value);
@@ -742,8 +1144,10 @@ $states = [
         });
     }
 
+    // First submit shows the read-back summary instead of posting. The real
+    // post happens from the confirm button below, via form.submit() — which
+    // does not fire this handler, so there is no loop to guard against.
     form.addEventListener('submit', function (evt) {
-        // There is no endpoint yet — phase 2 removes this and posts instead.
         evt.preventDefault();
 
         form.querySelectorAll('.enrol-invalid').forEach(function (el) {
@@ -768,6 +1172,15 @@ $states = [
         form.hidden = true;
         summary.hidden = false;
         summary.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+
+    var confirmBtn = document.getElementById('enrolConfirmBtn');
+    confirmBtn.addEventListener('click', function () {
+        // Disabled on the way out: this POST creates a registration, and a
+        // double-click on a slow connection would create two.
+        confirmBtn.disabled = true;
+        confirmBtn.textContent = 'Submitting…';
+        form.submit();
     });
 
     document.getElementById('enrolEditBtn').addEventListener('click', function () {

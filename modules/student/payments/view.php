@@ -11,6 +11,7 @@ require_feature('module_billing');
 require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
+require_once __DIR__ . '/../../../includes/receipt.php';
 
 $db  = new Database();
 $pdo = $db->connect();
@@ -38,7 +39,7 @@ if (!$payment) {
 ensure_payment_proofs_table($pdo);
 
 $transactionsStmt = $pdo->prepare("
-    SELECT payment_date, amount, payment_method, reference_no, remarks
+    SELECT id, payment_date, amount, payment_method, reference_no, remarks
     FROM payment_transactions
     WHERE student_class_payment_id = :id
     ORDER BY payment_date DESC, id DESC
@@ -124,16 +125,27 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <th>Method</th>
                             <th>Reference</th>
                             <th>Remarks</th>
+                            <th>Receipt</th>
                         </tr>
                         </thead>
                         <tbody>
                         <?php foreach ($transactions as $tx): ?>
                             <tr>
-                                <td data-label="Date"><?php echo e($tx['payment_date']); ?></td>
+                                <td data-label="Date" style="white-space:nowrap;"><?php echo e(format_datetime_smart($tx['payment_date'])); ?></td>
                                 <td data-label="Amount">RM<?php echo number_format((float)$tx['amount'], 2); ?></td>
                                 <td data-label="Method"><?php echo e($tx['payment_method']); ?></td>
                                 <td data-label="Reference"><?php echo e($tx['reference_no'] ?: '—'); ?></td>
                                 <td data-label="Remarks"><?php echo e($tx['remarks'] ?: '—'); ?></td>
+                                <td data-label="Receipt" style="white-space:nowrap;">
+                                    <?php if ((float)$tx['amount'] > 0): ?>
+                                        <a class="btn-link" target="_blank" rel="noopener"
+                                           href="<?php echo BASE_URL; ?>/modules/account/receipt.php?id=<?php echo (int)$tx['id']; ?>">
+                                            <?php echo e(receipt_number((int)$tx['id'])); ?>
+                                        </a>
+                                    <?php else: ?>
+                                        <span class="muted-text">refund</span>
+                                    <?php endif; ?>
+                                </td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>

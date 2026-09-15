@@ -519,7 +519,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
                     <?php foreach ($recentPayments as $payment): ?>
                         <tr>
-                            <td data-label="Date"><?php echo e($payment['payment_date']); ?></td>
+                            <td data-label="Date" style="white-space:nowrap;"><?php echo e(format_datetime_smart($payment['payment_date'])); ?></td>
                             <td data-label="Student">
                                 <?php echo e($payment['student_name']); ?><br>
                                 <small><?php echo e($payment['student_code']); ?></small>

@@ -36,6 +36,10 @@ $startDate = $_GET['start_date'] ?? date('Y-m-01');
 $endDate = $_GET['end_date'] ?? date('Y-m-t');
 $studentId = $_GET['student_id'] ?? '';
 $paymentMethod = $_GET['payment_method'] ?? '';
+$branchId      = $_GET['branch_id'] ?? '';
+// '' | 'ONLINE' | 'PHYSICAL'. Anything else is treated as no filter.
+$classType     = in_array($_GET['class_type'] ?? '', ['ONLINE', 'PHYSICAL'], true)
+    ? $_GET['class_type'] : '';
 
 $students = $pdo->query("
     SELECT s.id, s.student_code, u.full_name
@@ -44,51 +48,49 @@ $students = $pdo->query("
     ORDER BY u.full_name
 ")->fetchAll();
 
-// Summary-card totals — always the current calendar month/year, independent of
-// the table's own date filter below. Aggregated in SQL since only the sums are
-// needed, not per-row detail. Deposit returns (cash going back OUT) are netted
-// against deposits received, so "Deposit" reflects the true held balance.
-function fetch_card_totals(PDO $pdo, string $start, string $end): array
-{
-    $stmt = $pdo->prepare("
-        SELECT
-            SUM(CASE WHEN fcat.category IS NULL THEN pt.amount ELSE 0 END) AS fee,
-            SUM(CASE WHEN fcat.category = 'DEPOSIT' THEN pt.amount ELSE 0 END) AS deposit,
-            SUM(CASE WHEN fcat.category = 'REGISTRATION' THEN pt.amount ELSE 0 END) AS registration,
-            SUM(CASE WHEN fcat.category = 'MATERIALS' THEN pt.amount ELSE 0 END) AS material,
-            SUM(CASE WHEN fcat.category IN ('EXAM', 'OTHER') THEN pt.amount ELSE 0 END) AS other,
-            SUM(pt.amount) AS total,
-            COUNT(*) AS txn_count
-        FROM payment_transactions pt
-        INNER JOIN student_class_payments scp ON pt.student_class_payment_id = scp.id
-        LEFT JOIN fee_catalog fcat ON scp.fee_catalog_id = fcat.id
-        WHERE pt.payment_date BETWEEN :start_date AND :end_date
-    ");
-    $stmt->execute(['start_date' => $start, 'end_date' => $end]);
-    $row = $stmt->fetch();
+// Branches for the filter. Scoped through student_branches — the STUDENT's
+// branch, not the class's — because one-time fees, package sales and deposits
+// carry no class_id at all. Filtering on the class's branch would silently drop
+// every registration, materials and deposit line out of the ledger.
+$branches = $pdo->query("
+    SELECT id, branch_name FROM branches WHERE status = 'ACTIVE' ORDER BY branch_name
+")->fetchAll();
 
-    $returnStmt = $pdo->prepare("
-        SELECT COALESCE(SUM(returned_amount), 0) AS returned, COUNT(*) AS return_count
-        FROM student_deposits
-        WHERE status = 'RETURNED' AND returned_at BETWEEN :start_date AND :end_date
-    ");
-    $returnStmt->execute(['start_date' => $start, 'end_date' => $end]);
-    $returnRow = $returnStmt->fetch();
-    $returned = (float)($returnRow['returned'] ?? 0);
+// Built once and reused by both halves of the ledger (payments received and
+// deposits returned) so the two can never disagree about what the filter means.
+$branchWhere = $branchId !== ''
+    ? " AND EXISTS (SELECT 1 FROM student_branches sb
+                    WHERE sb.student_id = s.id AND sb.branch_id = :branch_id) "
+    : '';
 
-    return [
-        'fee'          => round((float)($row['fee'] ?? 0), 2),
-        'deposit'      => round((float)($row['deposit'] ?? 0) - $returned, 2),
-        'registration' => round((float)($row['registration'] ?? 0), 2),
-        'material'     => round((float)($row['material'] ?? 0), 2),
-        'other'        => round((float)($row['other'] ?? 0), 2),
-        'total'        => round((float)($row['total'] ?? 0) - $returned, 2),
-        'count'        => (int)($row['txn_count'] ?? 0) + (int)($returnRow['return_count'] ?? 0),
-    ];
+// Online vs physical comes from the STUDENT'S ENROLLED CLASSES, not from the
+// billing row's own class_id. In this deployment billing is package/level
+// based and scp.class_id is NULL on all 3,846 rows, so keying off it would
+// classify every single payment as "no class" and the split would read 0 / 0
+// forever. student_classes -> classes.is_online is the only link that can
+// actually answer the question.
+$classTypeWhere = '';
+if ($classType === 'ONLINE') {
+    $classTypeWhere = " AND EXISTS (SELECT 1 FROM student_classes sc_f
+                                    INNER JOIN classes c_f ON sc_f.class_id = c_f.id
+                                    WHERE sc_f.student_id = s.id AND c_f.is_online = 1) ";
+} elseif ($classType === 'PHYSICAL') {
+    $classTypeWhere = " AND EXISTS (SELECT 1 FROM student_classes sc_f
+                                    INNER JOIN classes c_f ON sc_f.class_id = c_f.id
+                                    WHERE sc_f.student_id = s.id AND c_f.is_online = 0) ";
 }
 
-$monthTotals = fetch_card_totals($pdo, date('Y-m-01'), date('Y-m-t'));
-$yearTotals  = fetch_card_totals($pdo, date('Y-01-01'), date('Y-12-31'));
+// Reused by both halves of the ledger so the column and the filter agree.
+$modeSelect = "
+        EXISTS (SELECT 1 FROM student_classes sc_o
+                INNER JOIN classes c_o ON sc_o.class_id = c_o.id
+                WHERE sc_o.student_id = s.id AND c_o.is_online = 1) AS stu_online,
+        EXISTS (SELECT 1 FROM student_classes sc_p
+                INNER JOIN classes c_p ON sc_p.class_id = c_p.id
+                WHERE sc_p.student_id = s.id AND c_p.is_online = 0) AS stu_physical,
+";
+
+
 
 /**
  * Invoice-side position for a period: what was billed, what has been settled
@@ -169,13 +171,17 @@ $sql = "
         scp.class_id,
         scp.package_id,
         c.is_online,
+        " . $modeSelect . "
         " . billing_item_columns() . "
     FROM payment_transactions pt
     INNER JOIN student_class_payments scp ON pt.student_class_payment_id = scp.id
     INNER JOIN students s ON scp.student_id = s.id
     INNER JOIN users u ON s.user_id = u.id
     " . billing_item_joins() . "
-    WHERE pt.payment_date BETWEEN :start_date AND :end_date
+    WHERE pt.payment_date >= :start_date
+      AND pt.payment_date <  DATE_ADD(:end_date, INTERVAL 1 DAY)
+    $branchWhere
+    $classTypeWhere
 ";
 
 $params = [
@@ -191,6 +197,10 @@ if ($studentId !== '') {
 if ($paymentMethod !== '') {
     $sql .= " AND pt.payment_method = :payment_method ";
     $params['payment_method'] = $paymentMethod;
+}
+
+if ($branchId !== '') {
+    $params['branch_id'] = $branchId;
 }
 
 $sql .= " ORDER BY pt.payment_date DESC, pt.id DESC ";
@@ -215,19 +225,28 @@ $returnsSql = "
         scp.class_id,
         scp.package_id,
         c.is_online,
+        " . $modeSelect . "
         " . billing_item_columns() . "
     FROM student_deposits sd
     INNER JOIN students s ON sd.student_id = s.id
     INNER JOIN users u ON s.user_id = u.id
     LEFT JOIN student_class_payments scp ON sd.student_class_payment_id = scp.id
     " . billing_item_joins() . "
-    WHERE sd.status = 'RETURNED' AND sd.returned_at BETWEEN :start_date AND :end_date
+    WHERE sd.status = 'RETURNED'
+      AND sd.returned_at >= :start_date
+      AND sd.returned_at <  DATE_ADD(:end_date, INTERVAL 1 DAY)
+    $branchWhere
+    $classTypeWhere
 ";
 
 $returnsParams = [
     'start_date' => $startDate,
     'end_date' => $endDate,
 ];
+
+if ($branchId !== '') {
+    $returnsParams['branch_id'] = $branchId;
+}
 
 if ($studentId !== '') {
     $returnsSql .= " AND s.id = :student_id ";
@@ -262,11 +281,7 @@ foreach ($rows as $row) {
     $line = ['fee' => 0.0, 'deposit' => 0.0, 'registration' => 0.0, 'material' => 0.0, 'other' => 0.0];
     $line[$bucket] = $amount;
 
-    if (!empty($row['class_id'])) {
-        $classMode = $row['is_online'] ? 'Online' : 'Physical';
-    } else {
-        $classMode = '—';
-    }
+    $classMode = txn_class_mode($row);
 
     $report[] = [
         'student_name'   => $row['student_name'],
@@ -291,11 +306,7 @@ foreach ($returnRows as $row) {
     $amount = -1 * (float)$row['amount'];
     $line = ['fee' => 0.0, 'deposit' => $amount, 'registration' => 0.0, 'material' => 0.0, 'other' => 0.0];
 
-    if (!empty($row['class_id'])) {
-        $classMode = $row['is_online'] ? 'Online' : 'Physical';
-    } else {
-        $classMode = '—';
-    }
+    $classMode = txn_class_mode($row);
 
     $noteText = trim((string)($row['return_note'] ?? ''));
     $remarks = 'Deposit returned' . ($noteText !== '' ? ' — ' . $noteText : '');
@@ -316,6 +327,54 @@ foreach ($returnRows as $row) {
         $totals[$k] += $v;
     }
     $totals['total'] += $amount;
+}
+
+/**
+ * How to label this row's class type.
+ *
+ * Prefers the billing row's own class when it has one (most precise), and
+ * otherwise falls back to what the student is enrolled in. A student in both an
+ * online and an in-centre class is "Mixed" rather than being silently counted
+ * on one side.
+ */
+function txn_class_mode(array $row): string
+{
+    if (!empty($row['class_id'])) {
+        return $row['is_online'] ? 'Online' : 'Physical';
+    }
+    $online   = !empty($row['stu_online']);
+    $physical = !empty($row['stu_physical']);
+    if ($online && $physical) { return 'Mixed'; }
+    if ($online)   { return 'Online'; }
+    if ($physical) { return 'Physical'; }
+    return 'No class';
+}
+
+// Online vs physical split of the ledger ABOVE — computed from $report rather
+// than with another query, so it automatically honours every filter (including
+// the branch and class-type ones) and can never drift from the table it sits
+// over. Rows with no class at all — package sales, registration and deposit
+// lines — land in "unassigned", which is shown only when it is non-zero so the
+// usual case stays a clean two-column split.
+// Payments vs refunds, for the Collected card's subtext. A deposit going back
+// out is not a payment, so it is counted separately rather than inflating the
+// "N payments" figure.
+$ledgerCount = 0;
+$refundCount = 0;
+foreach ($report as $_c) {
+    if ((float)$_c['total'] < 0) { $refundCount++; } else { $ledgerCount++; }
+}
+
+$modeSplit = [
+    'Online'   => ['total' => 0.0, 'count' => 0],
+    'Physical' => ['total' => 0.0, 'count' => 0],
+    'Mixed'    => ['total' => 0.0, 'count' => 0],
+    'Other'    => ['total' => 0.0, 'count' => 0],
+];
+foreach ($report as $_r) {
+    $bucket = isset($modeSplit[$_r['class_mode']]) ? $_r['class_mode'] : 'Other';
+    $modeSplit[$bucket]['total'] += (float)$_r['total'];
+    $modeSplit[$bucket]['count']++;
 }
 
 // Merge received payments and deposit returns into one chronological ledger.
@@ -354,7 +413,10 @@ if ($category !== '' && isset($categoryLabels[$category])) {
 // client-side so switching the view doesn't need a round trip.
 $chartRows = array_map(static function (array $r): array {
     return [
-        'date'         => $r['date'],
+        // Date only. The chart buckets by week/month/year, so the time is noise
+        // to it — and payment_date became a DATETIME, which the browser cannot
+        // parse once 'T00:00:00' is appended to it (see bucketKey below).
+        'date'         => substr((string)$r['date'], 0, 10),
         'fee'          => round($r['fee'], 2),
         'deposit'      => round($r['deposit'], 2),
         'registration' => round($r['registration'], 2),
@@ -384,7 +446,7 @@ if (($_GET['export'] ?? '') === 'excel') {
         'columns' => [
             ['label' => 'Student',                'key' => 'student_name',   'type' => 'text',  'width' => 26],
             ['label' => 'Student ID',             'key' => 'student_code',   'type' => 'text',  'width' => 14],
-            ['label' => 'Transaction Date',       'key' => 'date',           'type' => 'date',  'width' => 16],
+            ['label' => 'Transaction Date',       'key' => 'date',           'type' => 'datetime', 'width' => 20],
             ['label' => 'Payment Type',           'key' => 'payment_method', 'type' => 'text',  'width' => 16],
             ['label' => 'Receipt / Bank Ref No.', 'key' => 'reference_no',   'type' => 'text',  'width' => 20],
             ['label' => 'Fee',                    'key' => 'fee',            'type' => 'money', 'width' => 14],
@@ -471,67 +533,58 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
         <?php echo report_print_head('Transaction Report', $reportFilters); ?>
 
-        <div class="txn-summary-head">
-            <h2>Summary</h2>
-            <div class="txn-chart-range" id="txn-summary-toggle" role="group" aria-label="Summary period"
-                 data-month='<?php echo json_encode($monthTotals); ?>'
-                 data-year='<?php echo json_encode($yearTotals); ?>'>
-                <button type="button" class="txn-chart-range-btn is-active" data-period="month">This Month</button>
-                <button type="button" class="txn-chart-range-btn" data-period="year">This Year</button>
-            </div>
-        </div>
+        <!-- Three cards, all covering the SAME period as everything else on the
+             page. There used to be a six-card "this month / this year" row here
+             whose numbers disagreed with the table below it by design — which is
+             why it could read RM0.00 while the table showed a full month. The
+             per-category split it carried was never lost: the table's Total row
+             breaks out Fee / Deposit / Registration / Material for this range. -->
+        <h2 class="section-heading"><?php echo e(date('d M Y', strtotime($startDate))); ?> to <?php echo e(date('d M Y', strtotime($endDate))); ?></h2>
         <div class="dashboard-grid">
             <div class="dashboard-card">
-                <h3>Fee</h3>
-                <div class="number" id="card-fee">RM<?php echo number_format($monthTotals['fee'], 2); ?></div>
+                <h3>Collected</h3>
+                <div class="number"><?php echo fmt_signed_rm($totals['total']); ?></div>
+                <p class="muted-text">
+                    <?php echo number_format($ledgerCount); ?> payment<?php echo $ledgerCount === 1 ? '' : 's'; ?><?php if ($refundCount > 0): ?>, <?php echo number_format($refundCount); ?> refunded<?php endif; ?>
+                </p>
             </div>
-            <div class="dashboard-card">
-                <h3>Deposit</h3>
-                <div class="number" id="card-deposit"><?php echo fmt_signed_rm($monthTotals['deposit']); ?></div>
-            </div>
-            <div class="dashboard-card">
-                <h3>Registration</h3>
-                <div class="number" id="card-registration">RM<?php echo number_format($monthTotals['registration'], 2); ?></div>
-            </div>
-            <div class="dashboard-card">
-                <h3>Material</h3>
-                <div class="number" id="card-material">RM<?php echo number_format($monthTotals['material'], 2); ?></div>
-            </div>
-            <div class="dashboard-card">
-                <h3>Grand Total</h3>
-                <div class="number" id="card-total"><?php echo fmt_signed_rm($monthTotals['total']); ?></div>
-            </div>
-            <div class="dashboard-card">
-                <h3>Transactions</h3>
-                <div class="number" id="card-count"><?php echo $monthTotals['count']; ?></div>
-            </div>
-        </div>
-        <p class="muted-text" style="margin:8px 0 0;font-size:12.5px;">These cards always reflect the current calendar month/year — the table, chart, and CSV below use the date filter instead.</p>
-
-        <h2 class="section-heading">Invoiced &amp; Outstanding — <?php echo e(date('d M Y', strtotime($startDate))); ?> to <?php echo e(date('d M Y', strtotime($endDate))); ?></h2>
-        <div class="dashboard-grid">
-            <div class="dashboard-card">
-                <h3>Total Invoiced</h3>
-                <div class="number number-md">RM<?php echo number_format($invoiceTotals['invoiced'], 2); ?></div>
-                <p class="muted-text">Billed in this period</p>
+            <div class="dashboard-card<?php echo $invoiceTotals['overdue'] > 0 ? ' rep-card-warn' : ''; ?>">
+                <h3>Outstanding</h3>
+                <div class="number">RM<?php echo number_format($invoiceTotals['outstanding'], 2); ?></div>
+                <p class="muted-text">
+                    <?php echo number_format($invoiceTotals['students_owing']); ?> student<?php echo $invoiceTotals['students_owing'] === 1 ? '' : 's'; ?>
+                    <?php if ($invoiceTotals['overdue'] > 0): ?>
+                        · RM<?php echo number_format($invoiceTotals['overdue'], 2); ?> overdue
+                    <?php endif; ?>
+                </p>
             </div>
             <div class="dashboard-card">
                 <h3>Collection Rate</h3>
-                <div class="number number-md"><?php echo number_format($invoiceTotals['collection_rate'], 1); ?>%</div>
-                <p class="muted-text">RM<?php echo number_format($invoiceTotals['collected'], 2); ?> settled</p>
-            </div>
-            <div class="dashboard-card">
-                <h3>Outstanding</h3>
-                <div class="number number-md">RM<?php echo number_format($invoiceTotals['outstanding'], 2); ?></div>
-                <p class="muted-text"><?php echo number_format($invoiceTotals['students_owing']); ?> student<?php echo $invoiceTotals['students_owing'] === 1 ? '' : 's'; ?> owing</p>
-            </div>
-            <div class="dashboard-card<?php echo $invoiceTotals['overdue'] > 0 ? ' rep-card-warn' : ''; ?>">
-                <h3>Overdue</h3>
-                <div class="number number-md">RM<?php echo number_format($invoiceTotals['overdue'], 2); ?></div>
-                <p class="muted-text"><?php echo number_format($invoiceTotals['overdue_count']); ?> invoice<?php echo $invoiceTotals['overdue_count'] === 1 ? '' : 's'; ?> past due date</p>
+                <div class="number"><?php echo number_format($invoiceTotals['collection_rate'], 1); ?>%</div>
+                <p class="muted-text">RM<?php echo number_format($invoiceTotals['collected'], 2); ?> of RM<?php echo number_format($invoiceTotals['invoiced'], 2); ?> billed</p>
             </div>
         </div>
-        <p class="muted-text" style="margin:8px 0 0;font-size:12.5px;">Invoice-side figures for the selected date range — what was <em>billed</em>. The ledger below shows what was <em>received</em>, so the two will not tie exactly.</p>
+
+        <!-- One line rather than its own row of cards: it is a breakdown of the
+             Collected figure above, not a separate headline. -->
+        <p class="muted-text" style="margin:10px 0 20px;font-size:13px;">
+            <strong>By class type:</strong>
+            Online RM<?php echo number_format($modeSplit['Online']['total'], 2); ?>
+            · Physical RM<?php echo number_format($modeSplit['Physical']['total'], 2); ?>
+            <?php if ($modeSplit['Mixed']['count'] > 0): ?>
+                · Mixed RM<?php echo number_format($modeSplit['Mixed']['total'], 2); ?>
+            <?php endif; ?>
+            <?php if ($modeSplit['Other']['count'] > 0): ?>
+                · Not in a class RM<?php echo number_format($modeSplit['Other']['total'], 2); ?>
+            <?php endif; ?>
+            <br>
+            <!-- Separate sentence, and about the other two cards: Outstanding and
+                 Collection Rate are invoice-side, the Collected card is cash-side,
+                 and running the two together as one clause read as if the caveat
+                 applied to the class split. -->
+            Outstanding and collection rate cover what was <em>billed</em> in this range, so they
+            will not tie exactly to what was received.
+        </p>
 
         <div class="content-card txn-chart" data-chart-rows='<?php echo json_encode($chartRows, JSON_NUMERIC_CHECK); ?>'>
             <div class="page-title-row">
@@ -581,6 +634,27 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <?php echo e($st['full_name']); ?> (<?php echo e($st['student_code']); ?>)
                             </option>
                         <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div>
+                    <label>Branch</label>
+                    <select name="branch_id" class="filter-input" onchange="this.form.submit()">
+                        <option value="">All Branches</option>
+                        <?php foreach ($branches as $br): ?>
+                            <option value="<?php echo e($br['id']); ?>" <?php echo (string)$branchId === (string)$br['id'] ? 'selected' : ''; ?>>
+                                <?php echo e($br['branch_name']); ?>
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div>
+                    <label>Class Type</label>
+                    <select name="class_type" class="filter-input" onchange="this.form.submit()">
+                        <option value="">All</option>
+                        <option value="ONLINE"<?php echo $classType === 'ONLINE' ? ' selected' : ''; ?>>Online only</option>
+                        <option value="PHYSICAL"<?php echo $classType === 'PHYSICAL' ? ' selected' : ''; ?>>Physical only</option>
                     </select>
                 </div>
 
@@ -648,7 +722,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr>
                             <td data-label="Student"><?php echo e($r['student_name']); ?></td>
                             <td data-label="Student ID"><?php echo e($r['student_code']); ?></td>
-                            <td data-label="Date"><?php echo e($r['date']); ?></td>
+                            <td data-label="Date" style="white-space:nowrap;"><?php echo e(format_datetime_smart($r['date'])); ?></td>
                             <td data-label="Payment Type"><?php echo e(ucwords(strtolower(str_replace('_', ' ', $r['payment_method'])))); ?></td>
                             <td data-label="Receipt / Bank Ref No."><?php echo $r['reference_no'] !== '' && $r['reference_no'] !== null ? e($r['reference_no']) : '—'; ?></td>
                             <td data-label="Fee"><?php echo $r['fee'] > 0 ? 'RM' . number_format($r['fee'], 2) : '—'; ?></td>
@@ -687,15 +761,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     </div>
 
 <style>
-.txn-summary-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin: 0 0 12px;
-}
-.txn-summary-head h2 { margin: 0; font-size: 16px; }
-
 .txn-chart-range {
     display: flex;
     gap: 4px;
@@ -766,41 +831,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 .txn-chart-tooltip .tt-val { margin-left: auto; padding-left: 12px; font-variant-numeric: tabular-nums; }
 </style>
 
-<script>
-(function () {
-    var toggle = document.getElementById('txn-summary-toggle');
-    if (!toggle) return;
 
-    var data = {
-        month: JSON.parse(toggle.dataset.month),
-        year: JSON.parse(toggle.dataset.year)
-    };
-
-    function fmtRM(v) {
-        var n = Number(v);
-        var s = Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        return (n < 0 ? '-RM' : 'RM') + s;
-    }
-
-    function apply(period) {
-        var t = data[period];
-        document.getElementById('card-fee').textContent = fmtRM(t.fee);
-        document.getElementById('card-deposit').textContent = fmtRM(t.deposit);
-        document.getElementById('card-registration').textContent = fmtRM(t.registration);
-        document.getElementById('card-material').textContent = fmtRM(t.material);
-        document.getElementById('card-total').textContent = fmtRM(t.total);
-        document.getElementById('card-count').textContent = t.count;
-    }
-
-    toggle.querySelectorAll('.txn-chart-range-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-            toggle.querySelectorAll('.txn-chart-range-btn').forEach(function (b) { b.classList.remove('is-active'); });
-            btn.classList.add('is-active');
-            apply(btn.dataset.period);
-        });
-    });
-})();
-</script>
 
 <script>
 (function () {
@@ -881,7 +912,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     }
 
     function bucketKey(dateStr, bucketBy) {
-        var d = new Date(dateStr + 'T00:00:00');
+        // Take only the leading YYYY-MM-DD. The payload sends a bare date, but a
+        // full "2026-08-19 11:00:00" would otherwise become the unparseable
+        // "2026-08-19 11:00:00T00:00:00" and every point would drop out as an
+        // Invalid Date — silently, since NaN just fails to plot.
+        var dayOnly = String(dateStr).slice(0, 10);
+        var d = new Date(dayOnly + 'T00:00:00');
+        if (isNaN(d)) { return null; }
         if (bucketBy === 'year') {
             var y = d.getFullYear();
             return { key: '' + y, label: '' + y, order: y };
@@ -900,6 +937,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         var map = {};
         rows.forEach(function (r) {
             var b = bucketKey(r.date, bucketBy);
+            // An unparseable date is skipped rather than crashing the whole
+            // chart — one bad row should cost one point, not the graph.
+            if (!b) { return; }
             if (!map[b.key]) {
                 map[b.key] = { key: b.key, label: b.label, order: b.order, fee: 0, deposit: 0, registration: 0, material: 0, other: 0, total: 0 };
             }

@@ -10,6 +10,7 @@ require_feature('module_billing');
 require_permission('create', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
+require_once __DIR__ . '/../../../includes/receipt.php';
 
 $db  = new Database();
 $pdo = $db->connect();
@@ -27,7 +28,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $studentId     = (int)($_POST['student_id'] ?? 0);
     $packageId     = (int)($_POST['package_id'] ?? 0);
     $period        = trim($_POST['period'] ?? '');          // YYYY-MM
-    $paymentDate   = trim($_POST['payment_date'] ?? '') !== '' ? trim($_POST['payment_date']) : app_today();
+    $paymentDate   = datetime_from_date_input($_POST['payment_date'] ?? null);
     $paymentMethod = $_POST['payment_method'] ?? 'CASH';
     $referenceNo   = trim($_POST['reference_no'] ?? '');
     $remarks       = trim($_POST['remarks'] ?? '');
@@ -60,6 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $amount      = (float)$pkg['monthly_price'];
 
             try {
+                $receiptTxnIds = [];
                 $pdo->beginTransaction();
 
                 // Upsert the subscription (one package per level per month).
@@ -138,6 +140,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'reference_no'             => $referenceNo,
                     'remarks'                  => $remarks,
                 ]);
+                $receiptTxnIds[] = (int)$pdo->lastInsertId();
 
                 credit_grant_from_package($pdo, $studentId, $packageId, [
                     'source_type' => 'payment',
@@ -191,6 +194,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                             'reference_no'   => $referenceNo,
                             'remarks'        => $remarks,
                         ]);
+                        $receiptTxnIds[] = (int)$pdo->lastInsertId();
 
                         deposit_charge($pdo, $studentId, $depositPaymentId, $depositAmount, $paymentDate);
                         $depositCharged = true;
@@ -198,6 +202,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 $pdo->commit();
+
+                // One receipt per payment taken — the package and, when it was
+                // charged, the deposit are two separate movements of money.
+                foreach ($receiptTxnIds as $rid) {
+                    send_payment_receipt($pdo, $rid);
+                }
 
                 audit_log('SELL_PACKAGE', 'BILLING',
                     'Recorded package sale "' . $pkg['label'] . '" (RM' . number_format($amount, 2)

@@ -99,7 +99,7 @@ if ($id > 0) {
 
             <p><strong>Deposit:</strong> <?php echo e($deposit['item_label'] ?: 'Deposit (refundable)'); ?></p>
             <p><strong>Amount collected:</strong> RM<?php echo number_format((float)$deposit['amount'], 2); ?></p>
-            <p><strong>Collected on:</strong> <?php echo e($deposit['collected_at']); ?></p>
+            <p><strong>Collected on:</strong> <?php echo e(format_datetime_smart($deposit['collected_at'])); ?></p>
 
             <form method="post">
                 <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">

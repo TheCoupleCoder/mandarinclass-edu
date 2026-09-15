@@ -10,6 +10,7 @@ require_feature('module_billing');
 require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
+require_once __DIR__ . '/../../../includes/receipt.php';
 
 $db  = new Database();
 $pdo = $db->connect();
@@ -67,7 +68,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'The billing record is already settled.';
         } else {
             $amount        = (float)($_POST['amount'] ?? $proof['amount']);
-            $paymentDate   = trim($_POST['payment_date']   ?? date('Y-m-d'));
+            $paymentDate   = datetime_from_date_input($_POST['payment_date'] ?? null);
             $paymentMethod = trim($_POST['payment_method'] ?? 'BANK_TRANSFER');
             $referenceNo   = trim($_POST['reference_no']   ?? '');
             $adminNotes    = trim($_POST['admin_notes']    ?? '');
@@ -92,6 +93,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'ref'        => $referenceNo,
                         'remarks'    => $adminNotes !== '' ? 'Proof approved: ' . $adminNotes : 'Proof of payment approved.',
                     ]);
+
+                    // The receipt number for the email sent after the commit.
+                    $receiptTxnId = (int)$pdo->lastInsertId();
 
                     // Recalculate billing status.
                     $newPaid = (float)$proof['amount_paid'] + $amount;
@@ -168,6 +172,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     $pdo->commit();
+
+                    // After the commit: a mail timeout must not undo an
+                    // approval that was correctly recorded.
+                    if (!empty($receiptTxnId)) {
+                        send_payment_receipt($pdo, $receiptTxnId);
+                    }
 
                     audit_log('APPROVE_PAYMENT_PROOF', 'BILLING',
                         'Proof ID ' . $proofId . ' approved — RM' . number_format($amount, 2) .

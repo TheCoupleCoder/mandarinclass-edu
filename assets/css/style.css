@@ -876,6 +876,7 @@ tbody tr:hover {
 .pill-danger  { background: #fee2e2; color: #991b1b; }
 .pill-warning { background: #fef3c7; color: #92400e; }
 .pill-neutral { background: var(--border-light); color: var(--text-muted); }
+.pill-info    { background: #dbeafe; color: #1e40af; }
 
 /* =========================
    Badges
@@ -2815,6 +2816,259 @@ a.csd-enroll-btn:hover { color: #fff; text-decoration: none; }
     .enrol-summary-row { grid-template-columns: 1fr; gap: 2px; }
     .enrol-actions .pub-btn { width: 100%; text-align: center; }
 }
+
+/* =========================
+   Public enrolment — submission errors, honeypot, payment page
+========================= */
+
+/* Server-side validation failures. The browser catches almost everything, so
+   when this shows it is either a real edge case or someone bypassing the form
+   — either way it has to be readable, not a red flash. */
+.enrol-errors {
+    background: #fef2f2;
+    border: 1px solid #fecaca;
+    border-left: 4px solid var(--danger);
+    border-radius: 10px;
+    padding: 16px 18px;
+    margin-bottom: 22px;
+    color: #7f1d1d;
+    font-size: 15px;
+    line-height: 1.55;
+}
+.enrol-errors ul { margin: 8px 0 0; padding-left: 20px; }
+.enrol-errors li { margin: 4px 0; }
+.enrol-errors p { margin: 10px 0 0; font-size: 14px; color: #9a3d3d; }
+
+/* Honeypot. Moved off-canvas rather than display:none — some bots skip fields
+   that are display:none, which defeats the point of having one. Still hidden
+   from assistive tech via aria-hidden and skipped by tabindex="-1". */
+.enrol-hp {
+    position: absolute;
+    left: -9999px;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+}
+
+/* ---------- payment / status page ---------- */
+
+.epay-h2 {
+    font-family: 'Playfair Display', serif;
+    font-size: 22px;
+    color: var(--primary);
+    margin: 0 0 16px;
+}
+
+.epay-status-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px 28px;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding-bottom: 16px;
+    margin-bottom: 8px;
+    border-bottom: 1px solid var(--border-light);
+}
+.epay-label {
+    font-size: 12px;
+    text-transform: uppercase;
+    letter-spacing: .09em;
+    color: var(--text-muted);
+    margin-bottom: 6px;
+}
+.epay-ref { text-align: right; }
+.epay-ref-code {
+    font-family: ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+    font-size: 19px;
+    font-weight: 700;
+    color: var(--text-main);
+    letter-spacing: .03em;
+}
+
+/* The one number the visitor came here for. */
+.epay-amount {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px 18px;
+    background: var(--input-bg);
+    border: 1px solid var(--border-light);
+    border-radius: 11px;
+    padding: 16px 20px;
+    margin-bottom: 22px;
+}
+.epay-amount-label { color: var(--text-muted); font-size: 14.5px; }
+.epay-amount-value {
+    font-size: 30px;
+    font-weight: 700;
+    color: var(--primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.epay-qr-row { display: flex; flex-wrap: wrap; gap: 26px; align-items: flex-start; }
+
+.epay-qr { flex: 0 0 236px; text-align: center; }
+.epay-qr img {
+    width: 100%;
+    max-width: 236px;
+    /* White plate behind the code: a QR on a beige card still scans, but a
+       quiet zone of the wrong colour is the classic reason one does not. */
+    background: #fff;
+    border: 1px solid var(--border-light);
+    border-radius: 12px;
+    padding: 12px;
+    display: block;
+}
+.epay-qr-cap { color: var(--text-muted); font-size: 13px; margin: 10px 0 0; }
+
+.epay-instructions { flex: 1 1 280px; min-width: 0; }
+.epay-instructions ol { margin: 0; padding-left: 20px; }
+.epay-instructions li { margin: 0 0 10px; line-height: 1.6; }
+
+.epay-bank {
+    margin-top: 18px;
+    padding: 14px 16px;
+    background: var(--input-bg);
+    border-radius: 10px;
+}
+.epay-bank p { margin: 0; line-height: 1.7; }
+
+.epay-proofs { list-style: none; margin: 0; padding: 0; }
+.epay-proofs li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 6px 14px;
+    padding: 10px 0;
+    border-bottom: 1px dashed var(--border-light);
+}
+.epay-proofs li:last-child { border-bottom: 0; }
+.epay-proof-meta { color: var(--text-muted); font-size: 13px; }
+
+.epay-upload input[type="file"] {
+    width: 100%;
+    padding: 11px 12px;
+    border: 1px dashed var(--border);
+    border-radius: 9px;
+    background: var(--input-bg);
+    font-family: inherit;
+    font-size: 15px;
+}
+
+@media (max-width: 640px) {
+    .epay-status-head { flex-direction: column; }
+    .epay-ref { text-align: left; }
+    .epay-qr { flex-basis: 100%; }
+    .epay-amount-value { font-size: 26px; }
+}
+
+/* Sortable report table headers (deposit report). */
+/* The cell keeps its own padding; the link just fills it, so the whole header
+   is clickable without the anchor having to restate the table's spacing. */
+th.dep-sortable a {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+}
+th.dep-sortable a:hover { text-decoration: underline; }
+th.dep-sortable.is-sorted { color: var(--primary); }
+
+@media print {
+    /* A sort link prints as ordinary text — the arrow stays, the link does not. */
+    th.dep-sortable a { text-decoration: none; }
+}
+
+/* =========================
+   Registration review (admin) + the completed public view
+========================= */
+
+/* Details on the left, the decision on the right. The reviewer reads across
+   once and then acts, rather than scrolling back and forth between the receipt
+   and the approve button. */
+.enr-review-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 20px;
+    align-items: start;
+}
+
+.enr-details { margin: 0; }
+.enr-section {
+    font-family: 'Playfair Display', serif;
+    font-size: 15px;
+    color: var(--primary);
+    margin: 20px 0 8px;
+    padding-bottom: 5px;
+    border-bottom: 1px solid var(--border-light);
+}
+.enr-details > .enr-section:first-child { margin-top: 0; }
+
+.enr-row {
+    display: grid;
+    grid-template-columns: minmax(120px, 36%) 1fr;
+    gap: 8px 14px;
+    padding: 6px 0;
+    border-bottom: 1px dashed var(--border-light);
+}
+.enr-row dt { color: var(--text-muted); font-size: 13.5px; }
+.enr-row dd { margin: 0; color: var(--text-main); font-size: 14.5px; word-break: break-word; }
+
+.enr-proof {
+    border: 1px solid var(--border-light);
+    border-radius: 10px;
+    padding: 14px 16px;
+    margin-bottom: 14px;
+    background: var(--input-bg);
+}
+.enr-proof:last-child { margin-bottom: 0; }
+.enr-proof-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    justify-content: space-between;
+    align-items: flex-start;
+}
+
+/* Capped rather than full-bleed: a phone screenshot is portrait and would
+   otherwise push the approve form two screens down. Click opens full size. */
+.enr-proof-img {
+    display: block;
+    max-width: 100%;
+    max-height: 460px;
+    margin: 12px auto 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #fff;
+}
+
+@media (max-width: 1100px) {
+    /* One column below tablet — the decision panel follows the receipt rather
+       than being squeezed beside it. */
+    .enr-review-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+    .enr-row { grid-template-columns: 1fr; gap: 2px; }
+}
+
+/* ---------- public: the completed registration ---------- */
+
+.epay-done .epay-classes {
+    background: var(--input-bg);
+    border: 1px solid var(--border-light);
+    border-radius: 11px;
+    padding: 16px 20px;
+    margin: 16px 0;
+}
+.epay-done .epay-classes ul { list-style: none; margin: 0; padding: 0; }
+.epay-done .epay-classes li {
+    padding: 8px 0;
+    border-bottom: 1px dashed var(--border-light);
+    line-height: 1.6;
+}
+.epay-done .epay-classes li:last-child { border-bottom: 0; }
 
 /* =========================
    Teacher × month pivot (attendance report)

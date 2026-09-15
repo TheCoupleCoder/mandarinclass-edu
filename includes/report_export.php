@@ -135,6 +135,20 @@ function report_cell_display($value, string $type): string
             return ($value === null || $value === '' || $value === '0000-00-00')
                 ? '—'
                 : date('d M Y', strtotime((string)$value));
+        case 'datetime':
+            // Drops a midnight rather than printing "12:00 am": the reporting
+            // columns that store a moment sit alongside historic rows the
+            // backfill could not time, and a fake time reads worse than none.
+            if ($value === null || $value === '' || $value === '0000-00-00') {
+                return '—';
+            }
+            $ts = strtotime((string)$value);
+            if ($ts === false) {
+                return (string)$value;
+            }
+            return date('H:i:s', $ts) === '00:00:00'
+                ? date('d M Y', $ts)
+                : date('d M Y, g:i a', $ts);
         default:
             $s = trim((string)$value);
             return $s === '' ? '—' : $s;
@@ -339,6 +353,13 @@ function xlsx_cell(int $col, int $row, $value, string $type, bool $isTotal = fal
                 return xlsx_cell_str($col, $row, '', $isTotal ? 12 : 4);
             }
             return '<c r="' . $ref . '" s="' . ($isTotal ? 12 : 7) . '"><v>' . $serial . '</v></c>';
+
+        case 'datetime':
+            // Written as text, not a date serial: the date styles in this
+            // workbook carry a day-only number format, so a serial with a time
+            // fraction would round-trip into Excel and display the time back to
+            // the reader as nothing at all.
+            return xlsx_cell_str($col, $row, report_cell_display($value, 'datetime'), $isTotal ? 12 : 4);
 
         default:
             return xlsx_cell_str($col, $row, trim((string)$value), $isTotal ? 12 : 4);

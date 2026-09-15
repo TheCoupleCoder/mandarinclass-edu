@@ -4,8 +4,25 @@ class Database
 {
 	private string $host = 'localhost';
 	private string $dbName = 'mandari1_portal';
-	private string $username = 'mandari1_portaluser';
-	private string $password = 'mandarinclasspassw0rd';
+	private string $username = 'root';
+	private string $password = '';
+
+	public function __construct()
+	{
+		// Optional local override (gitignored). The E2E harness writes
+		// config/database.local.php to point the app at a disposable test
+		// database. Absent in normal operation → zero behaviour change.
+		$override = __DIR__ . '/database.local.php';
+		if (is_file($override)) {
+			$cfg = require $override;
+			if (is_array($cfg)) {
+				$this->host     = $cfg['host']     ?? $this->host;
+				$this->dbName   = $cfg['dbName']   ?? $this->dbName;
+				$this->username = $cfg['username'] ?? $this->username;
+				$this->password = $cfg['password'] ?? $this->password;
+			}
+		}
+	}
 
 	public function connect(): PDO
 	{

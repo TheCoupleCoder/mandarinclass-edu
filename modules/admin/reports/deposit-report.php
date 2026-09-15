@@ -52,6 +52,41 @@ $branchId  = $_GET['branch_id'] ?? '';
 $studentId = $_GET['student_id'] ?? '';
 $aging     = $_GET['aging'] ?? '';
 
+/* ------------------------------------------------------- column sorting --- */
+
+
+// Whitelist, not interpolation: $sort lands inside an ORDER BY, which cannot be
+// bound as a parameter, so the only safe version of this is a fixed map from a
+// key the user may send to SQL this file wrote itself.
+$sortColumns = [
+    'student'   => 'u.full_name',
+    'code'      => 's.student_code',
+    'amount'    => 'sd.amount',
+    'status'    => 'sd.status',
+    'collected' => 'sd.collected_at',
+    'age'       => 'days_held',
+    'returned'  => 'sd.returned_at',
+    'refunded'  => 'sd.returned_amount',
+];
+$sort = isset($sortColumns[$_GET['sort'] ?? '']) ? $_GET['sort'] : 'movement';
+$dir  = strtoupper($_GET['dir'] ?? '') === 'ASC' ? 'ASC' : 'DESC';
+
+/**
+ * A sortable <th>. Clicking the active column flips direction; clicking another
+ * starts it at DESC, because for every column here (newest, largest, longest
+ * held) the interesting end is the top one.
+ */
+function dep_sort_th(string $key, string $label, string $sort, string $dir, array $query): string
+{
+    $isActive = $sort === $key;
+    $next     = ($isActive && $dir === 'DESC') ? 'ASC' : 'DESC';
+    $arrow    = $isActive ? ($dir === 'DESC' ? ' ▾' : ' ▴') : '';
+    $href     = '?' . http_build_query(array_merge($query, ['sort' => $key, 'dir' => $next, 'page' => 1]));
+
+    return '<th class="dep-sortable' . ($isActive ? ' is-sorted' : '') . '">'
+        . '<a href="' . e($href) . '">' . e($label) . e($arrow) . '</a></th>';
+}
+
 if (!in_array($status, ['HELD', 'RETURNED', ''], true)) {
     $status = 'HELD';
 }
@@ -114,11 +149,13 @@ $moveEnd   = $endDate   !== '' ? $endDate   : date('Y-m-t');
 
 $moveStmt = $pdo->prepare("
     SELECT
-        COALESCE(SUM(CASE WHEN sd.collected_at BETWEEN :s1 AND :e1 THEN sd.amount ELSE 0 END), 0) AS collected_amount,
-        COALESCE(SUM(CASE WHEN sd.collected_at BETWEEN :s2 AND :e2 THEN 1 ELSE 0 END), 0)         AS collected_count,
-        COALESCE(SUM(CASE WHEN sd.status = 'RETURNED' AND sd.returned_at BETWEEN :s3 AND :e3
+        -- Half-open ranges: these columns carry a time, so BETWEEN would cut
+        -- the end date off at midnight and lose that whole day's movements.
+        COALESCE(SUM(CASE WHEN sd.collected_at >= :s1 AND sd.collected_at < DATE_ADD(:e1, INTERVAL 1 DAY) THEN sd.amount ELSE 0 END), 0) AS collected_amount,
+        COALESCE(SUM(CASE WHEN sd.collected_at >= :s2 AND sd.collected_at < DATE_ADD(:e2, INTERVAL 1 DAY) THEN 1 ELSE 0 END), 0)         AS collected_count,
+        COALESCE(SUM(CASE WHEN sd.status = 'RETURNED' AND sd.returned_at >= :s3 AND sd.returned_at < DATE_ADD(:e3, INTERVAL 1 DAY)
                           THEN sd.returned_amount ELSE 0 END), 0)                                 AS returned_amount,
-        COALESCE(SUM(CASE WHEN sd.status = 'RETURNED' AND sd.returned_at BETWEEN :s4 AND :e4
+        COALESCE(SUM(CASE WHEN sd.status = 'RETURNED' AND sd.returned_at >= :s4 AND sd.returned_at < DATE_ADD(:e4, INTERVAL 1 DAY)
                           THEN 1 ELSE 0 END), 0)                                                  AS returned_count
     FROM student_deposits sd
     WHERE 1 = 1
@@ -221,7 +258,7 @@ if ($startDate !== '') {
     $params['start_date'] = $startDate;
 }
 if ($endDate !== '') {
-    $sql .= " AND COALESCE(sd.returned_at, sd.collected_at) <= :end_date ";
+    $sql .= " AND COALESCE(sd.returned_at, sd.collected_at) < DATE_ADD(:end_date, INTERVAL 1 DAY) ";
     $params['end_date'] = $endDate;
 }
 
@@ -236,8 +273,14 @@ if ($aging !== '') {
     }
 }
 
-// Oldest first — the deposits most in need of action lead the list.
-$sql .= " ORDER BY sd.status ASC, sd.collected_at ASC, sd.id ASC ";
+// Default is newest movement first, matching every other report listing. A
+// clicked column header overrides it. sd.id is always the final tiebreaker so
+// the order is total — without it, rows with equal values can swap position
+// between page loads and appear to duplicate as you page through.
+$orderExpr = $sort === 'movement'
+    ? 'COALESCE(sd.returned_at, sd.collected_at)'
+    : $sortColumns[$sort];
+$sql .= " ORDER BY $orderExpr $dir, sd.id DESC ";
 
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
@@ -317,9 +360,9 @@ $exportColumns = [
     ['label' => 'Deposit For',      'key' => 'item_label',      'type' => 'text',  'width' => 26],
     ['label' => 'Deposit Amount',   'key' => 'amount',          'type' => 'money', 'width' => 15],
     ['label' => 'Status',           'key' => 'status_label',    'type' => 'text',  'width' => 11],
-    ['label' => 'Collected On',     'key' => 'collected_at',    'type' => 'date',  'width' => 14],
+    ['label' => 'Collected On',     'key' => 'collected_at',    'type' => 'datetime', 'width' => 20],
     ['label' => 'Age / Held For',   'key' => 'age_label',       'type' => 'text',  'width' => 13],
-    ['label' => 'Returned On',      'key' => 'returned_at',     'type' => 'date',  'width' => 14],
+    ['label' => 'Returned On',      'key' => 'returned_at',     'type' => 'datetime', 'width' => 20],
     ['label' => 'Returned Amount',  'key' => 'returned_amount', 'type' => 'money', 'width' => 16],
     ['label' => 'Retained',         'key' => 'retained',        'type' => 'money', 'width' => 14],
     ['label' => 'Return Method',    'key' => 'returned_method', 'type' => 'text',  'width' => 15],
@@ -404,57 +447,40 @@ function dep_rm(float $v): string
     <div class="page-content">
         <?php echo report_print_head('Deposit Report', $reportFilters); ?>
 
-        <h2 class="section-heading">Deposits Held — as at <?php echo e(date('d M Y')); ?></h2>
+        <!-- Three cards. This was two rows of four; Average Held and Retained
+             All-Time were reference figures nobody acted on, and Students /
+             Collected / Returned say more as context under the number they
+             belong to than as headlines of their own. -->
+        <h2 class="section-heading">Deposits — as at <?php echo e(date('d M Y')); ?></h2>
         <div class="dashboard-grid">
             <div class="dashboard-card">
                 <h3>Total Held</h3>
                 <div class="number">RM<?php echo number_format((float)$summary['held_amount'], 2); ?></div>
-                <p class="muted-text">Money the school owes back</p>
+                <p class="muted-text">
+                    Money owed back ·
+                    <?php echo number_format((int)$summary['held_students']); ?> student<?php echo (int)$summary['held_students'] === 1 ? '' : 's'; ?>,
+                    <?php echo number_format((int)$summary['held_count']); ?> deposit<?php echo (int)$summary['held_count'] === 1 ? '' : 's'; ?>
+                </p>
             </div>
+
             <div class="dashboard-card">
-                <h3>Students Holding</h3>
-                <div class="number"><?php echo number_format((int)$summary['held_students']); ?></div>
-                <p class="muted-text"><?php echo number_format((int)$summary['held_count']); ?> deposit<?php echo (int)$summary['held_count'] === 1 ? '' : 's'; ?> on record</p>
+                <h3>Net Movement</h3>
+                <div class="number"><?php echo dep_rm($netMovement); ?></div>
+                <p class="muted-text">
+                    RM<?php echo number_format((float)$movement['collected_amount'], 2); ?> in
+                    (<?php echo number_format((int)$movement['collected_count']); ?>)
+                    · RM<?php echo number_format((float)$movement['returned_amount'], 2); ?> out
+                    (<?php echo number_format((int)$movement['returned_count']); ?>)
+                    <br><?php echo e(date('d M Y', strtotime($moveStart))); ?> to <?php echo e(date('d M Y', strtotime($moveEnd))); ?><?php echo ($startDate === '' && $endDate === '') ? ' (this month)' : ''; ?>
+                </p>
             </div>
-            <div class="dashboard-card">
-                <h3>Average Held</h3>
-                <div class="number">RM<?php
-                    $avgHeld = (int)$summary['held_count'] > 0
-                        ? (float)$summary['held_amount'] / (int)$summary['held_count']
-                        : 0;
-                    echo number_format($avgHeld, 2);
-                ?></div>
-                <p class="muted-text">Per outstanding deposit</p>
-            </div>
+
             <div class="dashboard-card<?php echo $agingSummary['12_plus']['amount'] > 0 ? ' rep-card-warn' : ''; ?>">
                 <h3>Held Over 12 Months</h3>
                 <div class="number">RM<?php echo number_format($agingSummary['12_plus']['amount'], 2); ?></div>
                 <p class="muted-text"><?php echo number_format($agingSummary['12_plus']['count']); ?> deposit<?php echo $agingSummary['12_plus']['count'] === 1 ? '' : 's'; ?> — likely dormant</p>
             </div>
         </div>
-
-        <h2 class="section-heading">Movement — <?php echo e(date('d M Y', strtotime($moveStart))); ?> to <?php echo e(date('d M Y', strtotime($moveEnd))); ?><?php echo ($startDate === '' && $endDate === '') ? ' (this month)' : ''; ?></h2>
-        <div class="dashboard-grid">
-            <div class="dashboard-card">
-                <h3>Collected</h3>
-                <div class="number number-md">RM<?php echo number_format((float)$movement['collected_amount'], 2); ?></div>
-                <p class="muted-text"><?php echo number_format((int)$movement['collected_count']); ?> new deposit<?php echo (int)$movement['collected_count'] === 1 ? '' : 's'; ?></p>
-            </div>
-            <div class="dashboard-card">
-                <h3>Returned</h3>
-                <div class="number number-md">RM<?php echo number_format((float)$movement['returned_amount'], 2); ?></div>
-                <p class="muted-text"><?php echo number_format((int)$movement['returned_count']); ?> returned to students</p>
-            </div>
-            <div class="dashboard-card">
-                <h3>Net Movement</h3>
-                <div class="number number-md"><?php echo dep_rm($netMovement); ?></div>
-                <p class="muted-text">Collected less returned</p>
-            </div>
-            <div class="dashboard-card">
-                <h3>Retained All-Time</h3>
-                <div class="number number-md">RM<?php echo number_format((float)$summary['retained_all'], 2); ?></div>
-                <p class="muted-text">Kept on partial returns</p>
-            </div>
         </div>
 
         <div class="content-card">
@@ -567,17 +593,23 @@ function dep_rm(float $v): string
             <div class="table-scroll">
                 <table>
                     <thead>
+                    <?php
+                    // Everything except sort/dir/page is carried into each sort
+                    // link, so clicking a header keeps the filters you set.
+                    $sortQuery = $_GET;
+                    unset($sortQuery['sort'], $sortQuery['dir'], $sortQuery['page']);
+                    ?>
                     <tr>
-                        <th>Student</th>
-                        <th>Student ID</th>
+                        <?php echo dep_sort_th('student',   'Student',      $sort, $dir, $sortQuery); ?>
+                        <?php echo dep_sort_th('code',      'Student ID',   $sort, $dir, $sortQuery); ?>
                         <th>Branch</th>
                         <th>Deposit For</th>
-                        <th>Amount</th>
-                        <th>Status</th>
-                        <th>Collected On</th>
-                        <th>Age</th>
-                        <th>Returned On</th>
-                        <th>Returned</th>
+                        <?php echo dep_sort_th('amount',    'Amount',       $sort, $dir, $sortQuery); ?>
+                        <?php echo dep_sort_th('status',    'Status',       $sort, $dir, $sortQuery); ?>
+                        <?php echo dep_sort_th('collected', 'Collected On', $sort, $dir, $sortQuery); ?>
+                        <?php echo dep_sort_th('age',       'Age',          $sort, $dir, $sortQuery); ?>
+                        <?php echo dep_sort_th('returned',  'Returned On',  $sort, $dir, $sortQuery); ?>
+                        <?php echo dep_sort_th('refunded',  'Returned',     $sort, $dir, $sortQuery); ?>
                         <th>Retained</th>
                         <th>Remarks</th>
                         <?php if ($canReturn && !$isPrint): ?><th class="no-print">Action</th><?php endif; ?>
@@ -602,7 +634,7 @@ function dep_rm(float $v): string
                                     <?php echo e($r['status_label']); ?>
                                 </span>
                             </td>
-                            <td data-label="Collected On"><?php echo e(date('d M Y', strtotime($r['collected_at']))); ?></td>
+                            <td data-label="Collected On" style="white-space:nowrap;"><?php echo e(format_datetime_smart($r['collected_at'])); ?></td>
                             <td data-label="Age">
                                 <?php if ($r['status'] === 'HELD' && $r['days_held'] >= 365): ?>
                                     <span class="dep-age-old"><?php echo e($r['age_label']); ?></span>
@@ -610,7 +642,7 @@ function dep_rm(float $v): string
                                     <?php echo e($r['age_label']); ?>
                                 <?php endif; ?>
                             </td>
-                            <td data-label="Returned On"><?php echo $r['returned_at'] ? e(date('d M Y', strtotime($r['returned_at']))) : '—'; ?></td>
+                            <td data-label="Returned On" style="white-space:nowrap;"><?php echo $r['returned_at'] ? e(format_datetime_smart($r['returned_at'])) : '—'; ?></td>
                             <td data-label="Returned"><?php echo $r['status'] === 'RETURNED' ? 'RM' . number_format($r['returned_amount'], 2) : '—'; ?></td>
                             <td data-label="Retained"><?php echo $r['retained'] != 0 ? dep_rm($r['retained']) : '—'; ?></td>
                             <td data-label="Remarks"><?php echo $r['note'] !== '' ? e($r['note']) : '—'; ?></td>

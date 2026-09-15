@@ -78,7 +78,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                     <?php foreach ($transactions as $transaction): ?>
                         <tr>
-                            <td data-label="Date"><?php echo e($transaction['payment_date']); ?></td>
+                            <td data-label="Date" style="white-space:nowrap;"><?php echo e(format_datetime_smart($transaction['payment_date'])); ?></td>
                             <td data-label="Student">
                                 <?php echo e($transaction['student_name']); ?><br>
                                 <small><?php echo e($transaction['student_code']); ?></small>

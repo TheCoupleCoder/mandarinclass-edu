@@ -1779,8 +1779,8 @@ function ensure_deposits_schema(PDO $pdo): void
             student_class_payment_id  INT           NULL,
             amount                    DECIMAL(10,2) NOT NULL,
             status                    ENUM('HELD','RETURNED') NOT NULL DEFAULT 'HELD',
-            collected_at              DATE          NOT NULL,
-            returned_at               DATE          NULL,
+            collected_at              DATETIME      NOT NULL,
+            returned_at               DATETIME      NULL,
             returned_amount           DECIMAL(10,2) NULL,
             returned_method           VARCHAR(30)   NULL,
             note                      VARCHAR(255)  NOT NULL DEFAULT '',
@@ -1871,7 +1871,7 @@ function deposit_return(PDO $pdo, int $depositId, float $returnedAmount, string 
             WHERE id = :id AND status = 'HELD'
         ");
         $stmt->execute([
-            'returned_at'     => app_today(),
+            'returned_at'     => app_today('Y-m-d H:i:s'),
             'returned_amount' => $returnedAmount,
             'method'          => $method,
             'note'            => $note,
@@ -1894,7 +1894,7 @@ function deposit_return(PDO $pdo, int $depositId, float $returnedAmount, string 
                     (:payment_id, :payment_date, :amount, :method, '', :remarks)
             ")->execute([
                 'payment_id'   => $deposit['student_class_payment_id'],
-                'payment_date' => app_today(),
+                'payment_date' => app_today('Y-m-d H:i:s'),
                 'amount'       => -$returnedAmount,
                 'method'       => $method,
                 'remarks'      => 'Deposit returned to student' . ($note !== '' ? ' — ' . $note : ''),
@@ -3510,6 +3510,68 @@ function class_dates_error(string $start, string $end): string
  * and double-checks the result is free before returning. $table, $column and
  * $prefix are caller-supplied literals (never user input).
  */
+/* =========================
+   Reporting datetimes
+   Date columns the reports read are DATETIME (see the 2026-09-15
+   reporting_datetimes migration). These three helpers are the whole contract:
+   one turns a picked date into a stored moment, two format it back out.
+========================= */
+
+/**
+ * Turns a date picked in a <input type="date"> into the value to store in a
+ * DATETIME "moment" column.
+ *
+ * Today's date gets the current time, because that is genuinely when it
+ * happened and it is what almost every entry is. A BACKDATED date keeps
+ * 00:00:00 — we do not know what time a payment was taken last Tuesday, and
+ * stamping it with the current clock would invent a fact. When the real
+ * question is "when was this entered", that is created_at, which is exact.
+ */
+function datetime_from_date_input(?string $date): string
+{
+    $date = trim((string)$date);
+    if ($date === '') {
+        return app_today('Y-m-d H:i:s');
+    }
+    // Normalise whatever the form sent to a bare date first.
+    $day = date('Y-m-d', strtotime($date));
+    return $day === app_today()
+        ? app_today('Y-m-d H:i:s')
+        : $day . ' 00:00:00';
+}
+
+/** "15 Sep 2026, 4:00 pm" — the reporting display format. */
+function format_datetime(?string $value): string
+{
+    if (empty($value)) {
+        return '';
+    }
+    $ts = strtotime($value);
+    return $ts ? date('j M Y, g:i a', $ts) : (string)$value;
+}
+
+/**
+ * Same, but drops a meaningless midnight.
+ *
+ * Slot and boundary columns (a billing period, a class date) are stored at
+ * 00:00:00 by design, and printing "1 Sep 2026, 12:00 am" for them reads as a
+ * bug. Historic rows the backfill could not place also sit at midnight, and
+ * showing them a fake time would be worse than showing none.
+ */
+function format_datetime_smart(?string $value): string
+{
+    if (empty($value)) {
+        return '';
+    }
+    $ts = strtotime($value);
+    if (!$ts) {
+        return (string)$value;
+    }
+    return date('H:i:s', $ts) === '00:00:00'
+        ? date('j M Y', $ts)
+        : date('j M Y, g:i a', $ts);
+}
+
 function generate_sequential_code(PDO $pdo, string $table, string $column, string $prefix, int $pad = 3): string
 {
     $start = strlen($prefix) + 1;
@@ -3807,11 +3869,19 @@ function payment_proof_allowed_types(): array
 }
 
 /**
- * Validates and moves an uploaded proof file.
- * Returns ['filename' => string, 'original_name' => string] on success,
- * or throws RuntimeException on failure.
+ * Validates one uploaded file and moves it into $destDir under a generated name.
+ *
+ * The generated name is the security control, not a convenience: the browser's
+ * filename is attacker-supplied and is never used on disk (it is kept only as
+ * original_name, for display). The extension comes from the sniffed MIME type,
+ * so "invoice.php" that really is a PNG lands as .png, and a real .php never
+ * matches the whitelist at all. uploads/.htaccess is the second layer.
+ *
+ * $namePrefix must be caller-generated, never user input.
+ * Returns ['filename' => string, 'original_name' => string, 'mime_type' => string,
+ * 'size_bytes' => int]; throws RuntimeException with a message safe to show a user.
  */
-function save_payment_proof_upload(array $file, int $studentId, int $paymentId): array
+function save_validated_upload(array $file, string $destDir, string $namePrefix, array $allowedMime, int $maxBytes): array
 {
     if (!isset($file['error']) || $file['error'] !== UPLOAD_ERR_OK) {
         $msgs = [
@@ -3823,22 +3893,27 @@ function save_payment_proof_upload(array $file, int $studentId, int $paymentId):
         throw new RuntimeException($msgs[$file['error']] ?? 'Upload failed.');
     }
 
-    $maxBytes = 5 * 1024 * 1024; // 5 MB
     if ($file['size'] > $maxBytes) {
-        throw new RuntimeException('File is too large. Maximum size is 5 MB.');
+        throw new RuntimeException('File is too large. Maximum size is '
+            . (int)round($maxBytes / (1024 * 1024)) . ' MB.');
+    }
+
+    // is_uploaded_file() before reading: without it a crafted $_FILES array
+    // could point tmp_name at any file the process can read.
+    if (!is_uploaded_file($file['tmp_name'])) {
+        throw new RuntimeException('Upload failed.');
     }
 
     $finfo    = new finfo(FILEINFO_MIME_TYPE);
     $mimeType = $finfo->file($file['tmp_name']);
-    $allowed  = payment_proof_allowed_types();
 
-    if (!isset($allowed[$mimeType])) {
-        throw new RuntimeException('Only JPG, PNG, WebP, and PDF files are accepted.');
+    if (!isset($allowedMime[$mimeType])) {
+        $exts = array_unique(array_values($allowedMime));
+        throw new RuntimeException('Only ' . strtoupper(implode(', ', $exts)) . ' files are accepted.');
     }
 
-    $ext      = $allowed[$mimeType];
-    $filename = 'proof_' . $studentId . '_' . $paymentId . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
-    $destDir  = payment_proof_upload_dir();
+    $ext      = $allowedMime[$mimeType];
+    $filename = $namePrefix . '_' . bin2hex(random_bytes(8)) . '.' . $ext;
 
     if (!is_dir($destDir) && !mkdir($destDir, 0755, true)) {
         throw new RuntimeException('Could not create upload directory.');
@@ -3851,7 +3926,25 @@ function save_payment_proof_upload(array $file, int $studentId, int $paymentId):
     return [
         'filename'      => $filename,
         'original_name' => basename($file['name']),
+        'mime_type'     => $mimeType,
+        'size_bytes'    => (int)$file['size'],
     ];
+}
+
+/**
+ * Validates and moves an uploaded proof file for a student billing record.
+ * Returns ['filename' => string, 'original_name' => string, ...] on success,
+ * or throws RuntimeException on failure.
+ */
+function save_payment_proof_upload(array $file, int $studentId, int $paymentId): array
+{
+    return save_validated_upload(
+        $file,
+        payment_proof_upload_dir(),
+        'proof_' . $studentId . '_' . $paymentId,
+        payment_proof_allowed_types(),
+        5 * 1024 * 1024 // 5 MB
+    );
 }
 
 /** Status pill HTML for a payment proof. */

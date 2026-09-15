@@ -108,13 +108,14 @@ if ($joinedFrom !== '') {
 }
 
 if ($joinedTo !== '') {
-    $sql .= " AND s.enrollment_date <= :joined_to ";
+    $sql .= " AND s.enrollment_date < DATE_ADD(:joined_to, INTERVAL 1 DAY) ";
     $params['joined_to'] = $joinedTo;
 }
 
 $sql .= "
     GROUP BY s.id, u.full_name, u.email, u.mobile_number, lv.name, pr.name
-    ORDER BY " . ($joinedFrom !== '' || $joinedTo !== '' ? "s.enrollment_date DESC, u.full_name" : "u.full_name") . "
+    -- Newest first, whether or not a join-date filter is applied.
+    ORDER BY s.enrollment_date DESC, u.full_name
 ";
 
 $stmt = $pdo->prepare($sql);
@@ -204,7 +205,7 @@ $momChange = $lastMonth > 0 ? (($thisMonth - $lastMonth) / $lastMonth) * 100 : n
 $exportColumns = [
     ['label' => 'Student ID',   'key' => 'student_code',    'type' => 'text', 'width' => 14],
     ['label' => 'Name',         'key' => 'full_name',       'type' => 'text', 'width' => 26],
-    ['label' => 'Enrolled On',  'key' => 'enrollment_date', 'type' => 'date', 'width' => 14],
+    ['label' => 'Enrolled On',  'key' => 'enrollment_date', 'type' => 'datetime', 'width' => 20],
     ['label' => 'Status',       'key' => 'status',          'type' => 'text', 'width' => 11],
     ['label' => 'Level',        'key' => 'level',           'type' => 'text', 'width' => 24],
     ['label' => 'Branches',     'key' => 'branches',        'type' => 'text', 'width' => 22],
@@ -249,6 +250,20 @@ if (($_GET['export'] ?? '') === 'excel') {
 }
 
 $isIntakeView = $joinedFrom !== '' || $joinedTo !== '';
+
+/* --------------------------------------------------------- pagination ---- */
+
+// Only the on-screen table is sliced. The Excel export above already ran with
+// the full $report (report_send_excel exits), the intake trend is computed from
+// its own query, and the print copy takes everything — a PDF that stops at row
+// 50 is worse than no PDF. Same shape and page size as the other three reports,
+// and the shared partial reads exactly these four variables.
+$isPrint     = report_is_print_mode();
+$perPage     = 50;
+$total       = count($report);
+$totalPages  = max(1, (int)ceil($total / $perPage));
+$page        = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
+$pagedReport = $isPrint ? $report : array_slice($report, ($page - 1) * $perPage, $perPage);
 
 $pageTitle = $isIntakeView ? 'New Student Report' : 'Student Report';
 require_once __DIR__ . '/../../../includes/header.php';
@@ -408,11 +423,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </tr>
                     <?php endif; ?>
 
-                    <?php foreach ($report as $r): ?>
+                    <?php foreach ($pagedReport as $r): ?>
                         <tr>
                             <td data-label="Student Code"><?php echo e($r['student_code']); ?></td>
                             <td data-label="Name"><?php echo e($r['full_name']); ?></td>
-                            <td data-label="Enrolled On"><?php echo $r['enrollment_date'] ? e(date('d M Y', strtotime($r['enrollment_date']))) : '—'; ?></td>
+                            <td data-label="Enrolled On" style="white-space:nowrap;"><?php echo $r['enrollment_date'] ? e(format_datetime_smart($r['enrollment_date'])) : '—'; ?></td>
                             <td data-label="Level"><?php echo $r['level'] !== '' ? e($r['level']) : '—'; ?></td>
                             <td data-label="Email"><?php echo $r['email'] !== '' ? e($r['email']) : '—'; ?></td>
                             <td data-label="Mobile"><?php echo $r['mobile_number'] !== '' ? e($r['mobile_number']) : '—'; ?></td>
@@ -428,6 +443,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </tbody>
                 </table>
             </div>
+
+            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
         </div>
     </div>
 

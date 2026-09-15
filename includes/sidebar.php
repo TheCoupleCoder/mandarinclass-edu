@@ -38,6 +38,11 @@ if ($isSuper || $currentRole === ROLE_ADMIN) {
     if (can('view', 'module_users'))    $people[] = nav_li('Users', '/modules/admin/users/index.php', '/modules/admin/users/');
     if (can('view', 'module_teachers')) $people[] = nav_li('Teachers', '/modules/admin/teachers/index.php', '/modules/admin/teachers/');
     if (can('view', 'module_students')) $people[] = nav_li('Students', '/modules/admin/students/index.php', '/modules/admin/students/');
+    // Public registrations share module_students: approving one creates a
+    // student, so the same permission governs both. No queue badge here on
+    // purpose — it would cost a COUNT(*) on every admin page render, and the
+    // Registrations page already shows the counts on its tabs.
+    if (can('view', 'module_students')) $people[] = nav_li('Registrations', '/modules/admin/enrolments/index.php', '/modules/admin/enrolments/');
     $groups[] = ['label' => 'People', 'items' => $people];
 
     $teaching = [];

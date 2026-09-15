@@ -10,6 +10,7 @@ require_feature('module_billing');
 require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
+require_once __DIR__ . '/../../../includes/receipt.php';
 
 $db = new Database();
 $pdo = $db->connect();
@@ -152,6 +153,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Method</th>
                         <th>Reference</th>
                         <th>Remarks</th>
+                        <th>Receipt</th>
                         <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
                         <th>Action</th>
                         <?php endif; ?>
@@ -167,11 +169,21 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                     <?php foreach ($transactions as $transaction): ?>
                         <tr>
-                            <td data-label="Date"><?php echo e($transaction['payment_date']); ?></td>
+                            <td data-label="Date" style="white-space:nowrap;"><?php echo e(format_datetime_smart($transaction['payment_date'])); ?></td>
                             <td data-label="Amount">RM<?php echo number_format((float)$transaction['amount'], 2); ?></td>
                             <td data-label="Method"><?php echo e($transaction['payment_method']); ?></td>
                             <td data-label="Reference"><?php echo e($transaction['reference_no']); ?></td>
                             <td data-label="Remarks"><?php echo e($transaction['remarks']); ?></td>
+                            <td data-label="Receipt" style="white-space:nowrap;">
+                                <?php if ((float)$transaction['amount'] > 0): ?>
+                                    <a class="btn-link" target="_blank" rel="noopener"
+                                       href="<?php echo BASE_URL; ?>/modules/account/receipt.php?id=<?php echo (int)$transaction['id']; ?>">
+                                        <?php echo e(receipt_number((int)$transaction['id'])); ?>
+                                    </a>
+                                <?php else: ?>
+                                    <span class="muted-text">refund</span>
+                                <?php endif; ?>
+                            </td>
                             <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
                             <td data-label="">
                                 <form method="post" action="delete-transaction.php" onsubmit="return confirm('Delete this transaction (RM<?php echo number_format((float)$transaction["amount"], 2); ?>)? The billing balance will be updated.');">

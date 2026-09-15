@@ -39,6 +39,23 @@ $status      = $_GET['status'] ?? '';
 $branchId    = $_GET['branch_id'] ?? '';
 $teacherId   = $_GET['teacher_id'] ?? '';
 $onlyFlagged = isset($_GET['only_flagged']) && $_GET['only_flagged'] === '1';
+$studentId   = $_GET['student_id'] ?? '';
+
+// A month picker on top of the date range, not instead of it: picking a month
+// just rewrites start/end to that month's first and last day, so every existing
+// query, export and the pagination keep working on a plain range and there is
+// no second code path to keep in step. Format is the <input type="month">
+// native value, YYYY-MM.
+$month = trim($_GET['month'] ?? '');
+if ($month !== '' && preg_match('/^\d{4}-\d{2}$/', $month)) {
+    $monthStart = $month . '-01';
+    if (strtotime($monthStart)) {
+        $startDate = $monthStart;
+        $endDate   = date('Y-m-t', strtotime($monthStart));
+    }
+} else {
+    $month = '';
+}
 
 $branches = $pdo->query("
     SELECT id, branch_name, branch_code
@@ -51,6 +68,17 @@ $teacherOptions = $pdo->query("
     FROM teachers t
     INNER JOIN users u ON t.user_id = u.id
     WHERE t.status = 'ACTIVE'
+    ORDER BY u.full_name
+")->fetchAll();
+
+// Only students who actually have attendance rows. A dropdown listing all 300+
+// students, most of whom would return an empty report, is slower to use than
+// no dropdown at all.
+$studentOptions = $pdo->query("
+    SELECT DISTINCT s.id, s.student_code, u.full_name
+    FROM attendance a
+    INNER JOIN students s ON a.student_id = s.id
+    INNER JOIN users    u ON s.user_id    = u.id
     ORDER BY u.full_name
 ")->fetchAll();
 
@@ -107,6 +135,11 @@ if ($teacherId !== '') {
     $params['teacher_id'] = $teacherId;
 }
 
+if ($studentId !== '') {
+    $sql .= " AND s.id = :student_id ";
+    $params['student_id'] = $studentId;
+}
+
 if ($onlyFlagged) {
     $sql .= "
         AND NOT EXISTS (
@@ -119,7 +152,11 @@ if ($onlyFlagged) {
     ";
 }
 
-$sql .= " ORDER BY a.attendance_date DESC, b.branch_name, c.class_name, u.full_name ";
+// attendance_date is the session DAY and is always midnight (see the
+// reporting_datetimes migration — the unique key depends on it). The moment
+// the mark was actually recorded is created_at, so that breaks the ties and
+// gives the listing a genuine newest-first order within a day.
+$sql .= " ORDER BY a.attendance_date DESC, a.created_at DESC, b.branch_name, c.class_name, u.full_name ";
 
 $stmt = $pdo->prepare($sql);
 $stmt->execute($params);
@@ -630,6 +667,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <input type="hidden" name="tview" value="<?php echo e($teacherView); ?>">
                 <input type="hidden" name="metric" value="<?php echo e($metric); ?>">
                 <div>
+                    <label>Month</label>
+                    <input type="month" name="month" value="<?php echo e($month); ?>" class="filter-input"
+                           onchange="this.form.submit()">
+                    <span class="muted-text" style="font-size:11.5px;">overrides the dates</span>
+                </div>
+
+                <div>
                     <label>Start Date</label>
                     <input type="date" name="start_date" value="<?php echo e($startDate); ?>" class="filter-input">
                 </div>
@@ -658,6 +702,18 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php foreach ($branches as $branch): ?>
                             <option value="<?php echo e($branch['id']); ?>" <?php echo (string)$branchId === (string)$branch['id'] ? 'selected' : ''; ?>>
                                 <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+
+                <div>
+                    <label>Student</label>
+                    <select name="student_id" class="filter-input" onchange="this.form.submit()">
+                        <option value="">All Students</option>
+                        <?php foreach ($studentOptions as $so): ?>
+                            <option value="<?php echo e($so['id']); ?>" <?php echo (string)$studentId === (string)$so['id'] ? 'selected' : ''; ?>>
+                                <?php echo e($so['full_name']); ?> (<?php echo e($so['student_code']); ?>)
                             </option>
                         <?php endforeach; ?>
                     </select>
