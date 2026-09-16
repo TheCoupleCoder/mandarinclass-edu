@@ -3,7 +3,7 @@ $pageTitle = 'Programmes';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_packages');
@@ -108,6 +108,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="alert-error"><?php echo e($error); ?></div>
         <?php endif; ?>
 
+        <?php if (can('create', 'module_packages')): ?>
         <div class="content-card">
             <h3><?php echo $editRow ? 'Edit Programme' : 'Add Programme'; ?></h3>
             <form method="post">
@@ -142,6 +143,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php endif; ?>
             </form>
         </div>
+        <?php endif; ?>
 
         <div class="content-card">
             <h3>All Programmes</h3>
@@ -172,6 +174,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Status"><?php echo e($pr['status']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
+                                    <?php if (can('edit', 'module_packages')): ?>
                                     <a href="programmes.php?edit=<?php echo e($pr['id']); ?>">Edit</a>
                                     <form method="post" style="display:contents;" onsubmit="return confirm('Change programme status?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
@@ -181,6 +184,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $pr['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
+                                    <?php else: ?>
+                                        <span class="muted">View only</span>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                         </tr>

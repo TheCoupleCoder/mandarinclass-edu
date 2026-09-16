@@ -38,6 +38,9 @@ if (!$student) {
     redirect('modules/admin/students/index.php');
 }
 
+// Branch admin: only students based at their own branch.
+require_student_branch_access($pdo, $id);
+
 // The confirm page requires typing the exact student code before this form can
 // submit — re-checked here server-side so the endpoint can't be triggered by a
 // crafted request that skips that page.

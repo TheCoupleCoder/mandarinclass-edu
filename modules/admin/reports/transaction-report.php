@@ -17,7 +17,7 @@ require_once __DIR__ . '/../../../includes/functions.php';
 require_once __DIR__ . '/../../../includes/report_export.php';
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_reports');
@@ -37,6 +37,13 @@ $endDate = $_GET['end_date'] ?? date('Y-m-t');
 $studentId = $_GET['student_id'] ?? '';
 $paymentMethod = $_GET['payment_method'] ?? '';
 $branchId      = $_GET['branch_id'] ?? '';
+
+// Branch admin: the branch filter is not theirs to widen — pin it to their own
+// branch whatever the query string says, and offer only that one option below.
+if (is_branch_scoped()) {
+    $branchId = (string)(int)current_branch_id();
+}
+
 // '' | 'ONLINE' | 'PHYSICAL'. Anything else is treated as no filter.
 $classType     = in_array($_GET['class_type'] ?? '', ['ONLINE', 'PHYSICAL'], true)
     ? $_GET['class_type'] : '';
@@ -52,9 +59,7 @@ $students = $pdo->query("
 // branch, not the class's — because one-time fees, package sales and deposits
 // carry no class_id at all. Filtering on the class's branch would silently drop
 // every registration, materials and deposit line out of the ledger.
-$branches = $pdo->query("
-    SELECT id, branch_name FROM branches WHERE status = 'ACTIVE' ORDER BY branch_name
-")->fetchAll();
+$branches = selectable_branches($pdo);
 
 // Built once and reused by both halves of the ledger (payments received and
 // deposits returned) so the two can never disagree about what the filter means.
@@ -640,7 +645,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div>
                     <label>Branch</label>
                     <select name="branch_id" class="filter-input" onchange="this.form.submit()">
+                        <?php if (!is_branch_scoped()): ?>
                         <option value="">All Branches</option>
+                        <?php endif; ?>
                         <?php foreach ($branches as $br): ?>
                             <option value="<?php echo e($br['id']); ?>" <?php echo (string)$branchId === (string)$br['id'] ? 'selected' : ''; ?>>
                                 <?php echo e($br['branch_name']); ?>

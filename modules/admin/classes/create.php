@@ -8,7 +8,7 @@ require_once __DIR__ . '/../../../includes/header.php';
 // redirect/heading context — everything else is identical.
 $isTeacher = (current_user_role() === ROLE_TEACHER);
 
-if (!$isTeacher && current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!$isTeacher && !is_admin_role()) {
     redirect('index.php');
 }
 require_feature($isTeacher ? 'portal_teacher' : 'module_classes');
@@ -29,12 +29,8 @@ $onlineUrl = $isTeacher ? 'modules/teacher/availability/index.php' : 'modules/ad
 
 $onlineEnabled = is_feature_enabled('module_online_classes');
 
-$branches = $pdo->query("
-    SELECT id, branch_code, branch_name
-    FROM branches
-    WHERE status = 'ACTIVE'
-    ORDER BY branch_name
-")->fetchAll();
+// Branch admin gets a one-option picker — their own branch.
+$branches = selectable_branches($pdo);
 
 $teachersList = active_teachers_with_branches($pdo);
 
@@ -64,6 +60,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($classCode === '' || $className === '' || $branchId <= 0) {
         $error = 'Please fill in class code, class name, and branch.';
+    } elseif (!can_access_branch($branchId)) {
+        $error = 'You may only create classes at your own branch.';
     } elseif (!is_valid_fee_type($feeType)) {
         $error = 'Invalid fee type.';
     } elseif ($feeAmount < 0) {

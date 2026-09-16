@@ -3,7 +3,7 @@ $pageTitle = 'One-time Fees';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_packages');
@@ -107,6 +107,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="alert-error"><?php echo e($error); ?></div>
         <?php endif; ?>
 
+        <?php if (can('create', 'module_packages')): ?>
         <div class="content-card">
             <h3><?php echo $editRow ? 'Edit Fee' : 'Add Fee'; ?></h3>
             <p class="muted-text">Registration, materials, deposit, and exam fees that are charged once (not monthly).</p>
@@ -146,6 +147,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php endif; ?>
             </form>
         </div>
+        <?php endif; ?>
 
         <div class="content-card">
             <h3>All Fees</h3>
@@ -174,6 +176,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Status"><?php echo e($f['status']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
+                                    <?php if (can('edit', 'module_packages')): ?>
                                     <a href="fees.php?edit=<?php echo e($f['id']); ?>">Edit</a>
                                     <form method="post" style="display:contents;" onsubmit="return confirm('Change fee status?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
@@ -183,6 +186,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $f['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
+                                    <?php else: ?>
+                                        <span class="muted">View only</span>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                         </tr>

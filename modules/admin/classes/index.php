@@ -3,7 +3,7 @@ $pageTitle = 'Class Management';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_classes');
@@ -40,6 +40,9 @@ $sql = "
 ";
 
 $params = [];
+
+// Branch admin: only classes at their own branch.
+$sql .= branch_scope_sql('c.branch_id', $params);
 
 if ($search !== '') {
     $searchParam = '%' . $search . '%';

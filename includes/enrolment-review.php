@@ -85,18 +85,25 @@ function enrolment_temp_password(int $length = 10): string
    page also needs live in enrolment.php)
    ========================================================================= */
 
-/** Active classes an admin can pick from, grouped for a <select>. */
+/**
+ * Active classes an admin can pick from, grouped for a <select>.
+ * A branch admin is offered their own branch's classes only.
+ */
 function enrolment_selectable_classes(PDO $pdo): array
 {
-    return $pdo->query("
+    $params = [];
+    $stmt = $pdo->prepare("
         SELECT c.id, c.class_name, c.class_code, c.is_online, b.id AS branch_id, b.branch_name,
                (SELECT COUNT(*) FROM student_classes sc WHERE sc.class_id = c.id) AS enrolled_count,
                c.capacity
         FROM classes c
         INNER JOIN branches b ON c.branch_id = b.id
         WHERE c.status = 'ACTIVE' AND b.status = 'ACTIVE'
+        " . branch_scope_sql('c.branch_id', $params) . "
         ORDER BY b.branch_name, c.class_name
-    ")->fetchAll();
+    ");
+    $stmt->execute($params);
+    return $stmt->fetchAll();
 }
 
 /* =========================================================================

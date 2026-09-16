@@ -3,7 +3,7 @@ $pageTitle = 'Levels';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_packages');
@@ -124,6 +124,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
         <?php else: ?>
 
+        <?php if (can('create', 'module_packages')): ?>
         <div class="content-card">
             <h3><?php echo $editRow ? 'Edit Level' : 'Add Level'; ?></h3>
             <form method="post">
@@ -162,6 +163,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php endif; ?>
             </form>
         </div>
+        <?php endif; ?>
 
         <div class="content-card">
             <div class="page-title-row">
@@ -202,6 +204,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Status"><?php echo e($l['status']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
+                                    <?php if (can('edit', 'module_packages')): ?>
                                     <a href="levels.php?edit=<?php echo e($l['id']); ?>">Edit</a>
                                     <form method="post" style="display:contents;" onsubmit="return confirm('Change level status?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
@@ -211,6 +214,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $l['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
+                                    <?php else: ?>
+                                        <span class="muted">View only</span>
+                                    <?php endif; ?>
                                 </div>
                             </td>
                         </tr>

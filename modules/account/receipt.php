@@ -9,6 +9,7 @@
  *
  * WHO MAY SEE IT
  *   SUPER_ADMIN / ADMIN  any receipt
+ *   BRANCH_ADMIN         receipts for students based at their own branch
  *   STUDENT              only receipts for their own student record
  *   anyone else          nothing
  * The ownership check compares the signed-in user against the student on the
@@ -35,12 +36,15 @@ if ($receipt && (float)$receipt['amount'] <= 0) {
 }
 
 $role      = current_user_role();
-$isStaff   = in_array($role, [ROLE_SUPER_ADMIN, ROLE_ADMIN], true);
+$isStaff   = is_admin_role($role);
 $canView   = false;
 
 if ($receipt) {
     if ($isStaff) {
-        $canView = true;
+        // A branch admin is staff, but only for their own branch's students —
+        // a receipt for anywhere else reads as "not found", the same answer a
+        // made-up id gets, so this can't be used to probe which ids are real.
+        $canView = student_in_branch_scope($pdo, (int)$receipt['student_id']);
     } elseif ($role === ROLE_STUDENT) {
         $own = $pdo->prepare("SELECT id FROM students WHERE user_id = :uid LIMIT 1");
         $own->execute(['uid' => $_SESSION['user_id'] ?? 0]);

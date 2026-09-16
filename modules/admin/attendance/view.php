@@ -3,11 +3,7 @@ $pageTitle = 'Attendance';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (
-    current_user_role() !== ROLE_SUPER_ADMIN &&
-    current_user_role() !== ROLE_ADMIN &&
-    current_user_role() !== ROLE_TEACHER
-) {
+if (!is_admin_role() && current_user_role() !== ROLE_TEACHER) {
     redirect('index.php');
 }
 require_feature('module_attendance');
@@ -79,6 +75,9 @@ if (!$session) {
 
 // Classes no longer have one fixed teacher — any teacher assigned to the class's
 // branch (teacher_branches) may view/take attendance for it.
+// Branch admin: this occurrence belongs to a class at another branch.
+require_branch_access($session['branch_id']);
+
 if ($isTeacher && !teacher_can_teach_branch($pdo, (int)$teacher['id'], (int)$session['branch_id'])) {
     render_error_page('You are not assigned to this class\'s branch.', 403);
 }

@@ -8,7 +8,7 @@ $pageTitle = 'Delete Student';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_students');
@@ -34,6 +34,9 @@ $student = $studentStmt->fetch();
 if (!$student) {
     redirect('modules/admin/students/index.php');
 }
+
+// Branch admin: only students based at their own branch.
+require_student_branch_access($pdo, $id);
 
 /** COUNT(*) for a table keyed by student_id — the blast-radius figures below. */
 $countFor = static function (PDO $pdo, string $table, int $studentId): int {

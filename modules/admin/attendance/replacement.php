@@ -4,11 +4,7 @@ require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
 
-if (
-    current_user_role() !== ROLE_SUPER_ADMIN &&
-    current_user_role() !== ROLE_ADMIN &&
-    current_user_role() !== ROLE_TEACHER
-) {
+if (!is_admin_role() && current_user_role() !== ROLE_TEACHER) {
     redirect('index.php');
 }
 require_feature('module_attendance');
@@ -62,6 +58,9 @@ $sess = $sessStmt->fetch();
 if (!$sess) {
     redirect('modules/admin/attendance/index.php');
 }
+
+// Branch admin: this occurrence belongs to a class at another branch.
+require_branch_access($sess['branch_id']);
 
 if ($isTeacher && !teacher_can_teach_branch($pdo, (int)$teacher['id'], (int)$sess['branch_id'])) {
     render_error_page('You are not assigned to this class\'s branch.', 403);

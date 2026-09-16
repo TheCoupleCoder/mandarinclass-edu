@@ -3,7 +3,7 @@ $pageTitle = 'Review Payment Proof';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_billing');
@@ -51,6 +51,9 @@ $proof = $proofStmt->fetch();
 if (!$proof) {
     redirect('modules/admin/billing/proofs.php');
 }
+
+// Branch admin: only proofs uploaded by their own branch's students.
+require_student_branch_access($pdo, (int)$proof['student_id']);
 
 $error   = '';
 $success = '';

@@ -3,7 +3,7 @@ $pageTitle = 'New Student Invoice';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_billing');
@@ -27,6 +27,10 @@ $createdCount = 0;
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $studentId = (int)($_POST['student_id'] ?? 0);
+
+    // Branch admin: only students based at their own branch.
+    require_student_branch_access($pdo, $studentId);
+
     $packageId = (int)($_POST['package_id'] ?? 0);
     $period    = trim($_POST['period'] ?? '');
     $feeIds    = array_map('intval', $_POST['fee_ids'] ?? []);
@@ -137,12 +141,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 }
 
-$students = $pdo->query("
-    SELECT s.id, s.student_code, u.full_name
-    FROM students s INNER JOIN users u ON s.user_id = u.id
-    WHERE s.status = 'ACTIVE'
-    ORDER BY u.full_name
-")->fetchAll();
+// Branch admin: only students based at their own branch.
+$students = picker_students($pdo);
 
 $packages = $pdo->query("
     SELECT pk.id, pk.label, pk.class_count, pk.monthly_price,

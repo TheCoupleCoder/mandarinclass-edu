@@ -3,7 +3,7 @@ require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_online_classes');
@@ -25,13 +25,16 @@ ensure_online_class_columns($pdo); // DDL — outside any transaction
 $action  = $_POST['action'] ?? '';
 $classId = (int)($_POST['class_id'] ?? 0);
 
-$classStmt = $pdo->prepare("SELECT id, status FROM classes WHERE id = :id AND is_online = 1 LIMIT 1");
+$classStmt = $pdo->prepare("SELECT id, status, branch_id FROM classes WHERE id = :id AND is_online = 1 LIMIT 1");
 $classStmt->execute(['id' => $classId]);
 $class = $classStmt->fetch();
 
 if (!$class) {
     redirect('modules/admin/online-classes/index.php');
 }
+
+// Branch admin: only online classes run by their own branch.
+require_branch_access($class['branch_id']);
 
 $newStatus = null;
 if ($action === 'deactivate' && $class['status'] === 'ACTIVE') {

@@ -18,11 +18,7 @@ function cell_fail(int $code, string $msg): void
     exit;
 }
 
-if (
-    current_user_role() !== ROLE_SUPER_ADMIN &&
-    current_user_role() !== ROLE_ADMIN &&
-    current_user_role() !== ROLE_TEACHER
-) {
+if (!is_admin_role() && current_user_role() !== ROLE_TEACHER) {
     cell_fail(403, 'You do not have access to attendance.');
 }
 require_feature('module_attendance');
@@ -89,6 +85,9 @@ $session = $sStmt->fetch();
 if (!$session) {
     cell_fail(404, 'Class session not found.');
 }
+
+// Branch admin: this occurrence belongs to a class at another branch.
+require_branch_access($session['branch_id']);
 
 if ($isTeacher && !teacher_can_teach_branch($pdo, (int)$teacher['id'], (int)$session['branch_id'])) {
     cell_fail(403, 'You are not assigned to this class\'s branch.');

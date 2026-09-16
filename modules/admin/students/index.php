@@ -5,7 +5,7 @@ require_once __DIR__ . '/../../../includes/header.php';
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN && !$isTeacher) {
+if (!is_admin_role() && !$isTeacher) {
     redirect('index.php');
 }
 require_feature('module_students');
@@ -56,6 +56,16 @@ if ($isTeacher) {
         INNER JOIN teacher_branches tb  ON tb.branch_id = tsb.branch_id AND tb.teacher_id = :teacher_id
     ";
     $params['teacher_id'] = $teacherId;
+}
+
+// A branch admin sees only students based at their own branch. Joined the same
+// way as the teacher scope above (a student may attend several branches, so
+// this is an "attends my branch" test, not an equality on one column).
+if (is_branch_scoped()) {
+    $sql .= "
+        INNER JOIN student_branches asb ON asb.student_id = s.id AND asb.branch_id = :scope_branch
+    ";
+    $params['scope_branch'] = (int)current_branch_id();
 }
 
 if ($search !== '') {

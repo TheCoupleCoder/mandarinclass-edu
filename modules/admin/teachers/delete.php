@@ -38,6 +38,10 @@ if (!$teacher) {
     redirect('modules/admin/teachers/index.php');
 }
 
+// Branch admin: only teachers assigned to their own branch.
+require_teacher_branch_access($pdo, $id);
+
+
 try {
     $pdo->beginTransaction();
     $pdo->prepare("DELETE FROM teacher_branches WHERE teacher_id = :id")->execute(['id' => $id]);

@@ -4,7 +4,7 @@ require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_teachers');
@@ -34,6 +34,9 @@ $teacher = $stmt->fetch();
 if (!$teacher) {
     redirect('modules/admin/teachers/index.php');
 }
+
+// Branch admin: only teachers assigned to their own branch.
+require_teacher_branch_access($pdo, $id);
 
 $newStatus = $teacher['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
 

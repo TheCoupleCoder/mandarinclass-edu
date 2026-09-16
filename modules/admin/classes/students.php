@@ -3,7 +3,7 @@ $pageTitle = 'Manage Class Students';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_classes');
@@ -33,6 +33,8 @@ $class = $classStmt->fetch();
 if (!$class) {
     redirect('modules/admin/classes/index.php');
 }
+
+require_branch_access($class['branch_id']);
 
 ensure_enrollment_history_table($pdo); // DDL — outside any transaction
 
@@ -78,7 +80,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $dupStmt = $pdo->prepare("SELECT 1 FROM student_classes WHERE student_id = :s AND class_id = :c LIMIT 1");
             $insStmt = $pdo->prepare("INSERT INTO student_classes (student_id, class_id) VALUES (:s, :c)");
 
+            // The picker above already only offers students at this branch for a
+            // branch admin, but the ids arrive by POST — re-check each one so a
+            // hand-crafted request can't pull in a student from another branch.
+            $branchOkStmt = is_branch_scoped()
+                ? $pdo->prepare("SELECT 1 FROM student_branches WHERE student_id = :s AND branch_id = :b LIMIT 1")
+                : null;
+
             foreach ($ids as $sid) {
+                if ($branchOkStmt !== null) {
+                    $branchOkStmt->execute(['s' => $sid, 'b' => (int)$class['branch_id']]);
+                    if (!$branchOkStmt->fetch()) {
+                        $skipped[] = $nameOf($sid) . ' — not a student at your branch';
+                        continue;
+                    }
+                }
                 $dupStmt->execute(['s' => $sid, 'c' => $classId]);
                 if ($dupStmt->fetch()) {
                     $skipped[] = $nameOf($sid) . ' — already enrolled';
@@ -157,8 +173,9 @@ $enrolled = $enrolledStmt->fetchAll();
 $classBranchId = (int)$class['branch_id'];
 
 // By default only offer students who belong to this class's branch; the admin can
-// opt into the full cross-branch list with ?all_branches=1.
-$showAllBranches = isset($_GET['all_branches']);
+// opt into the full cross-branch list with ?all_branches=1. A branch admin never
+// can — that switch is exactly the cross-branch view they must not have.
+$showAllBranches = isset($_GET['all_branches']) && !is_branch_scoped();
 
 // Active students not currently enrolled in this class.
 $availSql = "
@@ -245,9 +262,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 Showing <?php echo $showAllBranches
                     ? 'students from <strong>all branches</strong>'
                     : 'students at <strong>' . e($class['branch_name']) . '</strong>'; ?>.
+                <?php if (!is_branch_scoped()): ?>
                 <a href="students.php?id=<?php echo $classId; ?><?php echo $showAllBranches ? '' : '&all_branches=1'; ?>">
                     <?php echo $showAllBranches ? 'Show only this branch' : 'Show students from all branches'; ?>
                 </a>
+                <?php endif; ?>
                 · Credits shown are each student's own balance at their own assigned level — the same everywhere, not tied to this class or branch.
             </p>
 

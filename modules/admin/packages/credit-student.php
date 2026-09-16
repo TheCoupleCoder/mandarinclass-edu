@@ -3,7 +3,7 @@ $pageTitle = 'Manage Student Credits';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_packages');
@@ -35,6 +35,10 @@ $student = $stmt->fetch();
 if (!$student) {
     redirect('modules/admin/packages/credits.php');
 }
+
+// Branch admin: only students based at their own branch. Credits themselves are
+// global, but who may look at and adjust them is not.
+require_student_branch_access($pdo, $studentId);
 
 $studentLevel = student_current_level($pdo, $studentId);
 

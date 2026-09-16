@@ -25,7 +25,7 @@
 require_once __DIR__ . '/../../../includes/auth.php';
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_students');
@@ -51,6 +51,12 @@ if (!$sub) {
     redirect('modules/admin/enrolments/index.php');
 }
 
+// Branch admin: only registrations addressed to their own branch. A submission
+// with no branch on it (the visitor did not pick one) stays with head office.
+if (is_branch_scoped()) {
+    require_branch_access((int)($sub['branch_id'] ?? 0));
+}
+
 $error = '';
 
 /* ------------------------------------------------------------- decisions -- */
@@ -62,6 +68,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     require_permission('create', 'module_students');
 
     $action = $_POST['action'] ?? '';
+
+    // Approving stamps a branch onto the new student — never another branch's.
+    if ($action === 'approve' && !can_access_branch((int)($_POST['branch_id'] ?? 0))) {
+        render_error_page('You may only approve registrations into your own branch.', 403);
+    }
 
     try {
         if ($action === 'approve') {
@@ -148,7 +159,7 @@ $proofs     = enrolment_proofs_for_submission($pdo, $submissionId);
 $status     = (string)$sub['status'];
 $inQueue    = enrolment_awaiting_review($status);
 $classes    = enrolment_selectable_classes($pdo);
-$branches   = $pdo->query("SELECT id, branch_name FROM branches WHERE status='ACTIVE' ORDER BY branch_name")->fetchAll();
+$branches   = selectable_branches($pdo); // branch admin: their own branch only
 $goalLabels = enrolment_goal_labels($sub['goals']);
 
 $formats     = enrolment_class_format_options();

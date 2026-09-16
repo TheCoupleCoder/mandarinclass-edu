@@ -36,6 +36,9 @@ $txStmt = $pdo->prepare("
 $txStmt->execute(['id' => $txId, 'billing_id' => $billingId]);
 $tx = $txStmt->fetch();
 
+// Branch admin: only invoices belonging to students at their own branch.
+require_payment_branch_access($pdo, $billingId);
+
 if (!$tx) {
     redirect('modules/admin/billing/view.php?id=' . $billingId);
 }

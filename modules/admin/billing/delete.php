@@ -56,6 +56,9 @@ if (!$billing) {
     redirect('modules/admin/billing/index.php');
 }
 
+// Branch admin: only invoices belonging to students at their own branch.
+require_payment_branch_access($pdo, $billingId);
+
 // Proof files to remove from disk — collected before the rows are deleted, but
 // only unlinked AFTER the DB transaction commits (so a rollback keeps its files).
 $proofStmt = $pdo->prepare("SELECT filename FROM payment_proofs WHERE student_class_payment_id = :id");

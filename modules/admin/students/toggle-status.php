@@ -4,7 +4,7 @@ require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_students');
@@ -34,6 +34,9 @@ $student = $stmt->fetch();
 if (!$student) {
     redirect('modules/admin/students/index.php');
 }
+
+// Branch admin: only students based at their own branch.
+require_student_branch_access($pdo, $id);
 
 $newStatus = $student['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
 

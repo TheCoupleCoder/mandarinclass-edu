@@ -3,7 +3,7 @@ $pageTitle = 'Generate Billing';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_billing');
@@ -22,7 +22,9 @@ $createdCount = 0;
 $skippedCount = 0;
 $lastClassId  = 0;
 
-$classes = $pdo->query("
+// Branch admin: only their own branch's classes can be billed.
+$classesParams = [];
+$classesStmt = $pdo->prepare("
     SELECT
         c.id,
         c.class_code,
@@ -35,9 +37,12 @@ $classes = $pdo->query("
     INNER JOIN branches b ON c.branch_id = b.id
     LEFT JOIN student_classes sc ON sc.class_id = c.id
     WHERE c.status = 'ACTIVE'
+    " . branch_scope_sql('c.branch_id', $classesParams) . "
     GROUP BY c.id, c.class_code, c.class_name, c.fee_type, c.fee_amount, b.branch_name
     ORDER BY b.branch_name, c.class_name
-")->fetchAll();
+");
+$classesStmt->execute($classesParams);
+$classes = $classesStmt->fetchAll();
 
 // Active class schedules → "Mon 18:00–19:00, Wed 18:00–19:00" per class, for the preview.
 $scheduleByClass = [];
@@ -102,6 +107,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
         if (!$class) {
             $error = 'Class not found.';
+        } elseif (!can_access_branch($class['branch_id'])) {
+            $error = 'That class belongs to another branch.';
         } else {
             $studentStmt = $pdo->prepare("
                 SELECT s.id AS student_id

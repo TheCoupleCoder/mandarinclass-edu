@@ -3,7 +3,7 @@ $pageTitle = 'Teacher Management';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_teachers');
@@ -30,6 +30,16 @@ $sql = "
 ";
 
 $params = [];
+
+// A branch admin sees only teachers assigned to their own branch. Joined
+// (rather than filtered in the WHERE) so it survives the optional search
+// clause below, which owns the WHERE keyword.
+if (is_branch_scoped()) {
+    $sql .= "
+        INNER JOIN teacher_branches atb ON atb.teacher_id = t.id AND atb.branch_id = :scope_branch
+    ";
+    $params['scope_branch'] = (int)current_branch_id();
+}
 
 if ($search !== '') {
     $searchParam = '%' . $search . '%';

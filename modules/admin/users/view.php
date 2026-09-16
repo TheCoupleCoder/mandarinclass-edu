@@ -3,7 +3,7 @@ $pageTitle = 'View User';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_users');
@@ -29,6 +29,9 @@ if (!$user) {
 if (current_user_role() === ROLE_ADMIN && $user['role'] === ROLE_SUPER_ADMIN) {
     redirect('modules/admin/users/index.php');
 }
+
+// Branch admin: only the teachers and students of their own branch.
+require_user_branch_access($pdo, $user);
 
 $avatarFile = get_user_avatar($pdo, (int)$user['id']);
 

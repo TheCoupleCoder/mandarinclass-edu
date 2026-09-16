@@ -4,7 +4,7 @@ require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_classes');
@@ -27,13 +27,15 @@ if ($id <= 0) {
 $db = new Database();
 $pdo = $db->connect();
 
-$stmt = $pdo->prepare("SELECT status FROM classes WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT status, branch_id FROM classes WHERE id = :id LIMIT 1");
 $stmt->execute(['id' => $id]);
 $class = $stmt->fetch();
 
 if (!$class) {
     redirect('modules/admin/classes/index.php');
 }
+
+require_branch_access($class['branch_id']);
 
 $newStatus = $class['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
 

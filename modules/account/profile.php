@@ -25,7 +25,11 @@ $studentOccTeachers = [];
 
 $currentUserId = (int)($_SESSION['user_id'] ?? 0);
 $currentRole   = current_user_role();
-$isAdmin       = in_array($currentRole, [ROLE_SUPER_ADMIN, ROLE_ADMIN], true);
+// Includes BRANCH_ADMIN: they reach this page from their own Users/Teachers/
+// Students lists, so they must be able to open a profile. WHICH profiles they
+// may open is a separate question, answered by require_user_branch_access()
+// once the target is resolved below.
+$isAdmin       = is_admin_role($currentRole);
 
 /* -------------------------------------------------------------------------
    Resolve whose profile we're viewing.
@@ -129,6 +133,15 @@ $user = $userStmt->fetch();
 
 if (!$user) {
     redirect($isSelf ? 'index.php' : 'modules/admin/dashboard.php');
+}
+
+// Branch admin: may open a teacher's or student's profile only at their own
+// branch. One check for all three entry params (?teacher_id / ?student_id /
+// ?user_id), placed here because it needs the target's role, which only the
+// row above carries. Viewing your own profile is always allowed — a branch
+// admin's own account belongs to no branch in this sense.
+if (!$isSelf) {
+    require_user_branch_access($pdo, $user);
 }
 
 $role = $user['role'];

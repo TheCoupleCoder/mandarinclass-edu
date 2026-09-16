@@ -3,7 +3,7 @@ $pageTitle = 'Online Class Detail';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_online_classes');
@@ -19,6 +19,18 @@ $classId = (int)($_GET['id'] ?? $_POST['class_id'] ?? 0);
 
 $error   = '';
 $success = '';
+
+// Branch admin: check the class's branch BEFORE the POST handler below, which
+// mutates the roster — the full class row is only loaded further down.
+if (is_branch_scoped()) {
+    $scopeStmt = $pdo->prepare("SELECT branch_id FROM classes WHERE id = :id LIMIT 1");
+    $scopeStmt->execute(['id' => $classId]);
+    $scopeBranchId = $scopeStmt->fetchColumn();
+    if ($scopeBranchId === false) {
+        redirect('modules/admin/online-classes/index.php');
+    }
+    require_branch_access((int)$scopeBranchId);
+}
 
 // Admin removes a student from this online class (unenrol + close period).
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'remove_booking') {
@@ -64,7 +76,7 @@ $classStmt = $pdo->prepare("
     LEFT JOIN users u     ON t.user_id = u.id
     LEFT JOIN class_sessions cs ON c.id = cs.class_id AND cs.status = 'ACTIVE'
     WHERE c.id = :id AND c.is_online = 1
-    GROUP BY c.id, b.branch_name, u.full_name, t.employee_code
+    GROUP BY c.id, c.branch_id, b.branch_name, u.full_name, t.employee_code
     LIMIT 1
 ");
 $classStmt->execute(['id' => $classId]);
@@ -73,6 +85,9 @@ $class = $classStmt->fetch();
 if (!$class) {
     redirect('modules/admin/online-classes/index.php');
 }
+
+// Branch admin: only online classes run by their own branch.
+require_branch_access($class['branch_id']);
 
 $rosterStmt = $pdo->prepare("
     SELECT

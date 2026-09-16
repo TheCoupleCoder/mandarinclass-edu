@@ -114,6 +114,18 @@ h3, h4, h5, h6 {
     color: var(--primary-light);
 }
 
+/* Branch a BRANCH_ADMIN is pinned to, under their role label. Kept visible at
+   all times so it is always obvious which branch's data is on screen. */
+.sidebar-branch-scope {
+    display: inline-block;
+    margin-top: 4px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .14);
+    color: #f5eee4;
+    letter-spacing: .6px;
+}
+
 .sidebar-menu {
     list-style: none;
     padding: 14px 10px;

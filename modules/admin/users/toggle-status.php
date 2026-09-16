@@ -4,7 +4,7 @@ require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_users');
@@ -31,13 +31,16 @@ if ((int)($_SESSION['user_id'] ?? 0) === $id) {
 $db = new Database();
 $pdo = $db->connect();
 
-$stmt = $pdo->prepare("SELECT status FROM users WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT id, status, role FROM users WHERE id = :id LIMIT 1");
 $stmt->execute(['id' => $id]);
 $user = $stmt->fetch();
 
 if (!$user) {
     redirect('modules/admin/users/index.php');
 }
+
+// Branch admin: only the teachers and students of their own branch.
+require_user_branch_access($pdo, $user);
 
 $newStatus = $user['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
 

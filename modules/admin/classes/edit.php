@@ -3,7 +3,7 @@ $pageTitle = 'Edit Class';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_classes');
@@ -27,6 +27,9 @@ if (!$class) {
     redirect('modules/admin/classes/index.php');
 }
 
+// Branch admin: may only edit a class at their own branch.
+require_branch_access($class['branch_id']);
+
 $sessionsStmt = $pdo->prepare("
     SELECT *
     FROM class_sessions
@@ -47,12 +50,9 @@ if (empty($classSessions)) {
 
 $error = '';
 
-$branches = $pdo->query("
-    SELECT id, branch_code, branch_name
-    FROM branches
-    WHERE status = 'ACTIVE'
-    ORDER BY branch_name
-")->fetchAll();
+// Branch admin gets a one-option picker — their own branch — so the class
+// can't be moved out of their scope.
+$branches = selectable_branches($pdo);
 
 $teachersList = active_teachers_with_branches($pdo);
 
@@ -80,6 +80,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($classCode === '' || $className === '' || $branchId <= 0) {
         $error = 'Please fill in class code, class name, and branch.';
+    } elseif (!can_access_branch($branchId)) {
+        // Posting another branch's id would move the class out of scope.
+        $error = 'You may only assign classes to your own branch.';
     } elseif (!is_valid_fee_type($feeType)) {
         $error = 'Invalid fee type.';
     } elseif ($feeAmount < 0) {

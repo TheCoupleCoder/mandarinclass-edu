@@ -29,13 +29,16 @@ if ((int)($_SESSION['user_id'] ?? 0) === $id) {
 $db  = new Database();
 $pdo = $db->connect();
 
-$userStmt = $pdo->prepare("SELECT id, full_name FROM users WHERE id = :id LIMIT 1");
+$userStmt = $pdo->prepare("SELECT id, full_name, role FROM users WHERE id = :id LIMIT 1");
 $userStmt->execute(['id' => $id]);
 $user = $userStmt->fetch();
 
 if (!$user) {
     redirect('modules/admin/users/index.php');
 }
+
+// Branch admin: only the teachers and students of their own branch.
+require_user_branch_access($pdo, $user);
 
 $hasTeacher = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :uid LIMIT 1");
 $hasTeacher->execute(['uid' => $id]);

@@ -3,7 +3,7 @@ $pageTitle = 'Payment Proofs';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_billing');
@@ -61,6 +61,9 @@ $sql = "
     WHERE 1 = 1
 ";
 $params = [];
+
+// Branch admin: payment proofs from their own branch's students only.
+$sql .= branch_scope_student_sql('pp.student_id', $params);
 
 if ($statusFilter !== '') {
     $sql .= " AND pp.status = :status ";

@@ -42,11 +42,7 @@ function level_fail(int $code, string $msg): void
     exit;
 }
 
-if (
-    current_user_role() !== ROLE_SUPER_ADMIN &&
-    current_user_role() !== ROLE_ADMIN &&
-    current_user_role() !== ROLE_TEACHER
-) {
+if (!is_admin_role() && current_user_role() !== ROLE_TEACHER) {
     level_fail(403, 'You do not have access to attendance.');
 }
 require_feature('module_attendance');
@@ -133,6 +129,17 @@ if ($isTeacher) {
             level_fail(403, 'You are not assigned to a branch this student attends.');
         }
     }
+}
+
+// Branch admin: a level is global to the student, so the gate is the student
+// themself — they must be based at this admin's branch. Covers both entry
+// points (the register, which also has a session, and the profile page, which
+// does not). JSON endpoint — report through level_fail(), not the HTML page.
+if ($classSessionId > 0 && !can_access_branch($branchId)) {
+    level_fail(403, 'That class belongs to another branch.');
+}
+if (!student_in_branch_scope($pdo, $studentId)) {
+    level_fail(403, 'That student is not based at your branch.');
 }
 
 $levelStmt = $pdo->prepare("

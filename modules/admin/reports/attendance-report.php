@@ -18,7 +18,7 @@ require_once __DIR__ . '/../../../includes/functions.php';
 require_once __DIR__ . '/../../../includes/report_export.php';
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_reports');
@@ -37,6 +37,13 @@ $startDate   = $_GET['start_date'] ?? date('Y-m-01');
 $endDate     = $_GET['end_date'] ?? date('Y-m-t');
 $status      = $_GET['status'] ?? '';
 $branchId    = $_GET['branch_id'] ?? '';
+
+// Branch admin: the branch filter is not theirs to widen — pin it to their own
+// branch whatever the query string says, and offer only that one option below.
+if (is_branch_scoped()) {
+    $branchId = (string)(int)current_branch_id();
+}
+
 $teacherId   = $_GET['teacher_id'] ?? '';
 $onlyFlagged = isset($_GET['only_flagged']) && $_GET['only_flagged'] === '1';
 $studentId   = $_GET['student_id'] ?? '';
@@ -57,30 +64,40 @@ if ($month !== '' && preg_match('/^\d{4}-\d{2}$/', $month)) {
     $month = '';
 }
 
-$branches = $pdo->query("
-    SELECT id, branch_name, branch_code
-    FROM branches
-    ORDER BY branch_name
-")->fetchAll();
+$branches = selectable_branches($pdo, false);
 
-$teacherOptions = $pdo->query("
+// Branch admin: teachers assigned to their own branch only.
+$teacherPickerParams = [];
+$teacherPickerSql = is_branch_scoped()
+    ? " AND t.id IN (SELECT teacher_id FROM teacher_branches WHERE 1 = 1"
+        . branch_scope_sql('branch_id', $teacherPickerParams) . ") "
+    : '';
+$teacherPickerStmt = $pdo->prepare("
     SELECT t.id, u.full_name
     FROM teachers t
     INNER JOIN users u ON t.user_id = u.id
     WHERE t.status = 'ACTIVE'
+    $teacherPickerSql
     ORDER BY u.full_name
-")->fetchAll();
+");
+$teacherPickerStmt->execute($teacherPickerParams);
+$teacherOptions = $teacherPickerStmt->fetchAll();
 
 // Only students who actually have attendance rows. A dropdown listing all 300+
 // students, most of whom would return an empty report, is slower to use than
 // no dropdown at all.
-$studentOptions = $pdo->query("
+$studentPickerParams = [];
+$studentPickerStmt = $pdo->prepare("
     SELECT DISTINCT s.id, s.student_code, u.full_name
     FROM attendance a
     INNER JOIN students s ON a.student_id = s.id
     INNER JOIN users    u ON s.user_id    = u.id
+    WHERE 1 = 1
+    " . branch_scope_student_sql('s.id', $studentPickerParams) . "
     ORDER BY u.full_name
-")->fetchAll();
+");
+$studentPickerStmt->execute($studentPickerParams);
+$studentOptions = $studentPickerStmt->fetchAll();
 
 $sql = "
     SELECT 
@@ -698,7 +715,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div>
                     <label>Branch</label>
                     <select name="branch_id" class="filter-input" onchange="this.form.submit()">
+                        <?php if (!is_branch_scoped()): ?>
                         <option value="">All Branches</option>
+                        <?php endif; ?>
                         <?php foreach ($branches as $branch): ?>
                             <option value="<?php echo e($branch['id']); ?>" <?php echo (string)$branchId === (string)$branch['id'] ? 'selected' : ''; ?>>
                                 <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)

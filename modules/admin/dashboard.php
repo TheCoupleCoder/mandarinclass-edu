@@ -3,7 +3,7 @@ $pageTitle = 'Admin Dashboard';
 
 require_once __DIR__ . '/../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 
@@ -23,40 +23,60 @@ $showStudents    = $isSuperAdmin || is_feature_enabled('module_students');
 $showAttendance  = $isSuperAdmin || is_feature_enabled('module_attendance');
 $showBilling     = $isSuperAdmin || is_feature_enabled('module_billing');
 
+// Every figure and list on this dashboard is branch-scoped for a branch admin:
+// the stat cards, today's and this week's boards, and recent payments. Head
+// office (SUPER_ADMIN / ADMIN) sees the whole school, exactly as before.
 $totalStudents = 0;
 if ($showStudents) {
-    $totalStudentsStmt = $pdo->query("
+    $p = [];
+    $st = $pdo->prepare("
         SELECT COUNT(*) AS total
-        FROM students
-        WHERE status = 'ACTIVE'
+        FROM students s
+        WHERE s.status = 'ACTIVE'
+        " . branch_scope_student_sql('s.id', $p) . "
     ");
-    $totalStudents = $totalStudentsStmt->fetch()['total'] ?? 0;
+    $st->execute($p);
+    $totalStudents = $st->fetch()['total'] ?? 0;
 }
 
-$totalTeachersStmt = $pdo->query("
+$p = [];
+$teacherScope = is_branch_scoped()
+    ? " AND t.id IN (SELECT teacher_id FROM teacher_branches WHERE 1 = 1"
+        . branch_scope_sql('branch_id', $p) . ") "
+    : '';
+$totalTeachersStmt = $pdo->prepare("
     SELECT COUNT(*) AS total
-    FROM teachers
-    WHERE status = 'ACTIVE'
+    FROM teachers t
+    WHERE t.status = 'ACTIVE'
+    $teacherScope
 ");
+$totalTeachersStmt->execute($p);
 $totalTeachers = $totalTeachersStmt->fetch()['total'] ?? 0;
 
-$activeClassesStmt = $pdo->query("
+$p = [];
+$activeClassesStmt = $pdo->prepare("
     SELECT COUNT(*) AS total
-    FROM classes
-    WHERE status = 'ACTIVE'
+    FROM classes c
+    WHERE c.status = 'ACTIVE'
+    " . branch_scope_sql('c.branch_id', $p) . "
 ");
+$activeClassesStmt->execute($p);
 $activeClasses = $activeClassesStmt->fetch()['total'] ?? 0;
 
 $unpaidBilling = 0;
 if ($showBilling) {
-    $unpaidBillingStmt = $pdo->query("
+    $p = [];
+    $st = $pdo->prepare("
         SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS total
-        FROM student_class_payments
-        WHERE payment_status IN ('UNPAID', 'PARTIAL')
+        FROM student_class_payments scp
+        WHERE scp.payment_status IN ('UNPAID', 'PARTIAL')
+        " . branch_scope_student_sql('scp.student_id', $p) . "
     ");
-    $unpaidBilling = $unpaidBillingStmt->fetch()['total'] ?? 0;
+    $st->execute($p);
+    $unpaidBilling = $st->fetch()['total'] ?? 0;
 }
 
+$todayParams = [];
 $todaySessionsStmt = $pdo->prepare("
     SELECT
         cs.id AS class_session_id,
@@ -76,12 +96,11 @@ $todaySessionsStmt = $pdo->prepare("
     WHERE cs.day_of_week = :today_day
       AND cs.status = 'ACTIVE'
       AND c.status = 'ACTIVE'
+      " . branch_scope_sql('c.branch_id', $todayParams) . "
     ORDER BY cs.start_time ASC
     LIMIT 8
 ");
-$todaySessionsStmt->execute([
-    'today_day' => $todayDay
-]);
+$todaySessionsStmt->execute(['today_day' => $todayDay] + $todayParams);
 $todaySessions = $todaySessionsStmt->fetchAll();
 
 // Per-date "actually coming" counts (roster adjusted by that date's booking
@@ -111,7 +130,8 @@ $assignableTeachers = $showAttendance ? active_teachers_with_branches($pdo) : []
 // All active class sessions scheduled this week, grouped by weekday.
 $weekDays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
 
-$weekSessionsStmt = $pdo->query("
+$weekParams = [];
+$weekSessionsStmt = $pdo->prepare("
     SELECT
         cs.id AS class_session_id,
         cs.day_of_week,
@@ -131,8 +151,10 @@ $weekSessionsStmt = $pdo->query("
     LEFT JOIN users u ON t.user_id = u.id
     WHERE cs.status = 'ACTIVE'
       AND c.status = 'ACTIVE'
+      " . branch_scope_sql('c.branch_id', $weekParams) . "
     ORDER BY cs.start_time ASC
 ");
+$weekSessionsStmt->execute($weekParams);
 $weekRows = $weekSessionsStmt->fetchAll();
 
 // Each row's real calendar date within the current week, then batched
@@ -193,7 +215,8 @@ if ($showBilling) {
     // silently drop every package sale, one-time fee, and deposit
     // charge/return, since those transactions have class_id = NULL. Same bug
     // class as the transaction report.
-    $recentPaymentsStmt = $pdo->query("
+    $recentParams = [];
+    $recentPaymentsStmt = $pdo->prepare("
         SELECT
             pt.payment_date,
             pt.amount,
@@ -209,9 +232,12 @@ if ($showBilling) {
         INNER JOIN students s ON scp.student_id = s.id
         INNER JOIN users u ON s.user_id = u.id
         " . billing_item_joins() . "
+        WHERE 1 = 1
+        " . branch_scope_student_sql('scp.student_id', $recentParams) . "
         ORDER BY pt.payment_date DESC, pt.id DESC
         LIMIT 8
     ");
+    $recentPaymentsStmt->execute($recentParams);
     $recentPayments = $recentPaymentsStmt->fetchAll();
 }
 

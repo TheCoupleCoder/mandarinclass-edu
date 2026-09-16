@@ -21,7 +21,7 @@ $pageTitle = 'Registrations';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_students');
@@ -52,8 +52,16 @@ if (!isset($tabs[$tab])) {
     $tab = 'REVIEW';
 }
 
+// Branch admin: the queue, the tab counts and every row below cover only
+// registrations for their own branch.
+$countParams = [];
+$countSql = "SELECT status, COUNT(*) AS cnt FROM enrolment_submissions WHERE 1 = 1"
+    . branch_scope_sql('branch_id', $countParams) . " GROUP BY status";
+$countStmt = $pdo->prepare($countSql);
+$countStmt->execute($countParams);
+
 $counts = array_fill_keys(array_keys($tabs), 0);
-foreach ($pdo->query("SELECT status, COUNT(*) AS cnt FROM enrolment_submissions GROUP BY status")->fetchAll() as $row) {
+foreach ($countStmt->fetchAll() as $row) {
     $status = (string)$row['status'];
     $cnt    = (int)$row['cnt'];
     $counts['ALL'] += $cnt;
@@ -67,14 +75,15 @@ foreach ($pdo->query("SELECT status, COUNT(*) AS cnt FROM enrolment_submissions 
 
 /* ------------------------------------------------------------------ rows -- */
 
-$where  = '';
+$where  = 'WHERE 1 = 1';
 $params = [];
 if ($tab === 'REVIEW') {
-    $where = "WHERE es.status IN ('AMEND','PAID')";
+    $where .= " AND es.status IN ('AMEND','PAID')";
 } elseif ($tab !== 'ALL') {
-    $where = "WHERE es.status = :status";
+    $where .= " AND es.status = :status";
     $params['status'] = $tab;
 }
+$where .= branch_scope_sql('es.branch_id', $params);
 
 $stmt = $pdo->prepare("
     SELECT es.id, es.reference_code, es.status, es.full_name, es.email, es.mobile_number,

@@ -3,7 +3,7 @@ $pageTitle = 'Student Credits';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_packages');
@@ -34,6 +34,16 @@ $sql = "
     LEFT JOIN credit_ledger cl ON cl.student_id = s.id
 ";
 $params = [];
+
+// Branch admin: credit balances for their own branch's students only. Joined
+// (not filtered in the WHERE) because the search clause below owns the WHERE.
+if (is_branch_scoped()) {
+    $sql .= "
+        INNER JOIN student_branches csb ON csb.student_id = s.id AND csb.branch_id = :scope_branch
+    ";
+    $params['scope_branch'] = (int)current_branch_id();
+}
+
 if ($search !== '') {
     $sql .= "
         WHERE u.full_name LIKE :s1

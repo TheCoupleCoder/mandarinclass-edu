@@ -27,12 +27,23 @@ if ($attendanceId <= 0 || $classSessionId <= 0) {
 $db  = new Database();
 $pdo = $db->connect();
 
-$stmt = $pdo->prepare("SELECT id FROM attendance WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("
+    SELECT a.id, c.branch_id
+    FROM attendance a
+    INNER JOIN class_sessions cs ON a.class_session_id = cs.id
+    INNER JOIN classes c         ON cs.class_id        = c.id
+    WHERE a.id = :id
+    LIMIT 1
+");
 $stmt->execute(['id' => $attendanceId]);
+$record = $stmt->fetch();
 
-if (!$stmt->fetch()) {
+if (!$record) {
     redirect('modules/admin/attendance/index.php');
 }
+
+// Branch admin: this mark belongs to a class at another branch.
+require_branch_access($record['branch_id']);
 
 $pdo->prepare("DELETE FROM attendance WHERE id = :id")->execute(['id' => $attendanceId]);
 

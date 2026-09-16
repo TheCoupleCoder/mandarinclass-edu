@@ -25,7 +25,7 @@ require_once __DIR__ . '/../../../includes/functions.php';
 require_once __DIR__ . '/../../../includes/report_export.php';
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_reports');
@@ -49,6 +49,13 @@ $startDate = trim($_GET['start_date'] ?? '');
 $endDate   = trim($_GET['end_date'] ?? '');
 $status    = $_GET['status'] ?? 'HELD';
 $branchId  = $_GET['branch_id'] ?? '';
+
+// Branch admin: the branch filter is not theirs to widen — pin it to their own
+// branch whatever the query string says, and offer only that one option below.
+if (is_branch_scoped()) {
+    $branchId = (string)(int)current_branch_id();
+}
+
 $studentId = $_GET['student_id'] ?? '';
 $aging     = $_GET['aging'] ?? '';
 
@@ -102,21 +109,22 @@ if (!isset($agingBands[$aging])) {
     $aging = '';
 }
 
-$branches = $pdo->query("
-    SELECT id, branch_name, branch_code
-    FROM branches
-    ORDER BY branch_name
-")->fetchAll();
+$branches = selectable_branches($pdo, false);
 
 // Only students who actually have a deposit on record — a picker listing every
 // student in the school would be mostly dead options on this page.
-$students = $pdo->query("
+$studentPickerParams = [];
+$studentPickerStmt = $pdo->prepare("
     SELECT DISTINCT s.id, s.student_code, u.full_name
     FROM student_deposits sd
     INNER JOIN students s ON sd.student_id = s.id
     INNER JOIN users    u ON s.user_id     = u.id
+    WHERE 1 = 1
+    " . branch_scope_student_sql('sd.student_id', $studentPickerParams) . "
     ORDER BY u.full_name
-")->fetchAll();
+");
+$studentPickerStmt->execute($studentPickerParams);
+$students = $studentPickerStmt->fetchAll();
 
 /* ------------------------------------------------- summary (all-time) ---- */
 
@@ -540,7 +548,9 @@ function dep_rm(float $v): string
                 <div>
                     <label>Branch</label>
                     <select name="branch_id" class="filter-input" onchange="this.form.submit()">
+                        <?php if (!is_branch_scoped()): ?>
                         <option value="">All Branches</option>
+                        <?php endif; ?>
                         <?php foreach ($branches as $branch): ?>
                             <option value="<?php echo e($branch['id']); ?>" <?php echo (string)$branchId === (string)$branch['id'] ? 'selected' : ''; ?>>
                                 <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)

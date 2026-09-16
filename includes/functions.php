@@ -71,6 +71,7 @@ function dashboard_path_by_role(string $role): string
     switch ($role) {
         case ROLE_SUPER_ADMIN:
         case ROLE_ADMIN:
+        case ROLE_BRANCH_ADMIN:
             return 'modules/admin/dashboard.php';
 
         case ROLE_TEACHER:
@@ -486,7 +487,7 @@ function permission_modules(): array
 /** Roles the matrix can be edited for. SUPER_ADMIN is intentionally excluded. */
 function permission_roles(): array
 {
-    return [ROLE_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
+    return [ROLE_ADMIN, ROLE_BRANCH_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
 }
 
 /**
@@ -499,11 +500,33 @@ function available_user_roles(?string $currentRole = null): array
 {
     $isSuper = current_user_role() === ROLE_SUPER_ADMIN;
 
+    // A branch admin may only ever create the two roles that belong to a
+    // branch. Letting one mint ADMIN or BRANCH_ADMIN accounts would be a
+    // privilege escalation straight out of their own branch.
+    if (current_user_role() === ROLE_BRANCH_ADMIN) {
+        $roles = [];
+        if (is_feature_enabled('module_teachers')) {
+            $roles[] = ROLE_TEACHER;
+        }
+        if (is_feature_enabled('module_students')) {
+            $roles[] = ROLE_STUDENT;
+        }
+        // Editing must never silently drop the user's existing role — but a
+        // branch admin still cannot promote anyone into the admin tier, so
+        // only branch-level roles are carried over.
+        if ($currentRole !== null && in_array($currentRole, [ROLE_TEACHER, ROLE_STUDENT], true)
+            && !in_array($currentRole, $roles, true)) {
+            $roles[] = $currentRole;
+        }
+        return $roles;
+    }
+
     $roles = [];
     if ($isSuper) {
         $roles[] = ROLE_SUPER_ADMIN;
     }
     $roles[] = ROLE_ADMIN; // the admin portal is the core — always available
+    $roles[] = ROLE_BRANCH_ADMIN;
     if ($isSuper || is_feature_enabled('module_teachers')) {
         $roles[] = ROLE_TEACHER;
     }
@@ -528,6 +551,7 @@ function role_label(string $role): string
     $map = [
         ROLE_SUPER_ADMIN => 'Super Admin',
         ROLE_ADMIN       => 'Admin',
+        ROLE_BRANCH_ADMIN => 'Branch Admin',
         ROLE_TEACHER     => 'Teacher',
         ROLE_STUDENT     => 'Student',
         ROLE_PARENT      => 'Parent',
@@ -594,6 +618,23 @@ function default_role_permission(string $role, string $moduleKey): array
         $bits = $moduleKey === 'module_backup'
             ? $none
             : ['view' => true, 'create' => true, 'edit' => true, 'delete' => true];
+    } elseif ($role === ROLE_BRANCH_ADMIN) {
+        // Full admin powers, but only ever over their own branch (enforced
+        // separately by current_branch_id() / require_branch_access(), which
+        // the matrix knows nothing about). The exceptions:
+        //   • module_branches — read-only: they may look at their own branch's
+        //     details but never create, rename or deactivate a branch;
+        //   • module_packages — read-only: packages, levels, programmes, fees
+        //     and credits are GLOBAL, so an edit at one branch changes every
+        //     branch. They can read prices and credit balances, not set them;
+        //   • module_audit / module_backup — head-office tools, no access.
+        if ($moduleKey === 'module_branches' || $moduleKey === 'module_packages') {
+            $bits = ['view' => true, 'create' => false, 'edit' => false, 'delete' => false];
+        } elseif ($moduleKey === 'module_audit' || $moduleKey === 'module_backup') {
+            $bits = $none;
+        } else {
+            $bits = ['view' => true, 'create' => true, 'edit' => true, 'delete' => true];
+        }
     } elseif ($role === ROLE_TEACHER) {
         if ($moduleKey === 'module_classes') {
             $bits = ['view' => true, 'create' => true, 'edit' => true, 'delete' => true];
@@ -882,6 +923,481 @@ function require_permission(string $action, string $moduleKey): void
 
     if (!is_feature_enabled($moduleKey) || !role_can($action, $moduleKey)) {
         redirect(dashboard_path_by_role(current_user_role() ?? ''));
+    }
+}
+
+/* =========================
+   Branch scoping (BRANCH_ADMIN)
+   A second, orthogonal axis to the permission matrix. The matrix answers
+   "may this role do X?"; this answers "to WHICH branch's records?".
+   SUPER_ADMIN / ADMIN are unscoped (see everything). BRANCH_ADMIN is pinned to
+   the single branch in users.branch_id and must never see or touch another.
+
+   Two call sites per page, both required:
+     • lists   — branch_scope_sql('c.branch_id', $params) appended to the WHERE;
+     • records — require_branch_access($row['branch_id']) before showing or
+                 mutating one, so a guessed ?id= can't cross the boundary.
+   Fails closed: a BRANCH_ADMIN with no branch assigned matches nothing.
+========================= */
+
+/** True for every role that lands in the admin portal (/modules/admin). */
+function is_admin_role(?string $role = null): bool
+{
+    $role = $role ?? current_user_role() ?? '';
+    return in_array($role, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_BRANCH_ADMIN], true);
+}
+
+/** True when the current user's view of the data is limited to one branch. */
+function is_branch_scoped(): bool
+{
+    return current_user_role() === ROLE_BRANCH_ADMIN;
+}
+
+/**
+ * The branch the current user is pinned to, or null when unscoped
+ * (SUPER_ADMIN / ADMIN / any non-admin role). Read from the database rather
+ * than the session so a branch reassignment takes effect immediately instead
+ * of waiting for the user to log out; memoised for the request.
+ *
+ * Returns null for a BRANCH_ADMIN whose branch_id is unset — callers must treat
+ * that as "no access", never as "all access". is_branch_scoped() is the check
+ * that distinguishes the two.
+ */
+function current_branch_id(): ?int
+{
+    static $loaded = false;
+    static $branchId = null;
+
+    if (!is_branch_scoped()) {
+        return null;
+    }
+    if ($loaded) {
+        return $branchId;
+    }
+    $loaded = true;
+
+    try {
+        $pdo  = (new Database())->connect();
+        $stmt = $pdo->prepare("SELECT branch_id FROM users WHERE id = :id LIMIT 1");
+        $stmt->execute(['id' => (int)($_SESSION['user_id'] ?? 0)]);
+        $value = $stmt->fetchColumn();
+        $branchId = ($value === false || $value === null) ? null : (int)$value;
+    } catch (Exception $e) {
+        // Column or row missing — fail closed rather than leaking every branch.
+        $branchId = null;
+    }
+
+    return $branchId;
+}
+
+/** Display name of the branch the current user is pinned to, or null. */
+function current_branch_name(): ?string
+{
+    static $loaded = false;
+    static $name = null;
+
+    if ($loaded) {
+        return $name;
+    }
+    $loaded = true;
+
+    $branchId = current_branch_id();
+    if ($branchId === null) {
+        return null;
+    }
+
+    try {
+        $pdo  = (new Database())->connect();
+        $stmt = $pdo->prepare("SELECT branch_name FROM branches WHERE id = :id LIMIT 1");
+        $stmt->execute(['id' => $branchId]);
+        $value = $stmt->fetchColumn();
+        $name = $value === false ? null : (string)$value;
+    } catch (Exception $e) {
+        $name = null;
+    }
+
+    return $name;
+}
+
+/** The branch ids the current user may see. null = unrestricted; [] = nothing. */
+function allowed_branch_ids(): ?array
+{
+    if (!is_branch_scoped()) {
+        return null;
+    }
+    $id = current_branch_id();
+    return $id === null ? [] : [$id];
+}
+
+/**
+ * SQL fragment restricting $column to the current user's branch, for appending
+ * to an existing WHERE (it always starts with " AND "). Returns '' when the
+ * user is unscoped, so unscoped queries are byte-for-byte what they were.
+ * Binds through $params by reference under a unique placeholder name.
+ *
+ *   $sql .= " WHERE c.status = 'ACTIVE'" . branch_scope_sql('c.branch_id', $params);
+ */
+function branch_scope_sql(string $column, array &$params, string $placeholder = 'scope_branch'): string
+{
+    if (!is_branch_scoped()) {
+        return '';
+    }
+
+    $branchId = current_branch_id();
+    if ($branchId === null) {
+        return ' AND 1 = 0 '; // assigned to no branch → sees nothing
+    }
+
+    $params[$placeholder] = $branchId;
+    return ' AND ' . $column . ' = :' . $placeholder . ' ';
+}
+
+/**
+ * SQL fragment (always starting with " AND ") restricting a query to students
+ * based at the current user's branch. $studentIdCol is the students.id column
+ * as the query names it. Returns '' when the current user is unscoped.
+ *
+ * Use this — not branch_scope_sql() on a class's branch — wherever the record
+ * hangs off a student rather than a class. Billing is the main case: packages
+ * and credits are global, so a package invoice has no class and therefore no
+ * branch of its own; the student it belongs to is what places it at a branch.
+ */
+function branch_scope_student_sql(string $studentIdCol, array &$params, string $placeholder = 'scope_branch'): string
+{
+    if (!is_branch_scoped()) {
+        return '';
+    }
+
+    $branchId = current_branch_id();
+    if ($branchId === null) {
+        return ' AND 1 = 0 ';
+    }
+
+    $params[$placeholder] = $branchId;
+
+    return " AND {$studentIdCol} IN (
+                SELECT student_id FROM student_branches WHERE branch_id = :{$placeholder}
+            ) ";
+}
+
+/** True if the current user may act on a record belonging to $branchId. */
+function can_access_branch($branchId): bool
+{
+    if (!is_branch_scoped()) {
+        return true;
+    }
+    $mine = current_branch_id();
+    return $mine !== null && (int)$branchId === $mine;
+}
+
+/**
+ * Page/endpoint guard: stops the request unless the record's branch is the
+ * current user's. Call immediately after loading the record, before rendering
+ * or mutating it. Never returns when access is denied.
+ */
+function require_branch_access($branchId): void
+{
+    if (can_access_branch($branchId)) {
+        return;
+    }
+
+    audit_log(
+        'BRANCH_SCOPE_DENIED',
+        'SECURITY',
+        'Branch admin attempted to access a record at branch ' . (string)(int)$branchId
+    );
+    render_error_page('That record belongs to another branch.', 403);
+}
+
+/**
+ * True if $studentId is based at a branch the current user may act on.
+ * Always true when unscoped. Students may attend several branches, so this is
+ * an "any overlap" test — the same shape as the teacher check already used to
+ * decide who may open a student's profile.
+ */
+function student_in_branch_scope(PDO $pdo, int $studentId): bool
+{
+    if (!is_branch_scoped()) {
+        return true;
+    }
+    $branchId = current_branch_id();
+    if ($branchId === null) {
+        return false;
+    }
+
+    $stmt = $pdo->prepare("
+        SELECT 1 FROM student_branches
+        WHERE student_id = :s AND branch_id = :b LIMIT 1
+    ");
+    $stmt->execute(['s' => $studentId, 'b' => $branchId]);
+    return (bool)$stmt->fetchColumn();
+}
+
+/** True if $teacherId is assigned to a branch the current user may act on. */
+function teacher_in_branch_scope(PDO $pdo, int $teacherId): bool
+{
+    if (!is_branch_scoped()) {
+        return true;
+    }
+    $branchId = current_branch_id();
+    if ($branchId === null) {
+        return false;
+    }
+
+    $stmt = $pdo->prepare("
+        SELECT 1 FROM teacher_branches
+        WHERE teacher_id = :t AND branch_id = :b LIMIT 1
+    ");
+    $stmt->execute(['t' => $teacherId, 'b' => $branchId]);
+    return (bool)$stmt->fetchColumn();
+}
+
+/**
+ * True if the current user may manage the user account $user (an array with at
+ * least `id` and `role`).
+ *
+ * For a branch admin the answer is yes only for the two branch-level roles —
+ * a teacher assigned to their branch, or a student based at it. Every admin-tier
+ * account (SUPER_ADMIN, ADMIN, another BRANCH_ADMIN) and every PARENT is out of
+ * reach: those accounts have no branch of their own, and being able to edit one
+ * would be a way out of the branch entirely.
+ */
+function user_in_branch_scope(PDO $pdo, array $user): bool
+{
+    if (!is_branch_scoped()) {
+        return true;
+    }
+
+    $branchId = current_branch_id();
+    if ($branchId === null) {
+        return false;
+    }
+
+    $userId = (int)($user['id'] ?? 0);
+    $role   = (string)($user['role'] ?? '');
+
+    if ($role === ROLE_TEACHER) {
+        $stmt = $pdo->prepare("
+            SELECT 1
+            FROM teachers t
+            INNER JOIN teacher_branches tb ON tb.teacher_id = t.id
+            WHERE t.user_id = :uid AND tb.branch_id = :b
+            LIMIT 1
+        ");
+        $stmt->execute(['uid' => $userId, 'b' => $branchId]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    if ($role === ROLE_STUDENT) {
+        $stmt = $pdo->prepare("
+            SELECT 1
+            FROM students s
+            INNER JOIN student_branches sb ON sb.student_id = s.id
+            WHERE s.user_id = :uid AND sb.branch_id = :b
+            LIMIT 1
+        ");
+        $stmt->execute(['uid' => $userId, 'b' => $branchId]);
+        return (bool)$stmt->fetchColumn();
+    }
+
+    return false;
+}
+
+/** Page/endpoint guard: stops the request unless $user is in the user's branch. */
+function require_user_branch_access(PDO $pdo, array $user): void
+{
+    if (user_in_branch_scope($pdo, $user)) {
+        return;
+    }
+
+    audit_log(
+        'BRANCH_SCOPE_DENIED',
+        'SECURITY',
+        'Branch admin attempted to access user ID ' . (int)($user['id'] ?? 0) . ' outside their branch'
+    );
+    render_error_page('That account does not belong to your branch.', 403);
+}
+
+/**
+ * SQL fragment (always starting with " AND ") restricting a `users` query to
+ * the accounts a branch admin may manage — see user_in_branch_scope() for the
+ * rule. $userIdCol is the users.id column as the query names it. Returns ''
+ * when the current user is unscoped.
+ */
+function branch_scope_users_sql(string $userIdCol, array &$params): string
+{
+    if (!is_branch_scoped()) {
+        return '';
+    }
+
+    $branchId = current_branch_id();
+    if ($branchId === null) {
+        return ' AND 1 = 0 ';
+    }
+
+    // Two distinct placeholders on purpose: with PDO::ATTR_EMULATE_PREPARES=false
+    // a named placeholder cannot appear twice in one statement (throws HY093).
+    $params['scope_branch_t'] = $branchId;
+    $params['scope_branch_s'] = $branchId;
+
+    return "
+        AND (
+            ({$userIdCol} IN (
+                SELECT t.user_id FROM teachers t
+                INNER JOIN teacher_branches tb ON tb.teacher_id = t.id
+                WHERE tb.branch_id = :scope_branch_t
+            ))
+            OR ({$userIdCol} IN (
+                SELECT s.user_id FROM students s
+                INNER JOIN student_branches sb ON sb.student_id = s.id
+                WHERE sb.branch_id = :scope_branch_s
+            ))
+        )
+    ";
+}
+
+/**
+ * ACTIVE students for an admin's student picker, narrowed to the current
+ * user's branch. One place for the query so every picker (first invoice, sell
+ * package, bill packages) scopes the same way.
+ */
+function picker_students(PDO $pdo): array
+{
+    $params = [];
+    $stmt = $pdo->prepare("
+        SELECT s.id, s.student_code, u.full_name
+        FROM students s
+        INNER JOIN users u ON s.user_id = u.id
+        WHERE s.status = 'ACTIVE'
+        " . branch_scope_student_sql('s.id', $params) . "
+        ORDER BY u.full_name
+    ");
+    $stmt->execute($params);
+    return $stmt->fetchAll();
+}
+
+/** Page/endpoint guard: stops the request unless $studentId is at the user's branch. */
+function require_student_branch_access(PDO $pdo, int $studentId): void
+{
+    if (student_in_branch_scope($pdo, $studentId)) {
+        return;
+    }
+
+    audit_log(
+        'BRANCH_SCOPE_DENIED',
+        'SECURITY',
+        'Branch admin attempted to access student ID ' . $studentId . ' from another branch'
+    );
+    render_error_page('That student is not based at your branch.', 403);
+}
+
+/**
+ * Page/endpoint guard for one invoice line: stops the request unless the
+ * student it belongs to is at the current user's branch. Scoped on the student
+ * because a package invoice has no class, and so no branch, of its own.
+ */
+function require_payment_branch_access(PDO $pdo, int $paymentId): void
+{
+    if (!is_branch_scoped()) {
+        return;
+    }
+
+    $stmt = $pdo->prepare("SELECT student_id FROM student_class_payments WHERE id = :id LIMIT 1");
+    $stmt->execute(['id' => $paymentId]);
+    $studentId = $stmt->fetchColumn();
+
+    if ($studentId === false) {
+        render_error_page('That invoice no longer exists.', 404);
+    }
+
+    require_student_branch_access($pdo, (int)$studentId);
+}
+
+/** Page/endpoint guard: stops the request unless $teacherId teaches at the user's branch. */
+function require_teacher_branch_access(PDO $pdo, int $teacherId): void
+{
+    if (teacher_in_branch_scope($pdo, $teacherId)) {
+        return;
+    }
+
+    audit_log(
+        'BRANCH_SCOPE_DENIED',
+        'SECURITY',
+        'Branch admin attempted to access teacher ID ' . $teacherId . ' from another branch'
+    );
+    render_error_page('That teacher is not assigned to your branch.', 403);
+}
+
+/**
+ * Branches the current user may pick from, for every branch <select> in the
+ * admin portal. A branch admin gets exactly one option — their own — so the
+ * dropdown can neither read nor write another branch.
+ */
+function selectable_branches(PDO $pdo, bool $activeOnly = true): array
+{
+    $sql = "SELECT id, branch_code, branch_name FROM branches";
+    $where = [];
+    $params = [];
+
+    if ($activeOnly) {
+        $where[] = "status = 'ACTIVE'";
+    }
+    if (is_branch_scoped()) {
+        $branchId = current_branch_id();
+        if ($branchId === null) {
+            return [];
+        }
+        $where[] = "id = :scope_branch";
+        $params['scope_branch'] = $branchId;
+    }
+    if ($where) {
+        $sql .= ' WHERE ' . implode(' AND ', $where);
+    }
+    $sql .= ' ORDER BY branch_name ASC';
+
+    $stmt = $pdo->prepare($sql);
+    $stmt->execute($params);
+    return $stmt->fetchAll();
+}
+
+/**
+ * Adds users.branch_id — the single branch a BRANCH_ADMIN is pinned to. NULL
+ * for every other role (they are either unscoped or scoped through
+ * student_branches / teacher_branches instead). Idempotent.
+ */
+function ensure_user_branch_column(PDO $pdo): void
+{
+    // `users.role` is an ENUM — BRANCH_ADMIN has to be part of the type before
+    // any account can hold it, or the INSERT is rejected. Guarded on the live
+    // definition so this runs once and is a no-op thereafter.
+    $roleType = (string)$pdo->query("
+        SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'role'
+    ")->fetchColumn();
+
+    if ($roleType !== '' && strpos($roleType, 'BRANCH_ADMIN') === false) {
+        $pdo->exec("
+            ALTER TABLE users MODIFY COLUMN role
+            ENUM('SUPER_ADMIN','ADMIN','BRANCH_ADMIN','TEACHER','STUDENT','PARENT') NOT NULL
+        ");
+    }
+
+    $exists = (int)$pdo->query("
+        SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'branch_id'
+    ")->fetchColumn();
+
+    if ($exists === 0) {
+        $pdo->exec("ALTER TABLE users ADD COLUMN branch_id INT NULL DEFAULT NULL AFTER role");
+    }
+
+    $idx = (int)$pdo->query("
+        SELECT COUNT(*) FROM INFORMATION_SCHEMA.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'idx_users_branch'
+    ")->fetchColumn();
+
+    if ($idx === 0) {
+        $pdo->exec("ALTER TABLE users ADD INDEX idx_users_branch (branch_id)");
     }
 }
 
@@ -2773,7 +3289,15 @@ function get_session_teachers_for_range(PDO $pdo, array $sessionIds, string $sta
  */
 function active_teachers_with_branches(PDO $pdo): array
 {
-    $stmt = $pdo->query("
+    // Branch admin: only teachers assigned to their own branch are offerable —
+    // the branch picked in the same form can only ever be theirs anyway.
+    $params = [];
+    $scope = is_branch_scoped()
+        ? " AND t.id IN (SELECT teacher_id FROM teacher_branches WHERE 1 = 1"
+            . branch_scope_sql('branch_id', $params) . ") "
+        : '';
+
+    $stmt = $pdo->prepare("
         SELECT t.id, u.full_name,
                GROUP_CONCAT(DISTINCT b.branch_name SEPARATOR ', ') AS branches,
                GROUP_CONCAT(DISTINCT tb.branch_id SEPARATOR ',') AS branch_ids
@@ -2782,9 +3306,11 @@ function active_teachers_with_branches(PDO $pdo): array
         LEFT  JOIN teacher_branches tb ON t.id = tb.teacher_id
         LEFT  JOIN branches b ON tb.branch_id = b.id
         WHERE t.status = 'ACTIVE'
+        {$scope}
         GROUP BY t.id, u.full_name
         ORDER BY u.full_name
     ");
+    $stmt->execute($params);
     return $stmt->fetchAll();
 }
 

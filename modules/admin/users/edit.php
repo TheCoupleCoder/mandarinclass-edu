@@ -3,7 +3,7 @@ $pageTitle = 'Edit User';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_users');
@@ -15,6 +15,7 @@ $db = new Database();
 $pdo = $db->connect();
 
 ensure_user_address_columns($pdo); // city / state address columns
+ensure_user_branch_column($pdo);   // users.branch_id — the branch a BRANCH_ADMIN manages
 
 $id = (int)($_GET['id'] ?? 0);
 
@@ -26,10 +27,21 @@ if (!$user) {
     redirect('modules/admin/users/index.php');
 }
 
+// Branch admin: only the teachers and students of their own branch — never an
+// admin-tier account, and never someone from another branch.
+require_user_branch_access($pdo, $user);
+
 // The role profile (student/teacher) shown is based on the account's current role.
 $role      = $user['role'];
 $isStudent = ($role === ROLE_STUDENT);
 $isTeacher = ($role === ROLE_TEACHER);
+// A branch admin account is pinned to exactly one branch, on the account row
+// itself, rather than through student_branches / teacher_branches. The picker
+// also shows when the form is being submitted as a promotion INTO the role, so
+// the branch can be chosen in the same save rather than a second one.
+$isBranchAdmin = ($role === ROLE_BRANCH_ADMIN)
+    || (($_POST['role'] ?? '') === ROLE_BRANCH_ADMIN);
+$adminBranches = $isBranchAdmin ? selectable_branches($pdo) : [];
 
 $branches          = [];
 $student           = null;
@@ -78,8 +90,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $allowedRoles = available_user_roles($user['role']);
     $branchIds    = $_POST['branch_ids'] ?? [];
 
+    // A branch admin sees only their own branch in the picker, so accepting
+    // what they post would silently strip this person's other branches. Keep
+    // the assignment exactly as it is — reassignment is a head-office decision.
+    if (is_branch_scoped()) {
+        $branchIds = $assignedBranchIds;
+    }
+
+    // Which branch a BRANCH_ADMIN manages. Kept as-is unless the form actually
+    // offered the picker (i.e. the account is a branch admin).
+    $adminBranchId = (($_POST['role'] ?? '') === ROLE_BRANCH_ADMIN)
+        ? ((int)($_POST['admin_branch_id'] ?? $user['branch_id'] ?? 0) ?: null)
+        : null;
+
     if (!in_array($_POST['role'] ?? '', $allowedRoles, true)) {
         $error = 'Invalid role selected.';
+    } elseif (($_POST['role'] ?? '') === ROLE_BRANCH_ADMIN && $adminBranchId === null) {
+        $error = 'Please choose the branch this Branch Admin manages.';
     } elseif ($hasStudent && strtoupper(trim($_POST['student_code'] ?? '')) === '') {
         $error = 'Student code is required.';
     } elseif ($hasTeacher && strtoupper(trim($_POST['employee_code'] ?? '')) === '') {
@@ -133,7 +160,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     date_of_birth = :date_of_birth, id_number = :id_number,
                     mobile_number = :mobile_number, address1 = :address1, address2 = :address2,
                     address3 = :address3, address4 = :address4, city = :city, state = :state,
-                    postcode = :postcode, country = :country
+                    postcode = :postcode, country = :country, branch_id = :branch_id
                 WHERE id = :id
             ")->execute([
                 'username'      => trim($_POST['username']),
@@ -153,6 +180,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'state'         => trim($_POST['state'] ?? ''),
                 'postcode'      => trim($_POST['postcode'] ?? ''),
                 'country'       => trim($_POST['country'] ?? ''),
+                // Only a BRANCH_ADMIN carries a branch on the account itself;
+                // any other role clears it.
+                'branch_id'     => $adminBranchId,
                 'id'            => $id,
             ]);
 
@@ -263,6 +293,23 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php endforeach; ?>
                 </select>
 
+                <?php if ($isBranchAdmin): ?>
+                <label>Managed Branch *</label>
+                <select name="admin_branch_id" required class="form-control">
+                    <option value="">-- Select Branch --</option>
+                    <?php foreach ($adminBranches as $ab): ?>
+                        <option value="<?php echo e($ab['id']); ?>"
+                            <?php echo (int)($_POST['admin_branch_id'] ?? $user['branch_id'] ?? 0) === (int)$ab['id'] ? 'selected' : ''; ?>>
+                            <?php echo e($ab['branch_name']); ?> (<?php echo e($ab['branch_code']); ?>)
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+                <p class="muted-text" style="margin:4px 0 16px;">
+                    This Branch Admin sees and manages only this branch — other branches' students,
+                    classes, attendance and billing stay out of reach.
+                </p>
+                <?php endif; ?>
+
                 <label>Account Status</label>
                 <select name="status" required class="form-control">
                     <?php foreach (['ACTIVE', 'INACTIVE', 'SUSPENDED'] as $s): ?>
@@ -322,11 +369,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php foreach ($branches as $branch): ?>
                         <label class="checkbox-item">
                             <input type="checkbox" name="branch_ids[]" value="<?php echo e($branch['id']); ?>"
-                                <?php echo in_array($branch['id'], $assignedBranchIds) ? 'checked' : ''; ?>>
+                                <?php echo in_array($branch['id'], $assignedBranchIds) ? 'checked' : ''; ?>
+                                <?php echo is_branch_scoped() ? 'disabled' : ''; ?>>
                             <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
                         </label>
                     <?php endforeach; ?>
                 </div>
+                <?php if (is_branch_scoped()): ?>
+                    <p class="muted-text" style="margin:4px 0 16px;">
+                        Branch assignment is managed by head office — saving this form leaves it unchanged.
+                    </p>
+                <?php endif; ?>
 
                 <label>Classes</label>
                 <p class="muted-text" style="margin:4px 0 16px;">
@@ -351,11 +404,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php foreach ($branches as $branch): ?>
                         <label class="checkbox-item">
                             <input type="checkbox" name="branch_ids[]" value="<?php echo e($branch['id']); ?>"
-                                <?php echo in_array($branch['id'], $assignedBranchIds) ? 'checked' : ''; ?>>
+                                <?php echo in_array($branch['id'], $assignedBranchIds) ? 'checked' : ''; ?>
+                                <?php echo is_branch_scoped() ? 'disabled' : ''; ?>>
                             <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
                         </label>
                     <?php endforeach; ?>
                 </div>
+                <?php if (is_branch_scoped()): ?>
+                    <p class="muted-text" style="margin:4px 0 16px;">
+                        Branch assignment is managed by head office — saving this form leaves it unchanged.
+                    </p>
+                <?php endif; ?>
 
                 <label>Specialization</label>
                 <input name="specialization" value="<?php echo e($teacher['specialization']); ?>" class="form-control">

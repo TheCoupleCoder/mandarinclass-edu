@@ -24,13 +24,15 @@ if ($id <= 0) {
 $db  = new Database();
 $pdo = $db->connect();
 
-$classStmt = $pdo->prepare("SELECT id, class_name, class_code FROM classes WHERE id = :id LIMIT 1");
+$classStmt = $pdo->prepare("SELECT id, class_name, class_code, branch_id FROM classes WHERE id = :id LIMIT 1");
 $classStmt->execute(['id' => $id]);
 $class = $classStmt->fetch();
 
 if (!$class) {
     redirect('modules/admin/classes/index.php');
 }
+
+require_branch_access($class['branch_id']);
 
 $hasStudents = $pdo->prepare("SELECT student_id FROM student_classes WHERE class_id = :id LIMIT 1");
 $hasStudents->execute(['id' => $id]);

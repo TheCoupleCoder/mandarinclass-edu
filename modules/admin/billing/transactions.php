@@ -3,7 +3,7 @@ $pageTitle = 'Payment Transactions';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_billing');
@@ -29,11 +29,16 @@ $sql = "
     INNER JOIN students s ON scp.student_id = s.id
     INNER JOIN users u ON s.user_id = u.id
     " . billing_item_joins() . "
+    WHERE 1 = 1
 ";
+
+// Branch admin: transactions against invoices for their own branch's students.
+$params = [];
+$sql .= branch_scope_student_sql('scp.student_id', $params);
 
 $page    = max(1, (int)($_GET['page'] ?? 1));
 $perPage = 25;
-$pag = paginate($pdo, $sql, [], $page, $perPage, 'ORDER BY pt.payment_date DESC, pt.id DESC');
+$pag = paginate($pdo, $sql, $params, $page, $perPage, 'ORDER BY pt.payment_date DESC, pt.id DESC');
 
 $transactions = $pag['rows'];
 $page         = $pag['page'];

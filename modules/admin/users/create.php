@@ -3,7 +3,7 @@ $pageTitle = 'Add User';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_users');
@@ -16,6 +16,7 @@ $pdo = $db->connect();
 
 ensure_teacher_video_columns($pdo); // teacher intro-video columns (for the teacher section)
 ensure_user_address_columns($pdo);  // city / state address columns
+ensure_user_branch_column($pdo);    // users.branch_id — the branch a BRANCH_ADMIN manages
 $videosEnabled = teacher_videos_enabled();
 
 $error = '';
@@ -25,10 +26,9 @@ $allowedRoles = available_user_roles();
 /** Returns a clash description if any of the chosen classes overlap, else ''. */
 // hasClassSessionConflict() lives in includes/functions.php (shared by user/student class assignment).
 
-$branches = $pdo->query("
-    SELECT id, branch_code, branch_name
-    FROM branches WHERE status = 'ACTIVE' ORDER BY branch_name ASC
-")->fetchAll();
+// A branch admin gets a one-option list — their own branch — so every teacher
+// or student they create starts out inside their scope and nowhere else.
+$branches = selectable_branches($pdo);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = trim($_POST['username'] ?? '');
@@ -52,6 +52,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $isTeacher = ($role === ROLE_TEACHER);
     $isStudent = ($role === ROLE_STUDENT);
+    // A branch admin account is pinned to exactly one branch (users.branch_id),
+    // unlike teachers/students, who belong to many through their link tables.
+    $isBranchAdmin = ($role === ROLE_BRANCH_ADMIN);
+    $adminBranchId = (int)($_POST['admin_branch_id'] ?? 0) ?: null;
 
     $branchIds = $_POST['branch_ids'] ?? [];
 
@@ -75,8 +79,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Please fill in all required login and personal fields.';
     } elseif (!in_array($role, $allowedRoles, true)) {
         $error = 'Invalid role selected.';
+    } elseif ($isBranchAdmin && ($adminBranchId === null || !can_access_branch($adminBranchId))) {
+        $error = 'Please choose the branch this Branch Admin manages.';
     } elseif (($isTeacher || $isStudent) && empty($branchIds)) {
         $error = 'Please assign at least one branch.';
+    } elseif (count(array_filter((array)$branchIds, fn($b) => !can_access_branch((int)$b))) > 0) {
+        // The picker only offers their own branch — this catches a posted id.
+        $error = 'You may only assign accounts to your own branch.';
     } else {
         // Pre-check uniqueness up front (these tables are MyISAM — no real
         // rollback — so this avoids creating an orphan user on duplicates).
@@ -109,11 +118,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $userStmt = $pdo->prepare("
                 INSERT INTO users (
-                    username, email, password_hash, full_name, role, status,
+                    username, email, password_hash, full_name, role, status, branch_id,
                     gender, date_of_birth, id_number, mobile_number,
                     address1, address2, address3, address4, city, state, postcode, country
                 ) VALUES (
-                    :username, :email, :password_hash, :full_name, :role, :status,
+                    :username, :email, :password_hash, :full_name, :role, :status, :branch_id,
                     :gender, :date_of_birth, :id_number, :mobile_number,
                     :address1, :address2, :address3, :address4, :city, :state, :postcode, :country
                 )
@@ -125,6 +134,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'full_name' => $fullName,
                 'role' => $role,
                 'status' => $status,
+                // Only a BRANCH_ADMIN carries a branch on the account itself.
+                'branch_id' => $isBranchAdmin ? $adminBranchId : null,
                 'gender' => $gender,
                 'date_of_birth' => $dateOfBirth,
                 'id_number' => $idNumber,
@@ -308,6 +319,25 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 </details>
 
+                <!-- Branch: branch admins. One branch, on the account itself -->
+                <details class="form-section" id="admin-branch-section" open style="display:none;">
+                    <summary>Managed Branch *</summary>
+                    <p class="muted-text" style="margin:4px 0 10px;">
+                        A Branch Admin sees and manages only this branch. Everything else in the
+                        portal — other branches' students, classes, attendance and billing — stays
+                        out of reach.
+                    </p>
+                    <select name="admin_branch_id" class="form-control">
+                        <option value="">-- Select Branch --</option>
+                        <?php foreach ($branches as $branch): ?>
+                            <option value="<?php echo e($branch['id']); ?>"
+                                <?php echo (int)($_POST['admin_branch_id'] ?? 0) === (int)$branch['id'] ? 'selected' : ''; ?>>
+                                <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
+                            </option>
+                        <?php endforeach; ?>
+                    </select>
+                </details>
+
                 <!-- Branches: teachers & students -->
                 <details class="form-section" id="branches-section" open style="display:none;">
                     <summary>Branches *</summary>
@@ -435,6 +465,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         var role = document.getElementById('role').value;
         var isTeacher = role === 'TEACHER';
         var isStudent = role === 'STUDENT';
+        var isBranchAdmin = role === 'BRANCH_ADMIN';
+        document.getElementById('admin-branch-section').style.display = isBranchAdmin ? '' : 'none';
         document.getElementById('branches-section').style.display = (isTeacher || isStudent) ? '' : 'none';
         document.getElementById('teacher-section').style.display  = isTeacher ? '' : 'none';
         document.getElementById('student-section').style.display  = isStudent ? '' : 'none';

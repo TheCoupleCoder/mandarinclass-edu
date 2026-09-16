@@ -3,7 +3,7 @@ $pageTitle = 'Branch Management';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_branches');
@@ -18,6 +18,11 @@ $search = trim($_GET['search'] ?? '');
 
 $sql    = "SELECT * FROM branches WHERE 1 = 1";
 $params = [];
+
+// A branch admin sees exactly one row: their own branch, read-only. The
+// create/edit/delete endpoints already refuse them (module_branches is
+// view-only in the matrix); this keeps the other branches off the screen.
+$sql .= branch_scope_sql('id', $params);
 
 if ($search !== '') {
     // Distinct placeholders — :search can't be reused with EMULATE_PREPARES=false.
@@ -50,9 +55,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <div class="page-title-row">
                 <h2>Branches</h2>
+                <?php if (can('create', 'module_branches')): ?>
                 <a href="create.php" class="primary-btn">
                     + Add Branch
                 </a>
+                <?php endif; ?>
             </div>
 
             <form method="get">
@@ -97,6 +104,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Status"><?php echo e($branch['status']); ?></td>
                             <td data-label="">
                                 <div class="table-actions">
+                                    <?php if (can('edit', 'module_branches')): ?>
                                     <a href="edit.php?id=<?php echo e($branch['id']); ?>">Edit</a>
                                     <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this branch status?');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
@@ -105,12 +113,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                             <?php echo $branch['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
                                         </button>
                                     </form>
+                                    <?php endif; ?>
                                     <?php if (can('delete', 'module_branches')): ?>
                                     <form method="post" action="delete.php" style="display:contents;" onsubmit="return confirm('Permanently delete this branch? This cannot be undone.');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                                         <input type="hidden" name="id" value="<?php echo e($branch['id']); ?>">
                                         <button type="submit" class="btn-link action-danger">Delete</button>
                                     </form>
+                                    <?php endif; ?>
+                                    <?php if (!can('edit', 'module_branches') && !can('delete', 'module_branches')): ?>
+                                        <span class="muted">View only</span>
                                     <?php endif; ?>
                                 </div>
                             </td>

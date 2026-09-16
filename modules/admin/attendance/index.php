@@ -3,11 +3,7 @@ $pageTitle = 'Attendance Board';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (
-    current_user_role() !== ROLE_SUPER_ADMIN &&
-    current_user_role() !== ROLE_ADMIN &&
-    current_user_role() !== ROLE_TEACHER
-) {
+if (!is_admin_role() && current_user_role() !== ROLE_TEACHER) {
     redirect('index.php');
 }
 require_feature('module_attendance');
@@ -152,19 +148,31 @@ if ($isTeacher) {
     ");
     $branchStmt->execute(['teacher_id' => $teacherId]);
 } else {
-    $branchStmt = $pdo->query("
+    // Branch admin: the picker holds their own branch only, so every board,
+    // roster and mark below is confined to it — $selectedBranch has to come
+    // from this list, and a ?branch_id= for anywhere else simply finds nothing.
+    $branchParams = [];
+    $branchSql = "
         SELECT DISTINCT b.id, b.branch_name, b.branch_code
         FROM branches b
         INNER JOIN classes c ON b.id = c.branch_id
         INNER JOIN class_sessions cs ON c.id = cs.class_id
         WHERE c.status = 'ACTIVE' AND cs.status = 'ACTIVE' AND b.status = 'ACTIVE'
+    " . branch_scope_sql('b.id', $branchParams) . "
         ORDER BY b.branch_name
-    ");
+    ";
+    $branchStmt = $pdo->prepare($branchSql);
+    $branchStmt->execute($branchParams);
 }
 
 $branches = $branchStmt->fetchAll();
 
 $selectedBranchId = (int)($_GET['branch_id'] ?? 0);
+// Branch admin: ignore a ?branch_id= for anywhere else rather than showing an
+// empty board — theirs is the only branch this page can ever mean.
+if (is_branch_scoped()) {
+    $selectedBranchId = (int)current_branch_id();
+}
 if ($selectedBranchId === 0 && !empty($branches)) {
     $selectedBranchId = (int)$branches[0]['id'];
 }

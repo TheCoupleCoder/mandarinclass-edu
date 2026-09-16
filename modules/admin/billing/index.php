@@ -3,7 +3,7 @@ $pageTitle = 'Billing Management';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_billing');
@@ -17,15 +17,26 @@ $pdo = $db->connect();
 ensure_payment_proofs_table($pdo);
 ensure_package_billing_columns($pdo); // DDL — package invoice columns on student_class_payments
 ensure_deposits_schema($pdo);         // DDL — student_deposits
-$pendingProofs = (int)$pdo->query("SELECT COUNT(*) FROM payment_proofs WHERE status = 'PENDING'")->fetchColumn();
+$proofCountParams = [];
+$proofCountStmt = $pdo->prepare("
+    SELECT COUNT(*) FROM payment_proofs pp
+    INNER JOIN student_class_payments pscp ON pscp.id = pp.student_class_payment_id
+    WHERE pp.status = 'PENDING'
+    " . branch_scope_student_sql('pscp.student_id', $proofCountParams) . "
+");
+$proofCountStmt->execute($proofCountParams);
+$pendingProofs = (int)$proofCountStmt->fetchColumn();
 
 // Deposits currently held (not yet returned) — surfaced as a stat card plus
 // the entry point into return-deposit.php.
-$depositStmt = $pdo->query("
+$depositParams = [];
+$depositStmt = $pdo->prepare("
     SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total
     FROM student_deposits
     WHERE status = 'HELD'
+    " . branch_scope_student_sql('student_id', $depositParams) . "
 ");
+$depositStmt->execute($depositParams);
 $depositAgg    = $depositStmt->fetch();
 $depositsHeld  = (int)$depositAgg['n'];
 $depositsTotal = (float)$depositAgg['total'];
@@ -59,12 +70,17 @@ $classId = (int)($_GET['class_id'] ?? 0);
 $today = date('Y-m-d');
 
 // ── Class list for filter dropdown ───────────────────────────────────────────
-$classList = $pdo->query("
+$classListParams = [];
+$classListStmt = $pdo->prepare("
     SELECT c.id, c.class_name, c.class_code, b.branch_name
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
+    WHERE 1 = 1
+    " . branch_scope_sql('c.branch_id', $classListParams) . "
     ORDER BY b.branch_name, c.class_name
-")->fetchAll();
+");
+$classListStmt->execute($classListParams);
+$classList = $classListStmt->fetchAll();
 
 // ── Shared FROM/JOIN/WHERE, reused by the aggregate summary and the page query ─
 // student_deposits is 1:1 with a payment line (uniq_sd_payment), so this LEFT
@@ -79,6 +95,11 @@ $fromSql = "
 ";
 
 $params = [];
+
+// Branch admin: invoices for students based at their own branch. Scoped on the
+// STUDENT, not the class — a package invoice has no class (packages are global),
+// so the student is what places the invoice at a branch.
+$fromSql .= branch_scope_student_sql('scp.student_id', $params);
 
 if ($search !== '') {
     $fromSql .= " AND (u.full_name LIKE :s1 OR s.student_code LIKE :s2
@@ -178,7 +199,8 @@ $payments = $listStmt->fetchAll();
 // Top unpaid/partial invoices, biggest balance owed first — independent of the
 // table filters above, so it always reflects who actually owes the most.
 $topUnpaidLimit = 8;
-$topUnpaid = $pdo->query("
+$topUnpaidParams = [];
+$topUnpaidStmt = $pdo->prepare("
     SELECT
         scp.id,
         (scp.amount_due - scp.amount_paid) AS balance,
@@ -192,9 +214,12 @@ $topUnpaid = $pdo->query("
     INNER JOIN users u    ON s.user_id      = u.id
     " . billing_item_joins() . "
     WHERE scp.payment_status IN ('UNPAID', 'PARTIAL')
+    " . branch_scope_student_sql('scp.student_id', $topUnpaidParams) . "
     ORDER BY balance DESC, scp.due_date IS NULL, scp.due_date ASC
     LIMIT {$topUnpaidLimit}
-")->fetchAll();
+");
+$topUnpaidStmt->execute($topUnpaidParams);
+$topUnpaid = $topUnpaidStmt->fetchAll();
 
 // friendly_period() and status_pill() now live in includes/functions.php,
 // shared with the student dashboard/payments pages.

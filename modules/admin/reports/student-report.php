@@ -19,7 +19,7 @@ require_once __DIR__ . '/../../../includes/functions.php';
 require_once __DIR__ . '/../../../includes/report_export.php';
 require_login();
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 // Previously missing on this page while every other report had them — an admin
@@ -36,6 +36,13 @@ ensure_student_levels_schema($pdo); // DDL — student_levels, for the current-l
 
 $status    = $_GET['status'] ?? '';
 $branchId  = $_GET['branch_id'] ?? '';
+
+// Branch admin: the branch filter is not theirs to widen — pin it to their own
+// branch whatever the query string says, and offer only that one option below.
+if (is_branch_scoped()) {
+    $branchId = (string)(int)current_branch_id();
+}
+
 $classId   = $_GET['class_id'] ?? '';
 $joinedFrom = trim($_GET['joined_from'] ?? '');
 $joinedTo   = trim($_GET['joined_to'] ?? '');
@@ -48,17 +55,19 @@ if ($newOnly && $joinedFrom === '' && $joinedTo === '') {
     $joinedTo   = date('Y-m-t');
 }
 
-$branches = $pdo->query("
-    SELECT id, branch_name, branch_code
-    FROM branches
-    ORDER BY branch_name
-")->fetchAll();
+$branches = selectable_branches($pdo, false);
 
-$classes = $pdo->query("
+// Branch admin: their own branch's classes only.
+$classPickerParams = [];
+$classPickerStmt = $pdo->prepare("
     SELECT id, class_name, class_code
     FROM classes
+    WHERE 1 = 1
+    " . branch_scope_sql('branch_id', $classPickerParams) . "
     ORDER BY class_name
-")->fetchAll();
+");
+$classPickerStmt->execute($classPickerParams);
+$classes = $classPickerStmt->fetchAll();
 
 // Branches and classes are aggregated with GROUP_CONCAT over LEFT JOINs, so a
 // student in two branches stays one row. The filters below constrain which
@@ -361,7 +370,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div>
                     <label>Branch</label>
                     <select name="branch_id" class="filter-input" onchange="this.form.submit()">
+                        <?php if (!is_branch_scoped()): ?>
                         <option value="">All Branches</option>
+                        <?php endif; ?>
                         <?php foreach ($branches as $branch): ?>
                             <option value="<?php echo e($branch['id']); ?>" <?php echo (string)$branchId === (string)$branch['id'] ? 'selected' : ''; ?>>
                                 <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)

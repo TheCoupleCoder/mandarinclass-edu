@@ -1003,4 +1003,41 @@ CREATE TABLE IF NOT EXISTS student_deposits (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 
+-- =============================================================================
+-- SECTION 20 — BRANCH_ADMIN: users.branch_id
+-- Mirrors: database/migrations/2026-09-16_branch_admin_role.sql
+-- Depends on: legacy `users` / `branches` tables (Section 1)
+--
+-- The single branch a BRANCH_ADMIN is pinned to. NULL for every other role:
+-- SUPER_ADMIN/ADMIN are unscoped, teachers and students are scoped through
+-- teacher_branches / student_branches instead. A BRANCH_ADMIN with a NULL
+-- branch_id sees nothing — current_branch_id() fails closed. The matching
+-- role_permissions rows are seeded by the app (ensure_role_permissions_table()
+-- now loops over BRANCH_ADMIN too), so none are listed here.
+-- =============================================================================
+
+-- `role` is an ENUM: the new value has to exist in the type before any account
+-- can hold it. Guarded on the current definition, so this is a no-op once done.
+SET @role_type := (SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'role');
+SET @sql := IF(@role_type IS NOT NULL AND LOCATE('BRANCH_ADMIN', @role_type) = 0,
+    "ALTER TABLE users MODIFY COLUMN role ENUM('SUPER_ADMIN','ADMIN','BRANCH_ADMIN','TEACHER','STUDENT','PARENT') NOT NULL",
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has_col := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'branch_id');
+SET @sql := IF(@has_col = 0,
+    'ALTER TABLE users ADD COLUMN branch_id INT NULL DEFAULT NULL AFTER role',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND INDEX_NAME = 'idx_users_branch');
+SET @sql := IF(@idx = 0,
+    'ALTER TABLE users ADD INDEX idx_users_branch (branch_id)',
+    'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+
 SET FOREIGN_KEY_CHECKS = 1;

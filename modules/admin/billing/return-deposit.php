@@ -3,7 +3,7 @@ $pageTitle = 'Return Deposit';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_billing');
@@ -37,6 +37,9 @@ if ($id > 0) {
     if (!$deposit) {
         redirect('modules/admin/billing/return-deposit.php');
     }
+
+    // Branch admin: only deposits held for their own branch's students.
+    require_student_branch_access($pdo, (int)$deposit['student_id']);
     if ($deposit['status'] !== 'HELD') {
         flash_set('error', 'That deposit has already been returned.');
         redirect('modules/admin/billing/return-deposit.php');
@@ -143,6 +146,10 @@ $sql = "
     WHERE sd.status = 'HELD'
 ";
 $params = [];
+
+// Branch admin: deposits held for their own branch's students only.
+$sql .= branch_scope_student_sql('sd.student_id', $params);
+
 if ($search !== '') {
     $sql .= " AND (u.full_name LIKE :s1 OR s.student_code LIKE :s2) ";
     $like = '%' . $search . '%';

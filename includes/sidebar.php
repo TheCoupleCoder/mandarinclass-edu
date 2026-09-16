@@ -2,6 +2,7 @@
 $currentRole = current_user_role();
 $currentPage = basename($_SERVER['PHP_SELF']);
 $isSuper     = $currentRole === ROLE_SUPER_ADMIN;
+$isBranchAdmin = $currentRole === ROLE_BRANCH_ADMIN;
 
 /**
  * Returns 'active' when the current request path contains $needle.
@@ -28,7 +29,7 @@ if (!function_exists('nav_li')) {
 //    feature flag hides every link inside) are skipped at render time. ───────────
 $groups = []; // each: ['label' => string, 'items' => string[] of <li>]
 
-if ($isSuper || $currentRole === ROLE_ADMIN) {
+if (is_admin_role($currentRole)) {
 
     $groups[] = ['label' => '', 'items' => [
         nav_li('Dashboard', '/modules/admin/dashboard.php'),
@@ -71,7 +72,11 @@ if ($isSuper || $currentRole === ROLE_ADMIN) {
     $groups[] = ['label' => 'Reports & Logs', 'items' => $insights];
 
     $system = [];
-    $system[] = nav_li('Security', '/modules/admin/security/index.php', '/modules/admin/security/');
+    // Head-office tools — a branch admin has no business in the security
+    // dashboard, the backup tool, release control or time travel.
+    if (!$isBranchAdmin) {
+        $system[] = nav_li('Security', '/modules/admin/security/index.php', '/modules/admin/security/');
+    }
     if ($isSuper && sim_date_enabled()) $system[] = nav_li('⏱ Time Travel', '/modules/admin/time-travel.php');
     if ($isSuper) {
         $system[] = nav_li('Backup', '/modules/admin/backup/index.php', '/modules/admin/backup/');
@@ -128,7 +133,13 @@ $groups[] = ['label' => 'Account', 'items' => [
 
     <div class="sidebar-logo">
         <h2>EDU Mandarin (KL) 吉隆坡卓越汉语</h2>
-        <p><?php echo e($currentRole); ?></p>
+        <p>
+            <?php echo e(role_label((string)$currentRole)); ?>
+            <?php if ($isBranchAdmin): ?>
+                <?php $scopeName = current_branch_name(); ?>
+                <br><span class="sidebar-branch-scope"><?php echo e($scopeName ?? 'No branch assigned'); ?></span>
+            <?php endif; ?>
+        </p>
     </div>
 
     <ul class="sidebar-menu">

@@ -18,11 +18,7 @@ function book_fail(int $code, string $msg): void
     exit;
 }
 
-if (
-    current_user_role() !== ROLE_SUPER_ADMIN &&
-    current_user_role() !== ROLE_ADMIN &&
-    current_user_role() !== ROLE_TEACHER
-) {
+if (!is_admin_role() && current_user_role() !== ROLE_TEACHER) {
     book_fail(403, 'You do not have access to attendance.');
 }
 require_feature('module_attendance');
@@ -58,6 +54,12 @@ $sStmt->execute(['sid' => $classSessionId]);
 $session = $sStmt->fetch();
 if (!$session) {
     book_fail(404, 'Class session not found.');
+}
+
+// Branch admin: this occurrence belongs to a class at another branch.
+// (JSON endpoint — report through book_fail(), not the HTML error page.)
+if (!can_access_branch($session['branch_id'])) {
+    book_fail(403, 'That class belongs to another branch.');
 }
 
 $isTeacher = current_user_role() === ROLE_TEACHER;

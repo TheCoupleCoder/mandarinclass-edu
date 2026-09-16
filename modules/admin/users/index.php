@@ -3,7 +3,7 @@ $pageTitle = 'User Management';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!is_admin_role()) {
     redirect('index.php');
 }
 require_feature('module_users');
@@ -22,6 +22,10 @@ $params = [];
 if (current_user_role() !== ROLE_SUPER_ADMIN) {
     $sql .= " AND role != 'SUPER_ADMIN'";
 }
+
+// A branch admin manages only the two branch-level roles, and only at their
+// own branch — every admin-tier account is filtered out here.
+$sql .= branch_scope_users_sql('id', $params);
 
 if ($search !== '') {
     $sql .= " AND (username LIKE :s1 OR email LIKE :s2 OR full_name LIKE :s3 OR mobile_number LIKE :s4)";
