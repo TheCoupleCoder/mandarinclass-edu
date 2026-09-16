@@ -21,7 +21,16 @@ if (!empty($_SESSION['user_id'])) {
 
 </div>
 
-<?php require_once __DIR__ . '/select-search.php'; ?>
+<?php
+// Tom Select is a CDN stylesheet + script, so it used to cost every page in the
+// portal a third-party round trip — and it visibly re-skinned the dropdown a
+// beat after the page had already painted. Opt in instead: a page that wants a
+// searchable <select> sets $needsSearchableSelect = true before including this
+// footer, and marks the select with class="js-searchable".
+if (!empty($needsSearchableSelect)) {
+    require_once __DIR__ . '/select-search.php';
+}
+?>
 
 <?php if ($topbarAvatarHtml !== ''): ?>
 <script>

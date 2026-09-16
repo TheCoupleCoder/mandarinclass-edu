@@ -28,6 +28,7 @@ $sql = "
         c.start_date,
         c.end_date,
         b.branch_name,
+        u.full_name AS teacher_name,
         GROUP_CONCAT(
             CONCAT(cs.day_of_week, ' ', TIME_FORMAT(cs.start_time, '%H:%i'), '-', TIME_FORMAT(cs.end_time, '%H:%i'))
             ORDER BY FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time
@@ -35,6 +36,8 @@ $sql = "
         ) AS session_summary
     FROM classes c
     INNER JOIN branches b ON c.branch_id = b.id
+    LEFT  JOIN teachers t ON c.teacher_id = t.id
+    LEFT  JOIN users    u ON t.user_id    = u.id
     LEFT JOIN class_sessions cs ON c.id = cs.class_id AND cs.status = 'ACTIVE'
     WHERE 1 = 1
 ";
@@ -51,11 +54,13 @@ if ($search !== '') {
             c.class_code LIKE :s1
             OR c.class_name LIKE :s2
             OR b.branch_name LIKE :s3
+            OR u.full_name LIKE :s4
         )
     ";
     $params['s1'] = $searchParam;
     $params['s2'] = $searchParam;
     $params['s3'] = $searchParam;
+    $params['s4'] = $searchParam;
 }
 
 $sql .= "
@@ -66,7 +71,8 @@ $sql .= "
         c.fee_type,
         c.fee_amount,
         c.status,
-        b.branch_name
+        b.branch_name,
+        u.full_name
     ORDER BY c.id DESC
 ";
 
@@ -100,7 +106,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <form method="get" style="margin-bottom:16px;">
                 <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
                     <div class="search-bar" style="flex:1;min-width:240px;">
-                        <input type="text" name="search" placeholder="Search class, branch..." value="<?php echo e($search); ?>">
+                        <input type="text" name="search" placeholder="Search class, branch, teacher..." value="<?php echo e($search); ?>">
                         <button type="submit">Search</button>
                     </div>
 
@@ -117,6 +123,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Code</th>
                         <th>Class Name</th>
                         <th>Branch</th>
+                        <th>Default Teacher</th>
                         <th>Sessions</th>
                         <th>Period</th>
                         <th>Fee</th>
@@ -128,7 +135,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($classes)): ?>
                         <tr>
-                            <td data-label="" colspan="8">No classes found.</td>
+                            <td data-label="" colspan="9">No classes found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -137,6 +144,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Code"><?php echo e($class['class_code']); ?></td>
                             <td data-label="Class Name"><?php echo e($class['class_name']); ?></td>
                             <td data-label="Branch"><?php echo e($class['branch_name']); ?></td>
+                            <td data-label="Default Teacher">
+                                <?php echo $class['teacher_name']
+                                    ? e($class['teacher_name'])
+                                    : '<span class="muted-text">No default teacher</span>'; ?>
+                            </td>
                             <td data-label="Sessions">
                                 <?php echo $class['session_summary'] ? nl2br(e($class['session_summary'])) : '<span class="muted-text">No sessions</span>'; ?>
                             </td>

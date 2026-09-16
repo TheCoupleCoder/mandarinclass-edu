@@ -46,23 +46,10 @@ if (is_branch_scoped()) {
 
 $teacherId   = $_GET['teacher_id'] ?? '';
 $onlyFlagged = isset($_GET['only_flagged']) && $_GET['only_flagged'] === '1';
-$studentId   = $_GET['student_id'] ?? '';
-
-// A month picker on top of the date range, not instead of it: picking a month
-// just rewrites start/end to that month's first and last day, so every existing
-// query, export and the pagination keep working on a plain range and there is
-// no second code path to keep in step. Format is the <input type="month">
-// native value, YYYY-MM.
-$month = trim($_GET['month'] ?? '');
-if ($month !== '' && preg_match('/^\d{4}-\d{2}$/', $month)) {
-    $monthStart = $month . '-01';
-    if (strtotime($monthStart)) {
-        $startDate = $monthStart;
-        $endDate   = date('Y-m-t', strtotime($monthStart));
-    }
-} else {
-    $month = '';
-}
+// Free-text search on the student's name or code, used by the Attendance
+// Records table below. A plain text box rather than a picker: the dropdown had
+// to list every student who has ever been marked, which is most of the school.
+$studentQ = trim($_GET['student_q'] ?? '');
 
 $branches = selectable_branches($pdo, false);
 
@@ -82,22 +69,6 @@ $teacherPickerStmt = $pdo->prepare("
 ");
 $teacherPickerStmt->execute($teacherPickerParams);
 $teacherOptions = $teacherPickerStmt->fetchAll();
-
-// Only students who actually have attendance rows. A dropdown listing all 300+
-// students, most of whom would return an empty report, is slower to use than
-// no dropdown at all.
-$studentPickerParams = [];
-$studentPickerStmt = $pdo->prepare("
-    SELECT DISTINCT s.id, s.student_code, u.full_name
-    FROM attendance a
-    INNER JOIN students s ON a.student_id = s.id
-    INNER JOIN users    u ON s.user_id    = u.id
-    WHERE 1 = 1
-    " . branch_scope_student_sql('s.id', $studentPickerParams) . "
-    ORDER BY u.full_name
-");
-$studentPickerStmt->execute($studentPickerParams);
-$studentOptions = $studentPickerStmt->fetchAll();
 
 $sql = "
     SELECT 
@@ -152,9 +123,11 @@ if ($teacherId !== '') {
     $params['teacher_id'] = $teacherId;
 }
 
-if ($studentId !== '') {
-    $sql .= " AND s.id = :student_id ";
-    $params['student_id'] = $studentId;
+if ($studentQ !== '') {
+    // Distinct placeholders — a named one can't repeat with EMULATE_PREPARES=false.
+    $sql .= " AND (u.full_name LIKE :sq1 OR s.student_code LIKE :sq2) ";
+    $params['sq1'] = '%' . $studentQ . '%';
+    $params['sq2'] = '%' . $studentQ . '%';
 }
 
 if ($onlyFlagged) {
@@ -517,12 +490,14 @@ foreach ($teacherOptions as $t) {
         $teacherLabel = $t['full_name'];
     }
 }
+$studentLabel = $studentQ !== '' ? 'Matching "' . $studentQ . '"' : 'All Students';
 
 $reportFilters = [
     'Date Range'      => date('d M Y', strtotime($startDate)) . ' – ' . date('d M Y', strtotime($endDate)),
     'Status'          => $status !== '' ? $status : 'All',
     'Branch'          => $branchLabel,
     'Teacher'         => $teacherLabel,
+    'Student'         => $studentLabel,
     'Attendance Rate' => number_format($attendanceRate, 1) . '% of ' . number_format($attendanceOpportunities) . ' marks',
 ];
 if ($onlyFlagged) {
@@ -604,6 +579,16 @@ if (($_GET['export'] ?? '') === 'excel') {
 // $records — only the on-screen table is sliced. The printed copy takes
 // everything, since a PDF that stops at row 50 is worse than no PDF.
 $isPrint      = report_is_print_mode();
+
+// The missing list pages too — an unattended centre can accumulate hundreds of
+// unmarked occurrences, and the whole point of the table is to work through it.
+$missPerPage    = 50;
+$missTotalPages = max(1, (int)ceil($missingCount / $missPerPage));
+$missPage       = max(1, min($missTotalPages, (int)($_GET['mpage'] ?? 1)));
+$pagedMissing   = $isPrint
+    ? $missingAttendance
+    : array_slice($missingAttendance, ($missPage - 1) * $missPerPage, $missPerPage);
+
 $perPage      = 50;
 $total        = count($records);
 $totalPages   = max(1, (int)ceil($total / $perPage));
@@ -676,20 +661,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         </div>
         <?php endif; ?>
 
-        <div class="content-card">
+        <div class="content-card" id="filters">
             <h2>Filters</h2>
             <p class="muted-text">Applies to every section on this page — set a date range to look back over previous months.</p>
 
             <form method="get" class="filter-form">
                 <input type="hidden" name="tview" value="<?php echo e($teacherView); ?>">
                 <input type="hidden" name="metric" value="<?php echo e($metric); ?>">
-                <div>
-                    <label>Month</label>
-                    <input type="month" name="month" value="<?php echo e($month); ?>" class="filter-input"
-                           onchange="this.form.submit()">
-                    <span class="muted-text" style="font-size:11.5px;">overrides the dates</span>
-                </div>
-
                 <div>
                     <label>Start Date</label>
                     <input type="date" name="start_date" value="<?php echo e($startDate); ?>" class="filter-input">
@@ -721,18 +699,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <?php foreach ($branches as $branch): ?>
                             <option value="<?php echo e($branch['id']); ?>" <?php echo (string)$branchId === (string)$branch['id'] ? 'selected' : ''; ?>>
                                 <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
-                            </option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-
-                <div>
-                    <label>Student</label>
-                    <select name="student_id" class="filter-input" onchange="this.form.submit()">
-                        <option value="">All Students</option>
-                        <?php foreach ($studentOptions as $so): ?>
-                            <option value="<?php echo e($so['id']); ?>" <?php echo (string)$studentId === (string)$so['id'] ? 'selected' : ''; ?>>
-                                <?php echo e($so['full_name']); ?> (<?php echo e($so['student_code']); ?>)
                             </option>
                         <?php endforeach; ?>
                     </select>
@@ -976,11 +942,48 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="page-title-row">
                 <div>
                     <h2>Attendance Records</h2>
-                    <p class="muted-text">Every attendance mark in the selected range.</p>
+                    <p class="muted-text">
+                        <?php if ($studentQ !== ''): ?>
+                            Marks for students matching <strong><?php echo e($studentQ); ?></strong>
+                        <?php else: ?>
+                            Every attendance mark
+                        <?php endif; ?>
+                        &middot; <?php echo e(date('d M Y', strtotime($startDate))); ?>
+                        &ndash; <?php echo e(date('d M Y', strtotime($endDate))); ?>
+                        <?php if (!$isPrint): ?>
+                            &middot; <a href="#filters">change dates &amp; filters</a>
+                        <?php endif; ?>
+                    </p>
                 </div>
                 <?php echo report_toolbar(); ?>
             </div>
 
+            <?php if (!$isPrint): ?>
+            <form method="get" style="margin-bottom:14px;">
+                <?php
+                // Carry every other filter across, so searching a name keeps the
+                // date range and the rest of the page exactly as they were.
+                foreach (['start_date' => $startDate, 'end_date' => $endDate, 'status' => $status,
+                          'branch_id' => $branchId, 'teacher_id' => $teacherId,
+                          'tview' => $teacherView, 'metric' => $metric] as $hk => $hv):
+                    if ($hv === '' || $hv === null) continue; ?>
+                    <input type="hidden" name="<?php echo e($hk); ?>" value="<?php echo e($hv); ?>">
+                <?php endforeach; ?>
+                <?php if ($onlyFlagged): ?>
+                    <input type="hidden" name="only_flagged" value="1">
+                <?php endif; ?>
+
+                <div class="search-bar" style="max-width:460px;">
+                    <input type="text" name="student_q" value="<?php echo e($studentQ); ?>"
+                           placeholder="Search student name or code...">
+                    <button type="submit">Search</button>
+                    <?php if ($studentQ !== ''): ?>
+                        <a href="?<?php echo e(http_build_query(array_diff_key($_GET, ['student_q' => '', 'page' => '']))); ?>"
+                           class="btn-link">Clear &#10005;</a>
+                    <?php endif; ?>
+                </div>
+            </form>
+            <?php endif; ?>
 
             <div class="table-scroll">
                 <table>
@@ -1074,7 +1077,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </tr>
                         </thead>
                         <tbody>
-                        <?php foreach ($missingAttendance as $m): ?>
+                        <?php foreach ($pagedMissing as $m): ?>
                             <tr style="background:#fef2f2;">
                                 <td data-label="Date"><?php echo e($m['session_date']); ?></td>
                                 <td data-label="Student">
@@ -1104,9 +1107,22 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </tbody>
                     </table>
                 </div>
-                <p class="muted-text" style="margin-top:14px;">
-                    <?php echo $missingCount; ?> missing record<?php echo $missingCount !== 1 ? 's' : ''; ?>.
-                </p>
+                <?php if (!$isPrint): ?>
+                    <?php
+                    // The shared control, driven off mpage so it is independent of
+                    // the Attendance Records pager above.
+                    $pagParam   = 'mpage';
+                    $page       = $missPage;
+                    $perPage    = $missPerPage;
+                    $total      = $missingCount;
+                    $totalPages = $missTotalPages;
+                    require __DIR__ . '/../../../includes/partials/pagination.php';
+                    ?>
+                <?php else: ?>
+                    <p class="muted-text" style="margin-top:14px;">
+                        <?php echo $missingCount; ?> missing record<?php echo $missingCount !== 1 ? 's' : ''; ?>.
+                    </p>
+                <?php endif; ?>
             <?php endif; ?>
         </div>
     </div>

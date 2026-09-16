@@ -3,17 +3,23 @@
  * Shared pagination control (Prev / windowed page numbers / Next) plus a
  * "Showing X–Y of Z" line. Expects in scope: $page, $perPage, $total,
  * $totalPages (the shape returned by paginate()). Preserves every current
- * query-string param except 'page', so filters/search survive page changes.
+ * query-string param except the page one, so filters/search survive page changes.
+ *
+ * Set $pagParam before including to drive a second paginated table on the same
+ * page from its own query param (e.g. 'mpage'), so the two don't move together.
+ * Defaults to 'page'. It is unset afterwards, so each include states its own.
  */
-$pagBaseParams = $_GET;
-unset($pagBaseParams['page']);
+$pagParam = $pagParam ?? 'page';
 
-$pagUrl = static function (int $p) use ($pagBaseParams): string {
+$pagBaseParams = $_GET;
+unset($pagBaseParams[$pagParam]);
+
+$pagUrl = static function (int $p) use ($pagBaseParams, $pagParam): string {
     $args = $pagBaseParams;
     if ($p > 1) {
-        $args['page'] = $p;
+        $args[$pagParam] = $p;
     } else {
-        unset($args['page']);
+        unset($args[$pagParam]);
     }
     return '?' . http_build_query($args);
 };
@@ -62,3 +68,5 @@ $pagShownTo   = min($page * $perPage, $total);
     </div>
     <?php endif; ?>
 </div>
+
+<?php unset($pagParam); // each include declares its own
