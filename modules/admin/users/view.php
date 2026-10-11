@@ -226,6 +226,10 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <span class="detail-value"><?php echo e($studentProfile['student_code']); ?></span>
                 </div>
                 <div class="detail-item">
+                    <span class="detail-label">Learner Type</span>
+                    <span class="detail-value"><?php echo e(learner_type_label($studentProfile['learner_type'] ?? null, '—')); ?></span>
+                </div>
+                <div class="detail-item">
                     <span class="detail-label">Enrollment Date</span>
                     <span class="detail-value"><?php echo e($studentProfile['enrollment_date'] ?: '—'); ?></span>
                 </div>

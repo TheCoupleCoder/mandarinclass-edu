@@ -297,6 +297,10 @@ function enrolment_approve(PDO $pdo, array $sub, array $opts): array
 
     $tempPassword = enrolment_temp_password();
 
+    // DDL before the transaction: an ALTER TABLE inside it would implicitly
+    // commit the half-created account.
+    ensure_student_learner_type_column($pdo);
+
     $pdo->beginTransaction();
     try {
         $pdo->prepare("
@@ -349,12 +353,15 @@ function enrolment_approve(PDO $pdo, array $sub, array $opts): array
             $remarks .= "\n\nFrom the registration form:\n" . $sub['notes'];
         }
 
+        // Learner type starts from what the form said ("myself" vs "my child");
+        // it is the admin's category from here on and editable on the student.
         $pdo->prepare("
-            INSERT INTO students (user_id, student_code, enrollment_date, remarks, status)
-            VALUES (:user_id, :student_code, :enrollment_date, :remarks, 'ACTIVE')
+            INSERT INTO students (user_id, student_code, learner_type, enrollment_date, remarks, status)
+            VALUES (:user_id, :student_code, :learner_type, :enrollment_date, :remarks, 'ACTIVE')
         ")->execute([
             'user_id'         => $userId,
             'student_code'    => $studentCode,
+            'learner_type'    => ($sub['enrol_for'] ?? '') === 'CHILD' ? 'KID' : 'ADULT',
             'enrollment_date' => $enrollmentDate,
             'remarks'         => $remarks,
         ]);

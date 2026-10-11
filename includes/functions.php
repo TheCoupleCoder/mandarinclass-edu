@@ -1402,6 +1402,58 @@ function ensure_user_branch_column(PDO $pdo): void
 }
 
 /* =========================
+   Student learner type (Adult / Kid)
+========================= */
+
+/**
+ * Learner types as value => display label. A category the admin assigns — it
+ * is deliberately NOT derived from date of birth, because the school groups
+ * learners by programme/class, not legal age.
+ */
+function learner_type_options(): array
+{
+    return [
+        'ADULT' => 'Adult',
+        'KID'   => 'Kid',
+    ];
+}
+
+/** Display label for a learner type, or the given fallback when unset/unknown. */
+function learner_type_label(?string $type, string $fallback = 'Not set'): string
+{
+    return learner_type_options()[$type ?? ''] ?? $fallback;
+}
+
+/**
+ * Normalises a posted learner type: a known value, or null for "not set".
+ * Anything unrecognised becomes null rather than reaching the ENUM column.
+ */
+function learner_type_from_input($value): ?string
+{
+    $value = strtoupper(trim((string)$value));
+    return array_key_exists($value, learner_type_options()) ? $value : null;
+}
+
+/**
+ * Adds students.learner_type — ADULT / KID, NULL until an admin categorises
+ * the student. Idempotent.
+ */
+function ensure_student_learner_type_column(PDO $pdo): void
+{
+    $exists = (int)$pdo->query("
+        SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'students' AND COLUMN_NAME = 'learner_type'
+    ")->fetchColumn();
+
+    if ($exists === 0) {
+        $pdo->exec("
+            ALTER TABLE students
+            ADD COLUMN learner_type ENUM('ADULT','KID') NULL DEFAULT NULL AFTER student_code
+        ");
+    }
+}
+
+/* =========================
    Tuition fee types
 ========================= */
 

@@ -1050,7 +1050,22 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         </div>
 
         <div class="content-card" id="missing-attendance">
-            <h2>Unmarked / Missing Attendance</h2>
+            <?php
+            // Folded away by default: it is a to-do list, not part of reading the
+            // report, and it can run to hundreds of rows. Opened automatically
+            // when you are already working in it (a page was requested) or when
+            // you arrived from the KPI card's #missing-attendance link, and
+            // always for the printed copy.
+            $missingOpen = $isPrint || isset($_GET['mpage']);
+            ?>
+            <details class="report-section"<?php echo $missingOpen ? ' open' : ''; ?>>
+                <summary>
+                    <h2>Unmarked / Missing Attendance</h2>
+                    <?php if ($missingCount > 0): ?>
+                        <span class="pill pill-warning"><?php echo $missingCount; ?></span>
+                    <?php endif; ?>
+                </summary>
+
             <p class="muted-text">
                 Students who <strong>booked a seat</strong> but have no attendance record, for a session
                 occurrence that has already taken place (on or before today), within the date range above.
@@ -1112,6 +1127,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     // The shared control, driven off mpage so it is independent of
                     // the Attendance Records pager above.
                     $pagParam   = 'mpage';
+                    $pagHash    = '#missing-attendance';
                     $page       = $missPage;
                     $perPage    = $missPerPage;
                     $total      = $missingCount;
@@ -1124,8 +1140,35 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </p>
                 <?php endif; ?>
             <?php endif; ?>
+            </details>
         </div>
     </div>
+
+    <script>
+    // The KPI card links to #missing-attendance; unfold the section so the jump
+    // doesn't land on a closed summary. Covers both a fresh load with the hash
+    // and clicking the link while already on the page.
+    (function () {
+        var card = document.getElementById('missing-attendance');
+        if (!card) return;
+        var panel = card.querySelector('details.report-section');
+        if (!panel) return;
+
+        function openIfTargeted() {
+            if (window.location.hash === '#missing-attendance') {
+                panel.open = true;
+                card.scrollIntoView({ block: 'start' });
+            }
+        }
+        window.addEventListener('hashchange', openIfTargeted);
+        openIfTargeted();
+
+        // Ctrl+P on the normal page: a collapsed <details> prints nothing, and
+        // CSS can't force one open. The Download PDF button takes the ?print=1
+        // route instead, which is already expanded server-side.
+        window.addEventListener('beforeprint', function () { panel.open = true; });
+    })();
+    </script>
 
 <?php echo report_print_script(); ?>
 

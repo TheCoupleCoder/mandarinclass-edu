@@ -17,6 +17,7 @@ $pdo = $db->connect();
 ensure_teacher_video_columns($pdo); // teacher intro-video columns (for the teacher section)
 ensure_user_address_columns($pdo);  // city / state address columns
 ensure_user_branch_column($pdo);    // users.branch_id — the branch a BRANCH_ADMIN manages
+ensure_student_learner_type_column($pdo); // students.learner_type — Adult / Kid
 $videosEnabled = teacher_videos_enabled();
 
 $error = '';
@@ -74,6 +75,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $enrollmentDate    = $_POST['enrollment_date'] ? datetime_from_date_input($_POST['enrollment_date']) : null;
     $remarks           = trim($_POST['remarks'] ?? '');
     $studentStatus     = $_POST['student_status'] ?? 'ACTIVE';
+    $learnerType       = learner_type_from_input($_POST['learner_type'] ?? '');
 
     if ($username === '' || $email === '' || $password === '' || $fullName === '' || $role === '') {
         $error = 'Please fill in all required login and personal fields.';
@@ -204,11 +206,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     student_code_prefix_for_branch($primaryBranchCode)
                 );
                 $pdo->prepare("
-                    INSERT INTO students (user_id, student_code, enrollment_date, remarks, status)
-                    VALUES (:user_id, :student_code, :enrollment_date, :remarks, :status)
+                    INSERT INTO students (user_id, student_code, learner_type, enrollment_date, remarks, status)
+                    VALUES (:user_id, :student_code, :learner_type, :enrollment_date, :remarks, :status)
                 ")->execute([
                     'user_id' => $userId,
                     'student_code' => $studentCode,
+                    'learner_type' => $learnerType,
                     'enrollment_date' => $enrollmentDate,
                     'remarks' => $remarks,
                     'status' => $studentStatus,
@@ -407,6 +410,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <!-- Student-only fields -->
                 <details class="form-section" id="student-section" open style="display:none;">
                     <summary>Student Details</summary>
+
+                    <label>Learner Type</label>
+                    <select name="learner_type" class="form-control">
+                        <option value="">— Not set —</option>
+                        <?php foreach (learner_type_options() as $ltValue => $ltLabel): ?>
+                            <option value="<?php echo e($ltValue); ?>" <?php echo ($_POST['learner_type'] ?? '') === $ltValue ? 'selected' : ''; ?>><?php echo e($ltLabel); ?></option>
+                        <?php endforeach; ?>
+                    </select>
 
                     <label>Enrollment Date</label>
                     <input type="date" name="enrollment_date" class="form-control" value="<?php echo e($_POST['enrollment_date'] ?? ''); ?>">

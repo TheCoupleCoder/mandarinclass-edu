@@ -537,6 +537,76 @@ textarea {
     transform: none;
 }
 
+/* A "Clear ✕" link sitting inside the joined search control (Students, Teachers,
+   Users, Branches, Online Classes, Attendance Report). .btn-link carries
+   padding:0 and no display of its own, so as a flex item in this
+   align-items:stretch row it stretched to the full 46px and sat flush against
+   the Search button — reading as part of the control rather than an action
+   beside it. Order places it between the field and the button. */
+.search-bar .btn-link {
+    order: 1;
+    display: flex;
+    align-items: center;
+    padding: 0 14px;
+    white-space: nowrap;
+    color: var(--text-muted);
+    border-left: 1px solid var(--border);
+}
+
+.search-bar .btn-link:hover {
+    color: var(--primary);
+    background: rgba(0, 0, 0, 0.03);
+    text-decoration: none;
+}
+
+.search-bar button { order: 2; }
+
+/* =========================
+   Collapsible report section
+========================= */
+
+/* A whole report card that folds away. Same affordance as .form-section, but
+   sized for an <h2> heading inside a .content-card. */
+.report-section > summary {
+    cursor: pointer;
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 0;
+}
+
+.report-section > summary::-webkit-details-marker { display: none; }
+.report-section > summary:focus { outline: none; }
+
+.report-section > summary:focus-visible {
+    outline: 2px solid var(--primary-light);
+    outline-offset: 3px;
+    border-radius: var(--radius-sm);
+}
+
+.report-section > summary h2 { margin: 0; }
+
+.report-section > summary::after {
+    content: '';
+    width: 8px;
+    height: 8px;
+    flex-shrink: 0;
+    border-right: 2px solid var(--text-muted);
+    border-bottom: 2px solid var(--text-muted);
+    transform: rotate(-45deg);
+    transition: transform 0.18s ease;
+}
+
+.report-section[open] > summary::after { transform: rotate(45deg); }
+
+/* On the printed/PDF copy the fold is meaningless — hide the control. The panel
+   itself is opened for print by the beforeprint handler on the page (a closed
+   <details> cannot be forced open from CSS). */
+@media print {
+    .report-section > summary { display: none; }
+}
+
 /* =========================
    Filter Form (multi-field filter bars)
 ========================= */

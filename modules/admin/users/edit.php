@@ -16,6 +16,7 @@ $pdo = $db->connect();
 
 ensure_user_address_columns($pdo); // city / state address columns
 ensure_user_branch_column($pdo);   // users.branch_id — the branch a BRANCH_ADMIN manages
+ensure_student_learner_type_column($pdo); // students.learner_type — Adult / Kid
 
 $id = (int)($_GET['id'] ?? 0);
 
@@ -190,10 +191,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($hasStudent) {
                 $pdo->prepare("
                     UPDATE students
-                    SET student_code = :code, enrollment_date = :enr, status = :status, remarks = :remarks
+                    SET student_code = :code, learner_type = :learner_type, enrollment_date = :enr,
+                        status = :status, remarks = :remarks
                     WHERE id = :sid
                 ")->execute([
                     'code'    => strtoupper(trim($_POST['student_code'])),
+                    'learner_type' => learner_type_from_input($_POST['learner_type'] ?? ''),
                     'enr'     => $_POST['enrollment_date'] !== '' ? $_POST['enrollment_date'] : null,
                     'status'  => $_POST['student_status'] ?? 'ACTIVE',
                     'remarks' => trim($_POST['remarks'] ?? ''),
@@ -354,6 +357,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <label>Student Code *</label>
                 <input name="student_code" value="<?php echo e($student['student_code']); ?>" required class="form-control">
+
+                <label>Learner Type</label>
+                <select name="learner_type" class="form-control">
+                    <option value="">— Not set —</option>
+                    <?php foreach (learner_type_options() as $ltValue => $ltLabel): ?>
+                        <option value="<?php echo e($ltValue); ?>" <?php echo ($student['learner_type'] ?? null) === $ltValue ? 'selected' : ''; ?>><?php echo e($ltLabel); ?></option>
+                    <?php endforeach; ?>
+                </select>
 
                 <label>Enrollment Date</label>
                 <input type="date" name="enrollment_date" value="<?php echo e($student['enrollment_date']); ?>" class="form-control">

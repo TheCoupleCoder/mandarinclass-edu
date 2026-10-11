@@ -19,6 +19,7 @@ $pdo = $db->connect();
 ensure_packages_schema($pdo);       // DDL — levels/programmes, for each student's own level
 ensure_credits_schema($pdo);        // DDL — credit_ledger
 ensure_student_levels_schema($pdo); // DDL — student_levels, for student_current_level()
+ensure_student_learner_type_column($pdo); // DDL — students.learner_type (Adult / Kid)
 
 // A teacher only sees students at a branch they're assigned to (read-only —
 // module_students grants teachers 'view' only, so Add/Edit/Deactivate/Delete
@@ -34,6 +35,11 @@ if ($isTeacher) {
 }
 
 $search = trim($_GET['search'] ?? '');
+// Learner type filter: ADULT / KID, or UNSET for students not categorised yet.
+$learnerType = strtoupper(trim($_GET['learner_type'] ?? ''));
+if ($learnerType !== 'UNSET' && learner_type_from_input($learnerType) === null) {
+    $learnerType = '';
+}
 
 $sql = "
     SELECT
@@ -68,20 +74,33 @@ if (is_branch_scoped()) {
     $params['scope_branch'] = (int)current_branch_id();
 }
 
+$where = [];
+
 if ($search !== '') {
     // Distinct placeholders: with PDO::ATTR_EMULATE_PREPARES=false, a named
     // placeholder cannot be reused across multiple tokens (throws HY093).
-    $sql .= "
-        WHERE u.full_name LIKE :s1
-           OR u.email LIKE :s2
-           OR s.student_code LIKE :s3
-           OR u.mobile_number LIKE :s4
-    ";
+    $where[] = "(
+        u.full_name LIKE :s1
+        OR u.email LIKE :s2
+        OR s.student_code LIKE :s3
+        OR u.mobile_number LIKE :s4
+    )";
     $like = '%' . $search . '%';
     $params['s1'] = $like;
     $params['s2'] = $like;
     $params['s3'] = $like;
     $params['s4'] = $like;
+}
+
+if ($learnerType === 'UNSET') {
+    $where[] = "s.learner_type IS NULL";
+} elseif ($learnerType !== '') {
+    $where[] = "s.learner_type = :learner_type";
+    $params['learner_type'] = $learnerType;
+}
+
+if ($where) {
+    $sql .= " WHERE " . implode(' AND ', $where);
 }
 
 $sql .= " GROUP BY s.id";
@@ -152,8 +171,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <form method="get">
                 <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search student..." value="<?php echo e($search); ?>">
+                    <select name="learner_type" onchange="this.form.submit()">
+                        <option value="">All learner types</option>
+                        <?php foreach (learner_type_options() as $ltValue => $ltLabel): ?>
+                            <option value="<?php echo e($ltValue); ?>" <?php echo $learnerType === $ltValue ? 'selected' : ''; ?>><?php echo e($ltLabel); ?></option>
+                        <?php endforeach; ?>
+                        <option value="UNSET" <?php echo $learnerType === 'UNSET' ? 'selected' : ''; ?>>Not set</option>
+                    </select>
                     <button type="submit">Search</button>
-                    <?php if ($search !== ''): ?>
+                    <?php if ($search !== '' || $learnerType !== ''): ?>
                         <a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php" class="btn-link">Clear ✕</a>
                     <?php endif; ?>
                 </div>
@@ -165,6 +191,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tr>
                         <th>Code</th>
                         <th>Name</th>
+                        <th>Type</th>
                         <th>Email</th>
                         <th>Branches</th>
                         <th>Level</th>
@@ -177,6 +204,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr>
                             <td data-label="Code"><?php echo e($student['student_code']); ?></td>
                             <td data-label="Name"><?php echo e($student['full_name']); ?></td>
+                            <td data-label="Type">
+                                <?php if (empty($student['learner_type'])): ?>
+                                    <span class="muted-text">Not set</span>
+                                <?php else: ?>
+                                    <span class="learner-badge learner-<?php echo e(strtolower($student['learner_type'])); ?>"><?php echo e(learner_type_label($student['learner_type'])); ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td data-label="Email"><?php echo e($student['email']); ?></td>
                             <td data-label="Branches"><?php echo e($student['branches']); ?></td>
                             <td data-label="Level">
@@ -213,7 +247,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                     <?php if (empty($students)): ?>
                         <tr>
-                            <td data-label="" colspan="7">No students found.</td>
+                            <td data-label="" colspan="8">No students found.</td>
                         </tr>
                     <?php endif; ?>
                     </tbody>
@@ -230,6 +264,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     padding:2px 9px; border-radius:999px; white-space:nowrap;
 }
 .credit-badge-zero { color:#b00020; background:#ffe4e4; }
+.learner-badge {
+    font-size:12px; font-weight:600; padding:2px 9px; border-radius:999px; white-space:nowrap;
+}
+.learner-adult { color:#1f4e8c; background:#e3edfa; }
+.learner-kid   { color:#8a4b00; background:#fff0d9; }
 </style>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

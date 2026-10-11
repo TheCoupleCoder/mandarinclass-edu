@@ -7,21 +7,24 @@
  *
  * Set $pagParam before including to drive a second paginated table on the same
  * page from its own query param (e.g. 'mpage'), so the two don't move together.
- * Defaults to 'page'. It is unset afterwards, so each include states its own.
+ * Defaults to 'page'. Set $pagHash (e.g. '#missing-attendance') to land back on
+ * that section instead of the top of the page. Both are unset afterwards, so
+ * each include states its own.
  */
 $pagParam = $pagParam ?? 'page';
+$pagHash  = $pagHash  ?? '';
 
 $pagBaseParams = $_GET;
 unset($pagBaseParams[$pagParam]);
 
-$pagUrl = static function (int $p) use ($pagBaseParams, $pagParam): string {
+$pagUrl = static function (int $p) use ($pagBaseParams, $pagParam, $pagHash): string {
     $args = $pagBaseParams;
     if ($p > 1) {
         $args[$pagParam] = $p;
     } else {
         unset($args[$pagParam]);
     }
-    return '?' . http_build_query($args);
+    return '?' . http_build_query($args) . $pagHash;
 };
 
 $pagShownFrom = $total > 0 ? (($page - 1) * $perPage) + 1 : 0;
@@ -69,4 +72,4 @@ $pagShownTo   = min($page * $perPage, $total);
     <?php endif; ?>
 </div>
 
-<?php unset($pagParam); // each include declares its own
+<?php unset($pagParam, $pagHash); // each include declares its own
