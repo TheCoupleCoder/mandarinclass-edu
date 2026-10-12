@@ -461,7 +461,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 if (choice.convert) { data.convert = '1'; data.price_basis = choice.priceBasis || 'low'; }
                 sel.disabled = true;
                 rdPost('<?php echo BASE_URL; ?>/modules/admin/attendance/promote-level.php', data).then(function (d) {
-                    if (d.ok) { window.location.href = window.location.pathname + window.location.search + '&rd_msg=' + encodeURIComponent('Level changed.'); }
+                    if (d.ok) { rdReloadWithMsg('Level changed.'); }
                     else { sel.disabled = false; sel.value = prev; rdToast(d.error || 'Could not change the level.'); }
                 });
             });

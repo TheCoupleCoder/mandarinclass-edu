@@ -135,7 +135,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 check_in: r.querySelector('.js-in').value, check_out: r.querySelector('.js-out').value })
                 .then(function (d) {
                     sv.disabled = false;
-                    if (d.ok) { window.location.href = window.location.pathname + window.location.search + (window.location.search ? '&' : '?') + 'rd_msg=' + encodeURIComponent(d.message); }
+                    if (d.ok) { rdReloadWithMsg(d.message); }
                     else { rdToast(d.error || 'Not saved.'); }
                 });
         }

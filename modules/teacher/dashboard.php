@@ -389,7 +389,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             btn.disabled = true;
             rdPost(CLOCK, { action: btn.getAttribute('data-action'), class_session_id: btn.getAttribute('data-session'), date: btn.getAttribute('data-date') })
                 .then(function (d) {
-                    if (d.ok) { window.location.href = window.location.pathname + '?rd_msg=' + encodeURIComponent(d.message); }
+                    if (d.ok) { rdReloadWithMsg(d.message); }
                     else { btn.disabled = false; rdToast(d.error || 'Could not save.'); }
                 });
             return;
