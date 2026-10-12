@@ -270,7 +270,12 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <div class="rd-muted" style="margin-top:3px;"><?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?></div>
                     </div>
                     <div class="rd-acts js-acts">
-                        <button type="button" class="rd-btn rd-btn-quiet js-drop" data-label="<?php echo e($o['class_name'] . ' on ' . date('D j M', strtotime($o['date']))); ?>">Can't make it</button>
+                        <?php if (!empty($o['is_online']) && (int)$o['usual_teacher_id'] === $teacherId): ?>
+                            <?php // Their own online class: nothing to release (no sign-up row) — it's theirs every week. ?>
+                            <a class="rd-btn rd-btn-quiet" href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php?type=online">Manage</a>
+                        <?php else: ?>
+                            <button type="button" class="rd-btn rd-btn-quiet js-drop" data-label="<?php echo e($o['class_name'] . ' on ' . date('D j M', strtotime($o['date']))); ?>">Can't make it</button>
+                        <?php endif; ?>
                     </div>
                 </div>
             <?php endforeach; ?>

@@ -118,7 +118,8 @@ function fmt_hours(int $minutes): string
  * $end, for active classes/sessions, honouring each class's start/end dates and
  * skipping dates marked "not held". Optional $branchIds limits the branches
  * (null = all). Each row carries the effective teacher (an explicit claim or
- * assignment — class_session_teacher_assignments) and the class's usual teacher.
+ * assignment — class_session_teacher_assignments; for an online class with none,
+ * its owner) and the class's usual teacher.
  *
  * Returns rows sorted by date then start time:
  *   class_session_id, date, day_of_week, start_time, end_time, class_id,
@@ -205,6 +206,13 @@ function teaching_occurrences(PDO $pdo, string $start, string $end, ?array $bran
         $k = $r['class_session_id'] . '|' . $r['date'];
         $r['teacher_id'] = isset($who[$k]) ? (int)$who[$k]['teacher_id'] : null;
         $r['teacher_name'] = $who[$k]['full_name'] ?? null;
+        // An online class is run by the teacher who created it — nobody "signs
+        // up" for their own online class, so with no explicit assignment for the
+        // date it falls to the owner. (In-person classes stay open until claimed.)
+        if ($r['teacher_id'] === null && (int)$r['is_online'] === 1 && !empty($r['usual_teacher_id'])) {
+            $r['teacher_id'] = (int)$r['usual_teacher_id'];
+            $r['teacher_name'] = $r['usual_teacher_name'];
+        }
     }
     unset($r);
 
