@@ -57,15 +57,24 @@
 
     window.rdReloadSoon = function (ms) { setTimeout(function () { window.location.reload(); }, ms || 700); };
 
+    // Reload the current page and show msg as a toast once it's back. Builds on
+    // the full href, never location.pathname: a path that starts with "//" (a
+    // BASE_URL with a trailing slash gives "//modules/...") would be read as a
+    // protocol-relative URL to a host named "modules".
+    window.rdReloadWithMsg = function (msg) {
+        var u = new URL(window.location.href);
+        u.searchParams.set('rd_msg', msg);
+        window.location.href = u.href;
+    };
+
     // Show a toast passed through the URL (?rd_msg=...) after a redirect, then tidy the URL.
     document.addEventListener('DOMContentLoaded', function () {
-        var p = new URLSearchParams(window.location.search);
-        var m = p.get('rd_msg');
+        var u = new URL(window.location.href);
+        var m = u.searchParams.get('rd_msg');
         if (m) {
             window.rdToast(m);
-            p.delete('rd_msg');
-            var q = p.toString();
-            history.replaceState(null, '', window.location.pathname + (q ? '?' + q : '') + window.location.hash);
+            u.searchParams.delete('rd_msg');
+            history.replaceState(null, '', u.href);
         }
     });
 })();

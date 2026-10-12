@@ -37,12 +37,17 @@ $class = null;
 if ($isEdit) {
     $cStmt = $pdo->prepare("
         SELECT c.* FROM classes c
-        WHERE c.id = :id AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :t) LIMIT 1
+        WHERE c.id = :id
+          AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :t)
+          AND (c.teacher_id = :owner OR COALESCE(c.is_online, 0) = 0)
+        LIMIT 1
     ");
-    $cStmt->execute(['id' => $classId, 't' => $teacherId]);
+    // Online classes: only the teacher who owns it. In-person ones still load so
+    // the "set up by the office" message below explains why it can't be edited.
+    $cStmt->execute(['id' => $classId, 't' => $teacherId, 'owner' => $teacherId]);
     $class = $cStmt->fetch();
     if (!$class) {
-        render_error_page('Class not found, or not at one of your branches.', 404);
+        render_error_page('Class not found, or it belongs to another teacher.', 404);
     }
     if ((int)$class['is_online'] !== 1) {
         render_error_page('In-person classes are set up by the office. Ask an admin to change this class.', 403);

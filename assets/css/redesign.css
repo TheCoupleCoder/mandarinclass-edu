@@ -204,3 +204,17 @@ textarea.rd-input { padding: 10px 12px; min-height: 100px; resize: vertical; lin
 }
 
 .sidebar-menu .rd-nav-sep { height: 1px; background: rgba(255,255,255,.12); margin: 10px 12px; list-style: none; }
+
+/* Teacher "My classes" weekly timetable */
+.rd-sched td { padding: 6px; }
+.rd-sched-item { display: block; padding: 8px 10px; margin-bottom: 6px; border-radius: 8px; border-left: 4px solid; text-decoration: none; color: var(--text-main); line-height: 1.3; }
+.rd-sched-item:last-child { margin-bottom: 0; }
+.rd-sched-item.is-inperson { background: var(--rd-neutral-bg); border-left-color: var(--rd-neutral-fg); }
+.rd-sched-item.is-online { background: var(--rd-info-bg); border-left-color: var(--rd-info-fg); }
+a.rd-sched-item:hover { filter: brightness(.96); }
+a.rd-sched-item:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.rd-sched-name { display: block; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.rd-sched-meta { display: block; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.rd-sched-key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; border-left: 3px solid; }
+.rd-sched-key.is-inperson { background: var(--rd-neutral-bg); border-left-color: var(--rd-neutral-fg); }
+.rd-sched-key.is-online { background: var(--rd-info-bg); border-left-color: var(--rd-info-fg); }
