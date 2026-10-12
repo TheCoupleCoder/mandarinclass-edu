@@ -1,7 +1,12 @@
 <?php
 $pageTitle = 'Review Payment Proof';
 
-require_once __DIR__ . '/../../../includes/header.php';
+// The approve / reject decision runs before any output (header.php is included
+// just before the markup), so its redirect never depends on output buffering.
+require_once __DIR__ . '/../../../includes/auth.php';
+require_once __DIR__ . '/../../../includes/functions.php';
+require_login();
+enforce_csrf_protection();
 
 if (!is_admin_role()) {
     redirect('index.php');
@@ -186,7 +191,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'Proof ID ' . $proofId . ' approved — RM' . number_format($amount, 2) .
                         ' for billing ID ' . $proof['student_class_payment_id']);
 
-                    redirect('modules/admin/billing/proofs.php?approved=1');
+                    if (!empty($_POST['return_to'])) {
+                        flash_set('success', 'Payment of RM' . number_format($amount, 2) . ' recorded for ' . $proof['student_name'] . '. Receipt sent.');
+                    }
+                    redirect(rd_return_or('modules/admin/billing/proofs.php?approved=1'));
 
                 } catch (PDOException $e) {
                     $pdo->rollBack();
@@ -219,7 +227,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 audit_log('REJECT_PAYMENT_PROOF', 'BILLING',
                     'Proof ID ' . $proofId . ' rejected. Reason: ' . $adminNotes);
 
-                redirect('modules/admin/billing/proofs.php?rejected=1');
+                if (!empty($_POST['return_to'])) {
+                    flash_set('success', 'Sent back to ' . $proof['student_name'] . ' with your reason.');
+                }
+                redirect(rd_return_or('modules/admin/billing/proofs.php?rejected=1'));
             }
         }
     }
@@ -234,6 +245,7 @@ $isPending = $proof['status'] === 'PENDING';
 $isImage   = in_array(strtolower(pathinfo($proof['filename'], PATHINFO_EXTENSION)), ['jpg','jpeg','png','webp']);
 $fileUrl   = payment_proof_url($proof['filename']);
 
+require_once __DIR__ . '/../../../includes/header.php';
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 

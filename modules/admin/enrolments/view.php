@@ -87,6 +87,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'reviewed_by'     => $_SESSION['user_id'] ?? null,
             ]);
 
+            // Redesign: the level can be set in the same step (optional).
+            $approveLevelId = (int)($_POST['level_id'] ?? 0);
+            if ($approveLevelId > 0) {
+                ensure_student_levels_schema($pdo);
+                assign_student_level($pdo, (int)$account['student_id'], $approveLevelId, (int)($_SESSION['user_id'] ?? 0), 'Set when the registration was approved');
+            }
             audit_log('APPROVE_ENROLMENT', 'ENROLMENT',
                 'Approved registration ' . $sub['reference_code'] . ' — created student '
                 . $account['student_code'] . ' (user #' . $account['user_id'] . ')');
@@ -237,6 +243,23 @@ function enrRow(string $label, ?string $value, bool $showEmpty = false): void
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
+<?php
+// Redesign: levels for the approve form, and the other registrations still
+// waiting (so the reviewer can move straight to the next one).
+$approveLevels = $pdo->query("
+    SELECT l.id, l.name AS level_name, p.name AS programme_name
+    FROM levels l JOIN programmes p ON l.programme_id = p.id
+    WHERE l.status = 'ACTIVE' ORDER BY p.name, l.sort_order, l.name
+")->fetchAll();
+$queueParams = [];
+$queueStmt = $pdo->prepare("
+    SELECT id, full_name, reference_code, status FROM enrolment_submissions
+    WHERE status IN ('PAID', 'AMEND') AND id <> :me" . branch_scope_sql('branch_id', $queueParams) . "
+    ORDER BY COALESCE(paid_at, created_at), id LIMIT 8
+");
+$queueStmt->execute(array_merge($queueParams, ['me' => $submissionId]));
+$queue = $queueStmt->fetchAll();
+?>
 <main class="main-content">
     <div class="topbar">
         <div>
@@ -265,6 +288,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
 
         <?php flash_render(); ?>
+
+        <?php if ($queue): ?>
+            <div class="rd-row" style="margin-bottom:16px;gap:8px;" role="navigation" aria-label="Other registrations waiting">
+                <span class="rd-muted rd-small">Also waiting (<?php echo count($queue); ?>):</span>
+                <?php foreach ($queue as $q): ?>
+                    <a class="rd-pill" href="view.php?id=<?php echo (int)$q['id']; ?>"><?php echo e($q['full_name']); ?> <span class="rd-pill-sub">· <?php echo e($q['reference_code']); ?></span></a>
+                <?php endforeach; ?>
+            </div>
+        <?php endif; ?>
 
         <?php if ($error): ?>
             <div class="alert-error"><?php echo e($error); ?></div>
@@ -452,11 +484,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 The temporary password was emailed and is not stored. If they never received it,
                                 set a new one from the user record.
                             </p>
-                            <p>
-                                <a class="btn-dark" href="<?php echo BASE_URL; ?>/modules/admin/students/edit.php?id=<?php echo (int)$createdUser['student_id']; ?>">
-                                    Open student record
-                                </a>
-                            </p>
+                            <div class="rd-row" style="margin:6px 0 10px;">
+                                <?php if (can('create', 'module_billing')): ?>
+                                    <a class="rd-btn rd-btn-primary" href="<?php echo BASE_URL; ?>/modules/admin/billing/sell-package.php?student_id=<?php echo (int)$createdUser['student_id']; ?>&new=1">Take first package payment</a>
+                                <?php endif; ?>
+                                <a class="rd-btn rd-btn-ghost" href="<?php echo BASE_URL; ?>/modules/admin/students/view.php?id=<?php echo (int)$createdUser['student_id']; ?>">Open student page</a>
+                                <?php if ($queue): ?><a class="rd-btn rd-btn-ghost" href="view.php?id=<?php echo (int)$queue[0]['id']; ?>">Next registration →</a><?php endif; ?>
+                            </div>
                         <?php endif; ?>
 
                         <?php if ($createdPayment): ?>
@@ -576,6 +610,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     They asked for <strong><?php echo e(enrolment_session_label($requested)); ?></strong>.
                                 </p>
                             <?php endif; ?>
+
+                            <label style="margin-top:14px;">Level <span class="muted-text" style="font-weight:400;">(optional)</span></label>
+                            <select name="level_id" class="form-control">
+                                <option value="0">Set later</option>
+                                <?php $lvProg = null; foreach ($approveLevels as $lo):
+                                    if ($lo['programme_name'] !== $lvProg) { if ($lvProg !== null) echo '</optgroup>'; $lvProg = $lo['programme_name']; echo '<optgroup label="' . e($lvProg) . '">'; } ?>
+                                    <option value="<?php echo (int)$lo['id']; ?>" <?php echo (int)($_POST['level_id'] ?? 0) === (int)$lo['id'] ? 'selected' : ''; ?>><?php echo e($lo['level_name']); ?></option>
+                                <?php endforeach; if ($lvProg !== null) echo '</optgroup>'; ?>
+                            </select>
+                            <p class="muted-text" style="font-size:12.5px;margin:4px 0 0;">Every class they attend uses a credit from this level.</p>
 
                             <label style="margin-top:14px;">Enrolment date</label>
                             <input type="date" name="enrollment_date" class="form-control"

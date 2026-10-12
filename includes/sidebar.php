@@ -31,75 +31,76 @@ $groups = []; // each: ['label' => string, 'items' => string[] of <li>]
 
 if (is_admin_role($currentRole)) {
 
-    $groups[] = ['label' => '', 'items' => [
-        nav_li('Dashboard', '/modules/admin/dashboard.php'),
-    ]];
-
-    $people = [];
-    if (can('view', 'module_users'))    $people[] = nav_li('Users', '/modules/admin/users/index.php', '/modules/admin/users/');
-    if (can('view', 'module_teachers')) $people[] = nav_li('Teachers', '/modules/admin/teachers/index.php', '/modules/admin/teachers/');
-    if (can('view', 'module_students')) $people[] = nav_li('Students', '/modules/admin/students/index.php', '/modules/admin/students/');
-    // Public registrations share module_students: approving one creates a
-    // student, so the same permission governs both. No queue badge here on
-    // purpose — it would cost a COUNT(*) on every admin page render, and the
-    // Registrations page already shows the counts on its tabs.
-    if (can('view', 'module_students')) $people[] = nav_li('Registrations', '/modules/admin/enrolments/index.php', '/modules/admin/enrolments/');
-    $groups[] = ['label' => 'People', 'items' => $people];
-
-    $teaching = [];
-    if (can('view', 'module_branches'))       $teaching[] = nav_li('Branches', '/modules/admin/branches/index.php', '/modules/admin/branches/');
-    if (can('view', 'module_classes'))        $teaching[] = nav_li('Classes', '/modules/admin/classes/index.php', '/modules/admin/classes/');
-    if (can('view', 'module_online_classes')) $teaching[] = nav_li('Online Classes', '/modules/admin/online-classes/index.php', '/modules/admin/online-classes/');
-    if (can('view', 'module_attendance'))     $teaching[] = nav_li('Attendance', '/modules/admin/attendance/index.php', '/modules/admin/attendance/');
-    $groups[] = ['label' => 'Classes & Scheduling', 'items' => $teaching];
-
-    $finance = [];
-    if (can('view', 'module_packages')) {
-        $pkgMatch = nav_active('/modules/admin/packages/index.php')
-            ?: nav_active('/modules/admin/packages/programmes.php')
-            ?: nav_active('/modules/admin/packages/levels.php')
-            ?: nav_active('/modules/admin/packages/create.php')
-            ?: nav_active('/modules/admin/packages/edit.php');
-        $finance[] = '<li><a href="' . BASE_URL . '/modules/admin/packages/index.php" class="' . $pkgMatch . '">Packages</a></li>';
-        $finance[] = nav_li('Student Credits', '/modules/admin/packages/credits.php', '/modules/admin/packages/credit');
+    // Flat, always-visible menu (portal redesign): nine task-based items, no
+    // fold-out groups. Older pages stay reachable from the page they belong to
+    // (e.g. Branches, Packages, Users, Audit, Backup now live under Settings).
+    // The two "waiting for you" counts are cheap indexed COUNTs, branch-scoped.
+    $navBadgeReg = 0;
+    $navBadgeProof = 0;
+    try {
+        require_once __DIR__ . '/../config/database.php';
+        $navPdo = (new Database())->connect();
+        if (can('view', 'module_students')) {
+            $navP = [];
+            $navQ = $navPdo->prepare("SELECT COUNT(*) FROM enrolment_submissions WHERE status IN ('PAID', 'AMEND')" . branch_scope_sql('branch_id', $navP));
+            $navQ->execute($navP);
+            $navBadgeReg = (int)$navQ->fetchColumn();
+        }
+        if (can('view', 'module_billing')) {
+            $navP = [];
+            $navQ = $navPdo->prepare("SELECT COUNT(*) FROM payment_proofs pp WHERE pp.status = 'PENDING'" . branch_scope_student_sql('pp.student_id', $navP));
+            $navQ->execute($navP);
+            $navBadgeProof = (int)$navQ->fetchColumn();
+        }
+    } catch (Throwable $e) {
+        // A missing table on an older install must never break the menu.
     }
-    if (can('view', 'module_billing')) $finance[] = nav_li('Billing', '/modules/admin/billing/index.php', '/modules/admin/billing/');
-    $groups[] = ['label' => 'Finance', 'items' => $finance];
+    $navBadge = static fn(int $n): string => $n > 0 ? ' <span class="rd-badge">' . $n . '</span>' : '';
 
-    $insights = [];
-    if (can('view', 'module_reports')) $insights[] = nav_li('Reports', '/modules/admin/reports/index.php', '/modules/admin/reports/');
-    if (can('view', 'module_audit'))   $insights[] = nav_li('Audit Logs', '/modules/admin/audit/index.php', '/modules/admin/audit/');
-    $groups[] = ['label' => 'Reports & Logs', 'items' => $insights];
+    $main = [nav_li('Today', '/modules/admin/dashboard.php')];
+    if (can('view', 'module_students')) {
+        $main[] = '<li><a href="' . BASE_URL . '/modules/admin/students/index.php" class="rd-nav ' . nav_active('/modules/admin/students/') . '">Students</a></li>';
+        $main[] = '<li><a href="' . BASE_URL . '/modules/admin/enrolments/index.php" class="rd-nav ' . nav_active('/modules/admin/enrolments/') . '">Registrations' . $navBadge($navBadgeReg) . '</a></li>';
+    }
+    if (can('view', 'module_classes')) {
+        $clsActive = nav_active('/modules/admin/classes/') ?: nav_active('/modules/admin/online-classes/');
+        $main[] = '<li><a href="' . BASE_URL . '/modules/admin/classes/index.php" class="' . $clsActive . '">Classes</a></li>';
+    }
+    if (can('view', 'module_attendance')) $main[] = nav_li('Attendance', '/modules/admin/attendance/index.php', '/modules/admin/attendance/');
+    if (can('view', 'module_teachers'))   $main[] = nav_li('Teachers', '/modules/admin/teachers/index.php', '/modules/admin/teachers/');
+    if (can('view', 'module_billing')) {
+        $payActive = nav_active('/modules/admin/billing/') ?: nav_active('/modules/admin/packages/credit');
+        $main[] = '<li><a href="' . BASE_URL . '/modules/admin/billing/index.php" class="rd-nav ' . $payActive . '">Payments' . $navBadge($navBadgeProof) . '</a></li>';
+    }
+    if (can('view', 'module_reports')) $main[] = nav_li('Reports', '/modules/admin/reports/index.php', '/modules/admin/reports/');
 
-    $system = [];
-    // Head-office tools — a branch admin has no business in the security
-    // dashboard, the backup tool, release control or time travel.
-    if (!$isBranchAdmin) {
-        $system[] = nav_li('Security', '/modules/admin/security/index.php', '/modules/admin/security/');
+    $hasSettings = can('view', 'module_branches') || can('view', 'module_packages') || can('view', 'module_users')
+        || can('view', 'module_audit') || !$isBranchAdmin;
+    if ($hasSettings) {
+        $setActive = nav_active('/modules/admin/settings/') ?: nav_active('/modules/admin/branches/')
+            ?: nav_active('/modules/admin/packages/index.php') ?: nav_active('/modules/admin/packages/programmes.php')
+            ?: nav_active('/modules/admin/packages/levels.php') ?: nav_active('/modules/admin/packages/fees.php')
+            ?: nav_active('/modules/admin/packages/create.php') ?: nav_active('/modules/admin/packages/edit.php')
+            ?: nav_active('/modules/admin/users/') ?: nav_active('/modules/admin/audit/') ?: nav_active('/modules/admin/security/')
+            ?: nav_active('/modules/admin/backup/') ?: nav_active('/modules/admin/features/') ?: nav_active('/modules/admin/email-test.php')
+            ?: nav_active('/modules/admin/time-travel.php');
+        $main[] = '<li><a href="' . BASE_URL . '/modules/admin/settings/index.php" class="' . $setActive . '">Settings</a></li>';
     }
-    if ($isSuper && sim_date_enabled()) $system[] = nav_li('⏱ Time Travel', '/modules/admin/time-travel.php');
-    if ($isSuper) {
-        $system[] = nav_li('Backup', '/modules/admin/backup/index.php', '/modules/admin/backup/');
-        $system[] = nav_li('Feature Flags', '/modules/admin/features/index.php', '/modules/admin/features/');
-        $system[] = nav_li('Email Test', '/modules/admin/email-test.php');
-    }
-    $groups[] = ['label' => 'System', 'items' => $system];
+    $groups[] = ['label' => '', 'items' => $main];
 
 } elseif ($currentRole === ROLE_TEACHER) {
 
-    $groups[] = ['label' => '', 'items' => [
-        nav_li('Dashboard', '/modules/teacher/dashboard.php'),
-    ]];
-
-    $teach = [];
-    if (can('view', 'module_classes'))        $teach[] = nav_li('My Classes', '/modules/teacher/classes/index.php', '/modules/teacher/classes/');
-    if (can('view', 'module_online_classes')) $teach[] = nav_li('My Availability', '/modules/teacher/availability/index.php', '/modules/teacher/availability/');
-    if (can('view', 'module_attendance'))     $teach[] = nav_li('Attendance', '/modules/admin/attendance/index.php', '/modules/admin/attendance/');
-    $groups[] = ['label' => 'Teaching', 'items' => $teach];
-
-    $people = [];
-    if (can('view', 'module_students')) $people[] = nav_li('Students', '/modules/admin/students/index.php', '/modules/admin/students/');
-    $groups[] = ['label' => 'People', 'items' => $people];
+    // Flat teacher menu (portal redesign). "My classes" covers in-person and
+    // online classes; the old "My Availability" page now lives inside it.
+    $teach = [nav_li('Dashboard', '/modules/teacher/dashboard.php')];
+    if (can('view', 'module_classes')) {
+        $tcActive = nav_active('/modules/teacher/classes/') ?: nav_active('/modules/teacher/availability/');
+        $teach[] = '<li><a href="' . BASE_URL . '/modules/teacher/classes/index.php" class="' . $tcActive . '">My classes</a></li>';
+    }
+    if (can('view', 'module_attendance')) $teach[] = nav_li('Attendance', '/modules/admin/attendance/index.php', '/modules/admin/attendance/');
+    $teach[] = nav_li('My hours', '/modules/teacher/hours.php');
+    if (can('view', 'module_students')) $teach[] = nav_li('Students', '/modules/admin/students/index.php', '/modules/admin/students/');
+    $groups[] = ['label' => '', 'items' => $teach];
 
 } elseif ($currentRole === ROLE_STUDENT) {
 
@@ -114,12 +115,22 @@ if (is_admin_role($currentRole)) {
     $groups[] = ['label' => 'My Learning', 'items' => $learn];
 }
 
-// Account group — shown to everyone, always last.
-$groups[] = ['label' => 'Account', 'items' => [
-    nav_li('My Profile', '/modules/account/profile.php'),
-    nav_li('Change Password', '/modules/account/change-password.php'),
-    '<li><a href="' . BASE_URL . '/logout.php">Logout</a></li>',
-]];
+// Account group — always last. Staff get it flat (My profile covers editing
+// details and the password); students keep their original grouped menu.
+if ($currentRole === ROLE_STUDENT) {
+    $groups[] = ['label' => 'Account', 'items' => [
+        nav_li('My Profile', '/modules/account/profile.php'),
+        nav_li('Change Password', '/modules/account/change-password.php'),
+        '<li><a href="' . BASE_URL . '/logout.php">Logout</a></li>',
+    ]];
+} else {
+    $profActive = nav_active('/modules/account/');
+    $groups[] = ['label' => '', 'items' => [
+        '<li class="rd-nav-sep"></li>',
+        '<li><a href="' . BASE_URL . '/modules/account/profile.php" class="' . $profActive . '">My profile</a></li>',
+        '<li><a href="' . BASE_URL . '/logout.php">Log out</a></li>',
+    ]];
+}
 ?>
 
 <button class="sidebar-toggle" id="sidebarToggle" aria-label="Open menu">

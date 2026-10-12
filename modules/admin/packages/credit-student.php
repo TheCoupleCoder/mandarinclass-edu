@@ -61,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($ok) {
                 audit_log('GRANT_CREDITS', 'PACKAGES',
                     'Granted package ID ' . $packageId . ' credits to student ID ' . $studentId);
-                flash_set('success', 'Credits updated.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
+                flash_set('success', 'Credits updated.'); redirect(rd_return_or('modules/admin/packages/credit-student.php?student_id=' . $studentId));
             }
             $error = 'That package no longer exists.';
         }
@@ -87,13 +87,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $current = credit_balance($pdo, $studentId, $levelId);
             $delta   = $target - $current;
             if ($delta === 0) {
-                flash_set('success', 'No change — the balance was already at that value.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
+                flash_set('success', 'No change — the balance was already at that value.'); redirect(rd_return_or('modules/admin/packages/credit-student.php?student_id=' . $studentId));
             }
             credit_record($pdo, $studentId, $levelId, $delta, $reason, ['note' => $note]);
             audit_log('ADJUST_CREDITS', 'PACKAGES',
                 'Set balance to ' . $target . ' (delta ' . ($delta > 0 ? '+' : '') . $delta . ', ' . $reason
                 . ') for student ID ' . $studentId . ' level ' . $levelId);
-            flash_set('success', 'Credits updated.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
+            flash_set('success', 'Credits updated.'); redirect(rd_return_or('modules/admin/packages/credit-student.php?student_id=' . $studentId));
         }
     } elseif ($action === 'adjust') {
         require_permission('edit', 'module_packages');
@@ -114,7 +114,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             audit_log('ADJUST_CREDITS', 'PACKAGES',
                 'Adjusted credits by ' . $delta . ' (' . $reason . ') for student ID ' . $studentId
                 . ' level ' . $levelId);
-            flash_set('success', 'Credits updated.'); redirect('modules/admin/packages/credit-student.php?student_id=' . $studentId);
+            flash_set('success', 'Credits updated.'); redirect(rd_return_or('modules/admin/packages/credit-student.php?student_id=' . $studentId));
         }
     }
 }

@@ -1,5 +1,12 @@
 <?php
-$pageTitle = 'Admin Dashboard';
+/**
+ * Admin "Today" (portal redesign) — one "To do" list of everything waiting for
+ * the office, each with a count and the button that deals with it, plus the
+ * headline totals, today's classes and the latest payments.
+ *
+ * Everything is branch-scoped for a branch admin, exactly as before.
+ */
+$pageTitle = 'Today';
 
 require_once __DIR__ . '/../../includes/header.php';
 
@@ -8,777 +15,380 @@ if (!is_admin_role()) {
 }
 
 require_once __DIR__ . '/../../config/database.php';
+$pdo = (new Database())->connect();
 
-$db = new Database();
-$pdo = $db->connect();
-
-ensure_online_class_columns($pdo); // DDL — ensures is_online/subject/capacity exist
+ensure_online_class_columns($pdo);
 ensure_class_session_teacher_assignments_table($pdo);
+ensure_class_session_bookings_table($pdo);
 
-$today = date('Y-m-d');
-$todayDay = strtoupper(date('l'));
+$isSuperAdmin   = current_user_role() === ROLE_SUPER_ADMIN;
+$showStudents   = $isSuperAdmin || (is_feature_enabled('module_students') && can('view', 'module_students'));
+$showAttendance = $isSuperAdmin || (is_feature_enabled('module_attendance') && can('view', 'module_attendance'));
+$showBilling    = $isSuperAdmin || (is_feature_enabled('module_billing') && can('view', 'module_billing'));
 
-$isSuperAdmin    = current_user_role() === ROLE_SUPER_ADMIN;
-$showStudents    = $isSuperAdmin || is_feature_enabled('module_students');
-$showAttendance  = $isSuperAdmin || is_feature_enabled('module_attendance');
-$showBilling     = $isSuperAdmin || is_feature_enabled('module_billing');
+$today   = app_today();
+$nowTs   = app_now();
+$nowTime = date('H:i:s', $nowTs);
+$scopeBranchIds = is_branch_scoped() ? (current_branch_id() !== null ? [current_branch_id()] : []) : null;
+$scopeBranchId  = is_branch_scoped() ? current_branch_id() : null;
 
-// Every figure and list on this dashboard is branch-scoped for a branch admin:
-// the stat cards, today's and this week's boards, and recent payments. Head
-// office (SUPER_ADMIN / ADMIN) sees the whole school, exactly as before.
-$totalStudents = 0;
+$scopedStudentIds = null; // null = every student
+if (is_branch_scoped()) {
+    $p = [];
+    $q = $pdo->prepare("SELECT s.id FROM students s WHERE 1 = 1" . branch_scope_student_sql('s.id', $p));
+    $q->execute($p);
+    $scopedStudentIds = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+}
+
+/* ---------- To do ---------- */
+$todo = [];
+
 if ($showStudents) {
     $p = [];
-    $st = $pdo->prepare("
-        SELECT COUNT(*) AS total
-        FROM students s
-        WHERE s.status = 'ACTIVE'
-        " . branch_scope_student_sql('s.id', $p) . "
-    ");
-    $st->execute($p);
-    $totalStudents = $st->fetch()['total'] ?? 0;
+    $q = $pdo->prepare("SELECT COUNT(*) AS n, MIN(paid_at) AS oldest FROM enrolment_submissions WHERE status IN ('PAID', 'AMEND')" . branch_scope_sql('branch_id', $p));
+    $q->execute($p);
+    $r = $q->fetch();
+    $todo['reg'] = ['n' => (int)$r['n'], 'oldest' => $r['oldest']];
+}
+if ($showBilling) {
+    ensure_payment_proofs_table($pdo);
+    $p = [];
+    $q = $pdo->prepare("SELECT COUNT(*) FROM payment_proofs pp WHERE pp.status = 'PENDING'" . branch_scope_student_sql('pp.student_id', $p));
+    $q->execute($p);
+    $todo['proof'] = (int)$q->fetchColumn();
 }
 
+$gaps = [];
+$branchTeachers = [];
+if ($showAttendance) {
+    foreach (teaching_occurrences($pdo, $today, date('Y-m-d', strtotime($today . ' +6 days')), $scopeBranchIds) as $o) {
+        if ($o['teacher_id'] !== null) {
+            continue;
+        }
+        if ($o['date'] === $today && $o['end_time'] <= $nowTime) {
+            continue;
+        }
+        $gaps[] = $o;
+    }
+    $gapCounts = occurrence_student_counts($pdo, $gaps);
+    foreach ($gaps as &$g) {
+        $g['students'] = $gapCounts[$g['class_session_id'] . '|' . $g['date']] ?? 0;
+        $bid = (int)$g['branch_id'];
+        if (!isset($branchTeachers[$bid])) {
+            $branchTeachers[$bid] = teachers_for_branch($pdo, $bid);
+        }
+    }
+    unset($g);
+
+    $missing = get_missing_attendance($pdo, date('Y-m-d', strtotime($today . ' -6 days')), $today, $scopeBranchId);
+    $missingSessions = [];
+    foreach ($missing as $m) {
+        $missingSessions[$m['class_session_id'] . '|' . $m['session_date']] = true;
+    }
+    $todo['unmarked'] = count($missingSessions);
+}
+
+if ($showStudents) {
+    $owed = credit_owed_by_student($pdo);
+    if ($scopedStudentIds !== null) {
+        $owed = array_intersect_key($owed, array_flip($scopedStudentIds));
+    }
+    $todo['owe'] = ['n' => count($owed), 'rm' => array_sum(array_column($owed, 'owed'))];
+
+    ensure_deposits_schema($pdo);
+    $p = [];
+    $q = $pdo->prepare("
+        SELECT d.id, d.amount, u.full_name, s.id AS student_id
+        FROM student_deposits d
+        JOIN students s ON s.id = d.student_id JOIN users u ON u.id = s.user_id
+        WHERE d.status = 'HELD' AND s.status <> 'ACTIVE'" . branch_scope_student_sql('s.id', $p) . "
+        ORDER BY u.full_name
+    ");
+    $q->execute($p);
+    $todo['deposits'] = $q->fetchAll();
+}
+
+$todoTotal = (int)(($todo['reg']['n'] ?? 0) > 0) + (int)(($todo['proof'] ?? 0) > 0) + (int)(count($gaps) > 0)
+    + (int)(($todo['unmarked'] ?? 0) > 0) + (int)(($todo['owe']['n'] ?? 0) > 0) + (int)(!empty($todo['deposits']));
+
+/* ---------- Totals ---------- */
 $p = [];
-$teacherScope = is_branch_scoped()
-    ? " AND t.id IN (SELECT teacher_id FROM teacher_branches WHERE 1 = 1"
-        . branch_scope_sql('branch_id', $p) . ") "
-    : '';
-$totalTeachersStmt = $pdo->prepare("
-    SELECT COUNT(*) AS total
-    FROM teachers t
-    WHERE t.status = 'ACTIVE'
-    $teacherScope
-");
-$totalTeachersStmt->execute($p);
-$totalTeachers = $totalTeachersStmt->fetch()['total'] ?? 0;
+$q = $pdo->prepare("SELECT COUNT(*) FROM students s WHERE s.status = 'ACTIVE'" . branch_scope_student_sql('s.id', $p));
+$q->execute($p);
+$totalStudents = (int)$q->fetchColumn();
 
 $p = [];
-$activeClassesStmt = $pdo->prepare("
-    SELECT COUNT(*) AS total
-    FROM classes c
-    WHERE c.status = 'ACTIVE'
-    " . branch_scope_sql('c.branch_id', $p) . "
-");
-$activeClassesStmt->execute($p);
-$activeClasses = $activeClassesStmt->fetch()['total'] ?? 0;
+$q = $pdo->prepare("SELECT COUNT(*) FROM classes c WHERE c.status = 'ACTIVE'" . branch_scope_sql('c.branch_id', $p));
+$q->execute($p);
+$activeClasses = (int)$q->fetchColumn();
 
-$unpaidBilling = 0;
+$collectedMonth = 0.0;
+$unpaidBilling = 0.0;
 if ($showBilling) {
     $p = [];
-    $st = $pdo->prepare("
-        SELECT COALESCE(SUM(amount_due - amount_paid), 0) AS total
-        FROM student_class_payments scp
-        WHERE scp.payment_status IN ('UNPAID', 'PARTIAL')
-        " . branch_scope_student_sql('scp.student_id', $p) . "
-    ");
-    $st->execute($p);
-    $unpaidBilling = $st->fetch()['total'] ?? 0;
+    $q = $pdo->prepare("
+        SELECT COALESCE(SUM(pt.amount), 0) FROM payment_transactions pt
+        JOIN student_class_payments scp ON scp.id = pt.student_class_payment_id
+        WHERE pt.payment_date >= :ms AND pt.payment_date < DATE_ADD(:me, INTERVAL 1 DAY)" . branch_scope_student_sql('scp.student_id', $p));
+    $q->execute(array_merge($p, ['ms' => date('Y-m-01', $nowTs), 'me' => $today]));
+    $collectedMonth = (float)$q->fetchColumn();
+
+    $p = [];
+    $q = $pdo->prepare("SELECT COALESCE(SUM(amount_due - amount_paid), 0) FROM student_class_payments scp
+        WHERE scp.payment_status IN ('UNPAID', 'PARTIAL')" . branch_scope_student_sql('scp.student_id', $p));
+    $q->execute($p);
+    $unpaidBilling = (float)$q->fetchColumn();
 }
 
-$todayParams = [];
-$todaySessionsStmt = $pdo->prepare("
-    SELECT
-        cs.id AS class_session_id,
-        cs.start_time,
-        cs.end_time,
-        c.id AS class_id,
-        c.class_name,
-        c.class_code,
-        c.branch_id,
-        b.branch_name,
-        u.full_name AS teacher_name
-    FROM class_sessions cs
-    INNER JOIN classes c ON cs.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
-    LEFT JOIN teachers t ON c.teacher_id = t.id
-    LEFT JOIN users u ON t.user_id = u.id
-    WHERE cs.day_of_week = :today_day
-      AND cs.status = 'ACTIVE'
-      AND c.status = 'ACTIVE'
-      " . branch_scope_sql('c.branch_id', $todayParams) . "
-    ORDER BY cs.start_time ASC
-    LIMIT 8
-");
-$todaySessionsStmt->execute(['today_day' => $todayDay] + $todayParams);
-$todaySessions = $todaySessionsStmt->fetchAll();
-
-// Per-date "actually coming" counts (roster adjusted by that date's booking
-// overrides) rather than a static count of everyone ever enrolled in the class.
-$todayCounts = get_session_date_student_counts($pdo, array_map(fn($s) => [
-    'class_session_id' => (int)$s['class_session_id'],
-    'class_id'          => (int)$s['class_id'],
-    'date'              => $today,
-], $todaySessions));
-foreach ($todaySessions as &$s) {
-    $s['student_count'] = $todayCounts[$s['class_session_id'] . '|' . $today] ?? 0;
-}
-unset($s);
-
-// Who's actually confirmed to teach each session shown today (a takeover may
-// differ from the class's default teacher) — batched into one query.
-$todayOccTeachers = get_session_teachers_for_range(
-    $pdo,
-    array_column($todaySessions, 'class_session_id'),
-    $today,
-    $today
-);
-
-// For the "Assign teacher" popup's search list — client-side filtered by branch.
-$assignableTeachers = $showAttendance ? active_teachers_with_branches($pdo) : [];
-
-// All active class sessions scheduled this week, grouped by weekday.
-$weekDays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
-
-$weekParams = [];
-$weekSessionsStmt = $pdo->prepare("
-    SELECT
-        cs.id AS class_session_id,
-        cs.day_of_week,
-        cs.start_time,
-        cs.end_time,
-        c.id AS class_id,
-        c.class_name,
-        c.class_code,
-        c.is_online,
-        c.branch_id,
-        b.branch_name,
-        u.full_name AS teacher_name
-    FROM class_sessions cs
-    INNER JOIN classes c ON cs.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
-    LEFT JOIN teachers t ON c.teacher_id = t.id
-    LEFT JOIN users u ON t.user_id = u.id
-    WHERE cs.status = 'ACTIVE'
-      AND c.status = 'ACTIVE'
-      " . branch_scope_sql('c.branch_id', $weekParams) . "
-    ORDER BY cs.start_time ASC
-");
-$weekSessionsStmt->execute($weekParams);
-$weekRows = $weekSessionsStmt->fetchAll();
-
-// Each row's real calendar date within the current week, then batched
-// per-date "actually coming" counts (see todayCounts above for why).
-foreach ($weekRows as &$weekRow) {
-    $weekRow['session_date'] = getSessionDateForSelectedWeek($today, $weekRow['day_of_week']);
-}
-unset($weekRow);
-
-$weekCounts = get_session_date_student_counts($pdo, array_map(fn($s) => [
-    'class_session_id' => (int)$s['class_session_id'],
-    'class_id'          => (int)$s['class_id'],
-    'date'              => $s['session_date'],
-], $weekRows));
-foreach ($weekRows as &$weekRow) {
-    $weekRow['student_count'] = $weekCounts[$weekRow['class_session_id'] . '|' . $weekRow['session_date']] ?? 0;
-}
-unset($weekRow);
-
-// Grouped by branch first, then by weekday within each branch — branches are
-// kept in a separate row of their own so classes from different branches never
-// mix in the same kanban board.
-$weekByBranch = [];
-foreach ($weekRows as $weekRow) {
-    $bid = (int)$weekRow['branch_id'];
-    if (!isset($weekByBranch[$bid])) {
-        $weekByBranch[$bid] = [
-            'branch_name' => $weekRow['branch_name'],
-            'days'        => array_fill_keys($weekDays, []),
-            'count'       => 0,
-        ];
-    }
-    if (isset($weekByBranch[$bid]['days'][$weekRow['day_of_week']])) {
-        $weekByBranch[$bid]['days'][$weekRow['day_of_week']][] = $weekRow;
-        $weekByBranch[$bid]['count']++;
+/* ---------- Today's classes ---------- */
+$todayOcc = $showAttendance ? teaching_occurrences($pdo, $today, $today, $scopeBranchIds) : [];
+$todayCounts = occurrence_student_counts($pdo, $todayOcc);
+$todayMarked = [];
+if ($todayOcc) {
+    $q = $pdo->prepare("SELECT class_session_id, COUNT(*) n FROM attendance WHERE DATE(attendance_date) = :d GROUP BY class_session_id");
+    $q->execute(['d' => $today]);
+    foreach ($q->fetchAll() as $r) {
+        $todayMarked[(int)$r['class_session_id']] = (int)$r['n'];
     }
 }
-uasort($weekByBranch, fn($a, $b) => strcasecmp($a['branch_name'], $b['branch_name']));
 
-$weekSessionCount = count($weekRows);
-$cardColors = ['#8b451e','#b36633','#c47253','#7a3a12','#a05228','#d4814a','#6e3415'];
-
-// Same takeover lookup, batched across every occurrence date in the current week.
-$weekStart = getSessionDateForSelectedWeek($today, 'MONDAY');
-$weekEnd   = date('Y-m-d', strtotime($weekStart . ' +6 days'));
-$weekOccTeachers = get_session_teachers_for_range(
-    $pdo,
-    array_column($weekRows, 'class_session_id'),
-    $weekStart,
-    $weekEnd
-);
-
+/* ---------- Latest payments ---------- */
 $recentPayments = [];
 if ($showBilling) {
-    ensure_package_billing_columns($pdo); // DDL — package/fee columns, needed by billing_item_*()
-
-    // LEFT JOIN (via billing_item_joins()) — an INNER JOIN on classes would
-    // silently drop every package sale, one-time fee, and deposit
-    // charge/return, since those transactions have class_id = NULL. Same bug
-    // class as the transaction report.
-    $recentParams = [];
-    $recentPaymentsStmt = $pdo->prepare("
-        SELECT
-            pt.payment_date,
-            pt.amount,
-            pt.payment_method,
-            pt.reference_no,
-            u.full_name AS student_name,
-            s.student_code,
-            scp.package_id,
-            scp.item_label,
-            " . billing_item_columns() . "
+    ensure_package_billing_columns($pdo);
+    $p = [];
+    $q = $pdo->prepare("
+        SELECT pt.payment_date, pt.amount, pt.payment_method, u.full_name AS student_name,
+               scp.package_id, scp.item_label, " . billing_item_columns() . "
         FROM payment_transactions pt
         INNER JOIN student_class_payments scp ON pt.student_class_payment_id = scp.id
         INNER JOIN students s ON scp.student_id = s.id
         INNER JOIN users u ON s.user_id = u.id
         " . billing_item_joins() . "
-        WHERE 1 = 1
-        " . branch_scope_student_sql('scp.student_id', $recentParams) . "
+        WHERE 1 = 1" . branch_scope_student_sql('scp.student_id', $p) . "
         ORDER BY pt.payment_date DESC, pt.id DESC
-        LIMIT 8
+        LIMIT 5
     ");
-    $recentPaymentsStmt->execute($recentParams);
-    $recentPayments = $recentPaymentsStmt->fetchAll();
+    $q->execute($p);
+    $recentPayments = $q->fetchAll();
 }
+
+$methodLabel = static fn(?string $m): string => ucwords(strtolower(str_replace('_', ' ', (string)$m)));
+$rm = static fn(float $v): string => 'RM ' . number_format($v, 2);
+$hour = (int)date('G', $nowTs);
+$greeting = $hour < 12 ? 'Good morning' : ($hour < 18 ? 'Good afternoon' : 'Good evening');
+$firstName = trim(explode(' ', (string)($_SESSION['full_name'] ?? ''))[0] ?? '');
 
 require_once __DIR__ . '/../../includes/sidebar.php';
 ?>
-
 <main class="main-content">
     <div class="topbar">
-        <h1>Admin Dashboard</h1>
+        <h1><?php echo e($greeting . ($firstName !== '' ? ', ' . $firstName : '')); ?></h1>
+        <div class="user-info">Welcome, <?php echo e($_SESSION['full_name'] ?? ''); ?></div>
     </div>
 
-    <div class="page-content">
-        <div class="dashboard-grid">
-            <?php if ($showStudents): ?>
-            <div class="dashboard-card">
-                <h3>Total Students</h3>
-                <div class="number"><?php echo e($totalStudents); ?></div>
+    <div class="page-content rd-stack">
+        <?php flash_render(); ?>
+        <div class="rd-row rd-between">
+            <div class="rd-muted"><?php echo e(date('l, j F', $nowTs)); ?> · <?php echo e(is_branch_scoped() ? (current_branch_name() ?? 'Your branch') : 'All branches'); ?></div>
+            <div class="rd-row">
+                <?php if ($showBilling && can('create', 'module_billing')): ?><a class="rd-btn rd-btn-ghost" href="<?php echo BASE_URL; ?>/modules/admin/billing/sell-package.php">Take payment</a><?php endif; ?>
+                <?php if ($showStudents && can('create', 'module_students')): ?><a class="rd-btn rd-btn-primary" href="<?php echo BASE_URL; ?>/modules/admin/students/new.php">+ New student</a><?php endif; ?>
             </div>
-            <?php endif; ?>
-
-            <div class="dashboard-card">
-                <h3>Total Teachers</h3>
-                <div class="number"><?php echo e($totalTeachers); ?></div>
-            </div>
-
-            <div class="dashboard-card">
-                <h3>Active Classes</h3>
-                <div class="number"><?php echo e($activeClasses); ?></div>
-            </div>
-
-            <?php if ($showBilling): ?>
-            <div class="dashboard-card">
-                <h3>Unpaid Billing</h3>
-                <div class="number">RM<?php echo number_format((float)$unpaidBilling, 2); ?></div>
-            </div>
-            <?php endif; ?>
         </div>
 
-        <style>
-            /* Branch tabs for "This Week's Classes" — segmented pill control, one board shown at a time. */
-            .branch-tabs {
-                display: flex; gap: 4px; flex-wrap: wrap;
-                background: var(--card-bg, #fffaf5);
-                border: 1px solid var(--border-light, #e8ddd3);
-                border-radius: 14px;
-                padding: 5px;
-                margin-bottom: 18px;
-            }
-            .branch-tab {
-                display: inline-flex; align-items: center; gap: 8px;
-                background: transparent; border: none; border-radius: 10px;
-                padding: 9px 16px; cursor: pointer; white-space: nowrap;
-                font-family: 'Inter', Arial, sans-serif; font-size: 13.5px; font-weight: 600;
-                color: var(--text-muted, #6d584a);
-                transition: background .18s ease, color .18s ease, box-shadow .18s ease;
-            }
-            .branch-tab:hover { background: rgba(139, 69, 30, .08); color: var(--primary-dark, #6e3415); }
-            .branch-tab.active {
-                background: linear-gradient(180deg, #9c5226 0%, var(--primary-dark) 100%);
-                color: #fff;
-                box-shadow: 0 3px 10px rgba(139, 69, 30, .3);
-            }
-            .branch-tab-count {
-                font-family: 'Inter', Arial, sans-serif;
-                font-size: 11px; font-weight: 700; min-width: 20px; text-align: center;
-                background: rgba(139, 69, 30, .12); color: var(--primary-dark, #6e3415);
-                padding: 2px 8px; border-radius: 999px;
-            }
-            .branch-tab.active .branch-tab-count { background: rgba(255, 255, 255, .25); color: #fff; }
-            .branch-tab-panel { display: none; }
-            .branch-tab-panel.active { display: block; animation: branchTabFade .18s ease; }
-            @keyframes branchTabFade {
-                from { opacity: 0; transform: translateY(3px); }
-                to   { opacity: 1; transform: none; }
-            }
-        </style>
-
-        <div class="content-card">
-            <div class="page-title-row">
-                <div>
-                    <h2>This Week's Classes</h2>
-                    <p class="muted-text">All active classes scheduled this week, grouped by branch and day.</p>
-                </div>
-
-                <a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php" class="primary-btn">
-                    Manage Classes
-                </a>
+        <section class="rd-card" aria-labelledby="todoT">
+            <div class="rd-row rd-between" style="align-items:baseline;">
+                <h2 class="rd-h2" id="todoT">To do</h2>
+                <span class="rd-muted"><?php echo $todoTotal === 0 ? 'Nothing waiting — all clear' : $todoTotal . ' thing' . ($todoTotal > 1 ? 's' : '') . ' need you today'; ?></span>
             </div>
 
-            <?php if ($weekSessionCount === 0): ?>
-                <div class="kanban-empty">No active classes scheduled this week.</div>
-            <?php else: ?>
-                <div class="branch-tabs" role="tablist">
-                    <?php $branchTabIndex = 0; ?>
-                    <?php foreach ($weekByBranch as $branchData): ?>
-                    <button type="button" role="tab" class="branch-tab<?php echo $branchTabIndex === 0 ? ' active' : ''; ?>" data-branch-tab="<?php echo $branchTabIndex; ?>">
-                        <?php echo e($branchData['branch_name']); ?>
-                        <span class="branch-tab-count"><?php echo $branchData['count']; ?></span>
-                    </button>
-                    <?php $branchTabIndex++; ?>
-                    <?php endforeach; ?>
-                </div>
+            <?php if (isset($todo['reg'])): $n = $todo['reg']['n']; ?>
+            <div class="rd-todo">
+                <div class="rd-count <?php echo $n ? 'rd-count-warn' : 'rd-count-ok'; ?>"><?php echo $n ?: '✓'; ?></div>
+                <div class="rd-grow"><div class="rd-title"><?php echo $n ? 'Online registrations waiting for review' : 'No registrations waiting'; ?></div>
+                    <div class="rd-muted"><?php echo $n ? 'Paid and uploaded a receipt.' . ($todo['reg']['oldest'] ? ' Oldest: ' . e(format_datetime_smart($todo['reg']['oldest'])) . '.' : '') : 'New ones from the website appear here.'; ?></div></div>
+                <?php if ($n): ?><a class="rd-btn rd-btn-primary" href="<?php echo BASE_URL; ?>/modules/admin/enrolments/index.php">Review</a><?php endif; ?>
+            </div>
+            <?php endif; ?>
 
-                <div class="branch-tab-panels">
-                    <?php $branchTabIndex = 0; ?>
-                    <?php foreach ($weekByBranch as $branchData): ?>
-                    <div class="branch-tab-panel<?php echo $branchTabIndex === 0 ? ' active' : ''; ?>" data-branch-panel="<?php echo $branchTabIndex; ?>">
-                        <?php $activeWeekDays = array_filter($branchData['days'], fn($s) => !empty($s)); ?>
-                        <div class="kanban-board">
-                            <?php foreach ($activeWeekDays as $weekDay => $sessions): ?>
-                            <div class="kanban-col">
-                                <div class="kanban-col-header">
-                                    <span class="kanban-col-title"><?php echo ucfirst(strtolower($weekDay)); ?></span>
-                                    <span class="kanban-col-count"><?php echo count($sessions); ?></span>
-                                </div>
+            <?php if (isset($todo['proof'])): $n = $todo['proof']; ?>
+            <div class="rd-todo">
+                <div class="rd-count <?php echo $n ? 'rd-count-warn' : 'rd-count-ok'; ?>"><?php echo $n ?: '✓'; ?></div>
+                <div class="rd-grow"><div class="rd-title"><?php echo $n ? 'Payment receipts to check' : 'No receipts to check'; ?></div>
+                    <div class="rd-muted">Students upload proof of a bank transfer from their portal.</div></div>
+                <?php if ($n): ?><a class="rd-btn rd-btn-primary" href="<?php echo BASE_URL; ?>/modules/admin/billing/index.php?tab=check">Check</a><?php endif; ?>
+            </div>
+            <?php endif; ?>
 
-                                <?php foreach ($sessions as $s): ?>
-                                <?php
-                                    $accentColor = $cardColors[$s['class_id'] % count($cardColors)];
-                                    $occDate = getSessionDateForSelectedWeek($today, $weekDay);
-                                    $occTeacherName = $weekOccTeachers[$s['class_session_id'] . '|' . $occDate]['full_name'] ?? null;
-                                ?>
-                                <?php $weekTeacherLabel = $occTeacherName ?? ($s['teacher_name'] ?? ''); ?>
-                                <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">
-                                    <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
-                                    <div class="kanban-card-code">
-                                        <?php echo e($s['class_code']); ?><?php echo !empty($s['is_online']) ? ' · Online' : ''; ?>
-                                    </div>
-                                    <div class="kanban-card-meta" data-teacher-key="<?php echo (int)$s['class_session_id']; ?>|<?php echo e($occDate); ?>">
-                                        <?php if ($occTeacherName): ?>
-                                            <?php echo e($occTeacherName); ?>
-                                        <?php elseif (!empty($s['teacher_name'])): ?>
-                                            <?php echo e($s['teacher_name']); ?> <small class="muted-text">(default)</small>
-                                        <?php else: ?>
-                                            <span class="muted-text">Unassigned</span>
-                                        <?php endif; ?>
-                                    </div>
-                                    <div class="kanban-card-footer">
-                                        <span class="kanban-card-time">
-                                            <?php echo e(substr($s['start_time'], 0, 5)); ?> – <?php echo e(substr($s['end_time'], 0, 5)); ?>
-                                        </span>
-                                        <span class="kanban-card-students">
-                                            <?php echo e($s['student_count']); ?> student<?php echo (int)$s['student_count'] !== 1 ? 's' : ''; ?>
-                                        </span>
-                                    </div>
-                                    <button type="button" class="assign-teacher-btn take-over-btn"
-                                            data-session-id="<?php echo (int)$s['class_session_id']; ?>"
-                                            data-date="<?php echo e($occDate); ?>"
-                                            data-class-name="<?php echo e($s['class_name']); ?>"
-                                            data-class-code="<?php echo e($s['class_code']); ?>"
-                                            data-branch-id="<?php echo (int)$s['branch_id']; ?>"
-                                            data-branch-name="<?php echo e($s['branch_name']); ?>"
-                                            data-time="<?php echo e(substr($s['start_time'], 0, 5)); ?> – <?php echo e(substr($s['end_time'], 0, 5)); ?>"
-                                            data-current-teacher="<?php echo e($weekTeacherLabel); ?>">
-                                        Assign
-                                    </button>
-                                </div>
-                                <?php endforeach; ?>
+            <?php if ($showAttendance): $n = count($gaps); ?>
+            <div class="rd-todo">
+                <div class="rd-count <?php echo $n ? 'rd-count-warn' : 'rd-count-ok'; ?>"><?php echo $n ?: '✓'; ?></div>
+                <div class="rd-grow"><div class="rd-title"><?php echo $n ? ($n === 1 ? '1 class needs a teacher' : $n . ' classes need a teacher') : 'Every class this week has a teacher'; ?></div>
+                    <div class="rd-muted">Next 7 days. Teachers can sign up themselves; assign one here if it's getting close.</div></div>
+                <?php if ($n): ?><button type="button" class="rd-btn rd-btn-ghost js-toggle" data-target="gapPanel" aria-expanded="false">Assign</button><?php endif; ?>
+                <?php if ($n): ?>
+                <div class="rd-sub-panel" id="gapPanel" hidden>
+                    <?php foreach (array_slice($gaps, 0, 12) as $g):
+                        $days = (int)round((strtotime($g['date']) - strtotime($today)) / 86400);
+                        $when = $days === 0 ? 'Today' : ($days === 1 ? 'Tomorrow' : 'In ' . $days . ' days');
+                    ?>
+                        <div class="rd-sub-row js-gap" data-session="<?php echo (int)$g['class_session_id']; ?>" data-date="<?php echo e($g['date']); ?>">
+                            <div class="rd-grow" style="flex:1 1 240px;">
+                                <div style="font-weight:600;color:var(--text-main);"><?php echo e($g['class_name']); ?> <span class="rd-tag <?php echo $days <= 1 ? 'rd-tag-bad' : 'rd-tag-neutral'; ?>"><?php echo $when; ?></span></div>
+                                <div class="rd-muted rd-small"><?php echo e(date('D j M', strtotime($g['date']))); ?> · <?php echo e(fmt_time12($g['start_time'])); ?> – <?php echo e(fmt_time12($g['end_time'])); ?> · <?php echo e(!empty($g['is_online']) ? 'Online' : $g['branch_name']); ?> · <?php echo e(n_students((int)$g['students'])); ?></div>
                             </div>
-                            <?php endforeach; ?>
+                            <div class="rd-row js-gap-ctl">
+                                <label class="rd-sr" for="gs<?php echo (int)$g['class_session_id'] . $g['date']; ?>">Teacher</label>
+                                <select id="gs<?php echo (int)$g['class_session_id'] . $g['date']; ?>" class="rd-input js-gap-sel" style="width:auto;min-width:170px;">
+                                    <option value="">Choose teacher…</option>
+                                    <?php foreach ($branchTeachers[(int)$g['branch_id']] ?? [] as $t): ?><option value="<?php echo (int)$t['id']; ?>"><?php echo e($t['full_name']); ?></option><?php endforeach; ?>
+                                </select>
+                                <button type="button" class="rd-btn rd-btn-primary js-gap-go" disabled>Assign</button>
+                            </div>
                         </div>
-                    </div>
-                    <?php $branchTabIndex++; ?>
                     <?php endforeach; ?>
+                    <?php if ($n > 12): ?><div class="rd-sub-row"><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">See all <?php echo $n; ?> on the Attendance board →</a></div><?php endif; ?>
                 </div>
-            <?php endif; ?>
-        </div>
+                <?php endif; ?>
+            </div>
 
-        <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
-        <div class="content-card">
-            <h2>Login as User</h2>
-            <p class="muted-text">
-                Enter a username (or email) to sign in as that account for support. You can switch
-                between accounts and return to your own from the bar at the bottom of the screen.
-            </p>
-            <?php if (isset($_GET['imp_error'])): ?>
-                <div class="alert-error"><?php echo e($_GET['imp_error']); ?></div>
+            <div class="rd-todo">
+                <?php $n = $todo['unmarked'] ?? 0; ?>
+                <div class="rd-count <?php echo $n ? 'rd-count-bad' : 'rd-count-ok'; ?>"><?php echo $n ?: '✓'; ?></div>
+                <div class="rd-grow"><div class="rd-title"><?php echo $n ? 'Classes with attendance not finished' : 'All attendance is up to date'; ?></div>
+                    <div class="rd-muted">Last 7 days. Students aren't charged credits until they're marked.</div></div>
+                <?php if ($n): ?><a class="rd-btn rd-btn-ghost" href="<?php echo BASE_URL; ?>/modules/admin/reports/attendance-report.php#missing-attendance">See which</a><?php endif; ?>
+            </div>
             <?php endif; ?>
-            <form method="post" action="<?php echo BASE_URL; ?>/modules/admin/impersonate.php"
-                  style="display:flex;gap:8px;flex-wrap:wrap;max-width:560px;">
-                <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
-                <input type="hidden" name="action" value="start">
-                <input type="text" name="username" required placeholder="Username or email" class="form-control" style="flex:1;min-width:180px;">
-                <input type="password" name="confirm_password" required placeholder="Your password" autocomplete="off" class="form-control" style="flex:1;min-width:160px;">
-                <button type="submit" class="primary-btn">Login as</button>
-            </form>
+
+            <?php if (isset($todo['owe'])): $n = $todo['owe']['n']; ?>
+            <div class="rd-todo">
+                <div class="rd-count <?php echo $n ? 'rd-count-bad' : 'rd-count-ok'; ?>"><?php echo $n ?: '✓'; ?></div>
+                <div class="rd-grow"><div class="rd-title"><?php echo $n ? 'Students owe classes · ' . e($rm($todo['owe']['rm'])) : 'No student owes classes'; ?></div>
+                    <div class="rd-muted">Attended more classes than they paid for (credits below zero).</div></div>
+                <?php if ($n): ?><a class="rd-btn rd-btn-ghost" href="<?php echo BASE_URL; ?>/modules/admin/students/index.php?quick=owes">See who</a><?php endif; ?>
+            </div>
+            <?php endif; ?>
+
+            <?php if (!empty($todo['deposits'])): $d = $todo['deposits']; ?>
+            <div class="rd-todo">
+                <div class="rd-count rd-count-info"><?php echo count($d); ?></div>
+                <div class="rd-grow"><div class="rd-title"><?php echo count($d) === 1 ? 'Deposit to return' : 'Deposits to return'; ?></div>
+                    <div class="rd-muted"><?php echo count($d) === 1 ? e($d[0]['full_name']) . ' is no longer active. ' . e($rm((float)$d[0]['amount'])) . ' deposit still held.' : 'Students who are no longer active still have a deposit held.'; ?></div></div>
+                <a class="rd-btn rd-btn-ghost" href="<?php echo BASE_URL; ?>/modules/admin/billing/return-deposit.php">Return deposit</a>
+            </div>
+            <?php endif; ?>
+        </section>
+
+        <div class="rd-tiles">
+            <a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php" class="rd-tile"><div class="rd-muted">Active students</div><div class="rd-tile-v"><?php echo number_format($totalStudents); ?></div></a>
+            <a href="<?php echo BASE_URL; ?>/modules/admin/classes/index.php" class="rd-tile"><div class="rd-muted">Active classes</div><div class="rd-tile-v"><?php echo number_format($activeClasses); ?></div></a>
+            <?php if ($showBilling): ?>
+                <a href="<?php echo BASE_URL; ?>/modules/admin/billing/transactions.php" class="rd-tile"><div class="rd-muted">Collected in <?php echo e(date('F', $nowTs)); ?></div><div class="rd-tile-v"><?php echo e($rm($collectedMonth)); ?></div></a>
+                <a href="<?php echo BASE_URL; ?>/modules/admin/billing/index.php?tab=unpaid" class="rd-tile <?php echo $unpaidBilling > 0 ? 'rd-tile-warn' : ''; ?>"><div class="rd-muted">Unpaid</div><div class="rd-tile-v"><?php echo e($rm($unpaidBilling)); ?></div></a>
+            <?php endif; ?>
         </div>
-        <?php endif; ?>
 
         <?php if ($showAttendance): ?>
-        <div class="content-card">
-            <div class="page-title-row">
-                <div>
-                    <h2>Today’s Sessions</h2>
-                    <p class="muted-text">
-                        <?php echo e($today); ?>, <?php echo e($todayDay); ?>
-                    </p>
-                </div>
-
-                <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="primary-btn">
-                    Go to Attendance
-                </a>
+        <section class="rd-card" aria-labelledby="todayT">
+            <div class="rd-row rd-between" style="align-items:baseline;">
+                <h2 class="rd-h2" id="todayT">Today's classes</h2>
+                <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" style="font-size:14px;">Attendance board →</a>
             </div>
-
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                    <tr>
-                        <th>Time</th>
-                        <th>Class</th>
-                        <th>Branch</th>
-                        <th>Teacher</th>
-                        <th>Students</th>
-                        <th>Action</th>
-                    </tr>
-                    </thead>
-
+            <div class="rd-table-wrap" style="margin-top:10px;">
+                <table class="rd-table" style="min-width:640px;">
+                    <thead><tr><th>Time</th><th>Class</th><th>Where</th><th>Teacher</th><th>Attendance</th><th></th></tr></thead>
                     <tbody>
-                    <?php if (empty($todaySessions)): ?>
+                    <?php if (!$todayOcc): ?><tr><td colspan="6" class="rd-muted">No classes today.</td></tr><?php endif; ?>
+                    <?php foreach ($todayOcc as $o):
+                        $booked = $todayCounts[$o['class_session_id'] . '|' . $today] ?? 0;
+                        $mk = $todayMarked[(int)$o['class_session_id']] ?? 0;
+                        $att = $booked === 0 ? ['No students', 'rd-tag-neutral'] : ($mk >= $booked ? ['Done · ' . $mk . '/' . $booked, 'rd-tag-ok'] : ($mk > 0 ? [$mk . ' of ' . $booked . ' marked', 'rd-tag-warn'] : ['Not yet', 'rd-tag-neutral']));
+                    ?>
                         <tr>
-                            <td data-label="" colspan="6">No sessions scheduled today.</td>
-                        </tr>
-                    <?php endif; ?>
-
-                    <?php foreach ($todaySessions as $session): ?>
-                        <?php $occTeacherName = $todayOccTeachers[$session['class_session_id'] . '|' . $today]['full_name'] ?? null; ?>
-                        <tr>
-                            <td data-label="Time">
-                                <?php echo e(substr($session['start_time'], 0, 5)); ?>
-                                -
-                                <?php echo e(substr($session['end_time'], 0, 5)); ?>
-                            </td>
-                            <td data-label="Class">
-                                <?php echo e($session['class_name']); ?><br>
-                                <small><?php echo e($session['class_code']); ?></small>
-                            </td>
-                            <td data-label="Branch"><?php echo e($session['branch_name']); ?></td>
-                            <td data-label="Teacher" data-teacher-key="<?php echo (int)$session['class_session_id']; ?>|<?php echo e($today); ?>">
-                                <?php if ($occTeacherName): ?>
-                                    <?php echo e($occTeacherName); ?>
-                                <?php elseif (!empty($session['teacher_name'])): ?>
-                                    <?php echo e($session['teacher_name']); ?> <small class="muted-text">(default)</small>
-                                <?php else: ?>
-                                    <span class="muted-text">Unassigned</span>
-                                <?php endif; ?>
-                            </td>
-                            <td data-label="Students"><?php echo e($session['student_count']); ?></td>
-                            <td data-label="">
-                                <div class="table-actions">
-                                    <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">View Attendance</a>
-                                    |
-                                    <button type="button" class="btn-link assign-teacher-btn"
-                                            data-session-id="<?php echo (int)$session['class_session_id']; ?>"
-                                            data-date="<?php echo e($today); ?>"
-                                            data-class-name="<?php echo e($session['class_name']); ?>"
-                                            data-class-code="<?php echo e($session['class_code']); ?>"
-                                            data-branch-id="<?php echo (int)$session['branch_id']; ?>"
-                                            data-branch-name="<?php echo e($session['branch_name']); ?>"
-                                            data-time="<?php echo e(substr($session['start_time'], 0, 5)); ?> – <?php echo e(substr($session['end_time'], 0, 5)); ?>"
-                                            data-current-teacher="<?php echo e($occTeacherName ?? ($session['teacher_name'] ?? '')); ?>">
-                                        Assign
-                                    </button>
-                                </div>
-                            </td>
+                            <td style="font-weight:600;white-space:nowrap;"><?php echo e(fmt_time12($o['start_time'])); ?></td>
+                            <td><?php echo e($o['class_name']); ?></td>
+                            <td><?php echo e(!empty($o['is_online']) ? 'Online' : $o['branch_name']); ?></td>
+                            <td><?php echo $o['teacher_name'] ? e($o['teacher_name']) : '<span class="rd-tag rd-tag-warn">No teacher</span>'; ?></td>
+                            <td><span class="rd-tag <?php echo $att[1]; ?>"><?php echo e($att[0]); ?></span></td>
+                            <td class="rd-r"><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo (int)$o['class_session_id']; ?>&date=<?php echo e($today); ?>">Open</a></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
-        </div>
+        </section>
         <?php endif; ?>
 
         <?php if ($showBilling): ?>
-        <div class="content-card">
-            <div class="page-title-row">
-                <div>
-                    <h2>Recent Payments</h2>
-                    <p class="muted-text">Latest payment transactions recorded.</p>
-                </div>
-
-                <a href="<?php echo BASE_URL; ?>/modules/admin/billing/transactions.php" class="primary-btn">
-                    View Transactions
-                </a>
+        <section class="rd-card" aria-labelledby="payT">
+            <div class="rd-row rd-between" style="align-items:baseline;">
+                <h2 class="rd-h2" id="payT">Latest payments</h2>
+                <a href="<?php echo BASE_URL; ?>/modules/admin/billing/index.php?tab=receipts" style="font-size:14px;">All payments →</a>
             </div>
-
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                    <tr>
-                        <th>Date</th>
-                        <th>Student</th>
-                        <th>Billed Item</th>
-                        <th>Amount</th>
-                        <th>Method</th>
-                        <th>Reference</th>
-                    </tr>
-                    </thead>
-
+            <div class="rd-table-wrap" style="margin-top:10px;">
+                <table class="rd-table" style="min-width:600px;">
+                    <thead><tr><th>Date</th><th>Student</th><th>For</th><th>Method</th><th class="rd-r">Amount</th></tr></thead>
                     <tbody>
-                    <?php if (empty($recentPayments)): ?>
+                    <?php if (!$recentPayments): ?><tr><td colspan="5" class="rd-muted">No payments yet.</td></tr><?php endif; ?>
+                    <?php foreach ($recentPayments as $pmt): ?>
                         <tr>
-                            <td data-label="" colspan="6">No recent payments found.</td>
-                        </tr>
-                    <?php endif; ?>
-
-                    <?php foreach ($recentPayments as $payment): ?>
-                        <tr>
-                            <td data-label="Date" style="white-space:nowrap;"><?php echo e(format_datetime_smart($payment['payment_date'])); ?></td>
-                            <td data-label="Student">
-                                <?php echo e($payment['student_name']); ?><br>
-                                <small><?php echo e($payment['student_code']); ?></small>
-                            </td>
-                            <td data-label="Billed Item">
-                                <?php echo e(billing_item_label($payment)); ?>
-                                <?php if (empty($payment['package_id']) && !empty($payment['class_code'])): ?>
-                                    <br><small><?php echo e($payment['class_code']); ?></small>
-                                <?php endif; ?>
-                            </td>
-                            <td data-label="Amount">RM<?php echo number_format((float)$payment['amount'], 2); ?></td>
-                            <td data-label="Method"><?php echo e($payment['payment_method']); ?></td>
-                            <td data-label="Reference"><?php echo e($payment['reference_no']); ?></td>
+                            <td style="white-space:nowrap;"><?php echo e(date('j M', strtotime($pmt['payment_date']))); ?></td>
+                            <td><?php echo e($pmt['student_name']); ?></td>
+                            <td><?php echo e(billing_item_label($pmt)); ?></td>
+                            <td><?php echo e($methodLabel($pmt['payment_method'])); ?></td>
+                            <td class="rd-r" style="font-weight:600;"><?php echo e($rm((float)$pmt['amount'])); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
-        </div>
+        </section>
+        <?php endif; ?>
+
+        <?php if ($isSuperAdmin): ?>
+        <section class="rd-card" aria-labelledby="loginAsT">
+            <h2 class="rd-h2" id="loginAsT">Login as a user</h2>
+            <div class="rd-sub">Sign in as any account to see exactly what they see, for support. Return to your own account from the bar at the bottom of the screen.</div>
+            <?php if (isset($_GET['imp_error'])): ?><div class="alert-error" style="margin-top:10px;"><?php echo e($_GET['imp_error']); ?></div><?php endif; ?>
+            <form method="post" action="<?php echo BASE_URL; ?>/modules/admin/impersonate.php" class="rd-row" style="margin-top:12px;max-width:640px;">
+                <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                <input type="hidden" name="action" value="start">
+                <label class="rd-sr" for="impU">Username or email</label>
+                <input id="impU" type="text" name="username" required placeholder="Username or email" class="rd-input" style="flex:1 1 180px;">
+                <label class="rd-sr" for="impP">Your password</label>
+                <input id="impP" type="password" name="confirm_password" required placeholder="Your password" autocomplete="off" class="rd-input" style="flex:1 1 160px;">
+                <button type="submit" class="rd-btn rd-btn-primary">Login as</button>
+            </form>
+        </section>
         <?php endif; ?>
     </div>
 
-<?php if ($showAttendance): ?>
-<div id="assignTeacherOverlay" class="assign-modal-overlay" hidden>
-    <div class="assign-modal" role="dialog" aria-modal="true" aria-labelledby="assignModalTitle">
-        <div class="assign-modal-header">
-            <h3 id="assignModalTitle">Assign Teacher</h3>
-            <button type="button" class="assign-modal-close" id="assignModalClose" aria-label="Close">&times;</button>
-        </div>
-        <div class="assign-modal-body">
-            <div class="assign-modal-class-info">
-                <div class="assign-modal-class-name" id="assignClassName"></div>
-                <div class="assign-modal-class-meta" id="assignClassMeta"></div>
-                <div class="assign-modal-current" id="assignCurrentTeacher"></div>
-            </div>
-            <input type="text" id="assignTeacherSearch" class="filter-input" placeholder="Search teacher by name…" autocomplete="off">
-            <div id="assignTeacherResults" class="assign-teacher-results"></div>
-            <div id="assignModalStatus" class="muted-text" style="min-height:18px;margin-top:8px;"></div>
-        </div>
-    </div>
-</div>
-
-<style>
-    .assign-modal-overlay {
-        position: fixed; inset: 0; background: rgba(20,12,6,.5);
-        display: flex; align-items: center; justify-content: center;
-        z-index: 1000; padding: 16px;
-    }
-    .assign-modal-overlay[hidden] { display: none; }
-    .assign-modal {
-        background: var(--bg-card, #fff); border-radius: 14px; width: 100%; max-width: 420px;
-        max-height: 85vh; display: flex; flex-direction: column;
-        box-shadow: 0 12px 40px rgba(0,0,0,.25);
-    }
-    .assign-modal-header {
-        display: flex; align-items: center; justify-content: space-between;
-        padding: 16px 18px; border-bottom: 1px solid var(--border-light, #eee);
-    }
-    .assign-modal-header h3 { margin: 0; font-size: 16px; }
-    .assign-modal-close {
-        background: none; border: none; font-size: 22px; line-height: 1; cursor: pointer;
-        color: var(--text-muted, #888); padding: 0 4px;
-    }
-    .assign-modal-body { padding: 16px 18px; overflow-y: auto; }
-    .assign-modal-class-info { margin-bottom: 12px; }
-    .assign-modal-class-name { font-weight: 700; font-size: 15px; }
-    .assign-modal-class-meta { font-size: 13px; color: var(--text-muted, #888); margin-top: 2px; }
-    .assign-modal-current { font-size: 13px; margin-top: 6px; }
-    .assign-teacher-results {
-        margin-top: 8px; max-height: 240px; overflow-y: auto;
-        border: 1px solid var(--border-light, #eee); border-radius: 8px;
-    }
-    .assign-teacher-option {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        width: 100%; text-align: left; background: none; border: none; cursor: pointer;
-        padding: 10px 12px; font-size: 14px; border-bottom: 1px solid var(--border-light, #f0f0f0);
-    }
-    .assign-teacher-option:last-child { border-bottom: none; }
-    .assign-teacher-option:hover { background: #fdf3ea; }
-    .assign-teacher-option.is-current { font-weight: 700; color: #8b451e; }
-    .assign-teacher-empty { padding: 14px 12px; font-size: 13px; color: var(--text-muted, #888); }
-
-    /* Assign button — same look as the teacher-portal "Take Over" button. */
-    .take-over-btn {
-        display:inline-flex; align-items:center; gap:6px;
-        background:linear-gradient(180deg, #37a373 0%, #1f7a52 100%);
-        color:#fff; border:none;
-        padding:10px 20px; border-radius:10px; font-weight:700; font-size:13px;
-        letter-spacing:.2px; cursor:pointer; white-space:nowrap;
-        box-shadow:0 3px 10px rgba(31,122,82,.32);
-        transition:all .18s ease;
-    }
-    .take-over-btn:hover {
-        background:linear-gradient(180deg, #2c8b63 0%, #14563a 100%);
-        transform:translateY(-1px);
-        box-shadow:0 5px 14px rgba(20,86,58,.4);
-    }
-    .take-over-btn:active { transform:translateY(0); box-shadow:0 2px 6px rgba(20,86,58,.35); }
-    .take-over-btn:disabled { opacity:.6; cursor:default; transform:none; box-shadow:none; }
-    .kanban-card .take-over-btn { width:100%; justify-content:center; margin-top:10px; }
-</style>
-
 <script>
 (function () {
-    var tabs = document.querySelectorAll('.branch-tabs .branch-tab');
-    tabs.forEach(function (tab) {
-        tab.addEventListener('click', function () {
-            tabs.forEach(function (t) { t.classList.remove('active'); });
-            document.querySelectorAll('.branch-tab-panels .branch-tab-panel').forEach(function (p) { p.classList.remove('active'); });
-            tab.classList.add('active');
-            var panel = document.querySelector('.branch-tab-panels .branch-tab-panel[data-branch-panel="' + tab.getAttribute('data-branch-tab') + '"]');
-            if (panel) { panel.classList.add('active'); }
+    var SET = '<?php echo BASE_URL; ?>/modules/admin/attendance/set-teacher.php';
+    document.querySelectorAll('.js-toggle').forEach(function (b) {
+        b.addEventListener('click', function () {
+            var el = document.getElementById(b.getAttribute('data-target'));
+            el.hidden = !el.hidden;
+            b.setAttribute('aria-expanded', el.hidden ? 'false' : 'true');
+            b.textContent = el.hidden ? 'Assign' : 'Hide';
+        });
+    });
+    document.querySelectorAll('.js-gap').forEach(function (row) {
+        var sel = row.querySelector('.js-gap-sel'), go = row.querySelector('.js-gap-go');
+        sel.addEventListener('change', function () { go.disabled = !sel.value; });
+        go.addEventListener('click', function () {
+            go.disabled = true;
+            rdPost(SET, { class_session_id: row.getAttribute('data-session'), date: row.getAttribute('data-date'), teacher_id: sel.value })
+                .then(function (r) {
+                    if (!r.ok) { go.disabled = false; rdToast(r.error || 'Could not assign.'); return; }
+                    row.querySelector('.js-gap-ctl').innerHTML = '<span class="rd-tag rd-tag-ok">✓ ' + r.teacher_name + ' is teaching</span>';
+                    rdToast(r.teacher_name + ' will teach this class. They’ll see it on their dashboard.');
+                });
         });
     });
 })();
 </script>
-
-<script>
-(function () {
-    var ALL_TEACHERS = <?php echo json_encode(array_map(function ($t) {
-        $branchIds = array_values(array_filter(array_map('intval', explode(',', (string)($t['branch_ids'] ?? '')))));
-        return ['id' => (int)$t['id'], 'name' => $t['full_name'], 'branchIds' => $branchIds];
-    }, $assignableTeachers)); ?>;
-    var CSRF_TOKEN = <?php echo json_encode(csrf_token()); ?>;
-    var BASE_URL_JS = <?php echo json_encode(BASE_URL); ?>;
-
-    var overlay      = document.getElementById('assignTeacherOverlay');
-    var closeBtn     = document.getElementById('assignModalClose');
-    var searchInput  = document.getElementById('assignTeacherSearch');
-    var resultsEl    = document.getElementById('assignTeacherResults');
-    var statusEl     = document.getElementById('assignModalStatus');
-    var classNameEl  = document.getElementById('assignClassName');
-    var classMetaEl  = document.getElementById('assignClassMeta');
-    var currentEl    = document.getElementById('assignCurrentTeacher');
-
-    var activeBtn = null;
-    var candidateTeachers = [];
-
-    function renderResults(filter) {
-        var q = (filter || '').trim().toLowerCase();
-        var matches = candidateTeachers.filter(function (t) {
-            return q === '' || t.name.toLowerCase().indexOf(q) !== -1;
-        });
-        resultsEl.innerHTML = '';
-        if (matches.length === 0) {
-            var empty = document.createElement('div');
-            empty.className = 'assign-teacher-empty';
-            empty.textContent = 'No teachers found.';
-            resultsEl.appendChild(empty);
-            return;
-        }
-        matches.forEach(function (t) {
-            var opt = document.createElement('button');
-            opt.type = 'button';
-            opt.className = 'assign-teacher-option' + (activeBtn && activeBtn.dataset.currentTeacher === t.name ? ' is-current' : '');
-            opt.textContent = t.name;
-            opt.addEventListener('click', function () { assignTeacher(t.id, t.name); });
-            resultsEl.appendChild(opt);
-        });
-    }
-
-    function openModal(btn) {
-        activeBtn = btn;
-        var branchId = parseInt(btn.dataset.branchId, 10);
-        candidateTeachers = ALL_TEACHERS.filter(function (t) { return t.branchIds.indexOf(branchId) !== -1; });
-        var fallbackNotice = '';
-        if (candidateTeachers.length === 0) {
-            candidateTeachers = ALL_TEACHERS;
-            fallbackNotice = ' — no teachers assigned to this branch, showing all active teachers.';
-        }
-
-        classNameEl.textContent = btn.dataset.className + ' (' + btn.dataset.classCode + ')';
-        classMetaEl.textContent = btn.dataset.branchName + ' · ' + btn.dataset.time + ' · ' + btn.dataset.date + fallbackNotice;
-        currentEl.textContent = 'Currently: ' + (btn.dataset.currentTeacher || 'Unassigned');
-        statusEl.textContent = '';
-        searchInput.value = '';
-        renderResults('');
-
-        overlay.hidden = false;
-        setTimeout(function () { searchInput.focus(); }, 0);
-    }
-
-    function closeModal() {
-        overlay.hidden = true;
-        activeBtn = null;
-    }
-
-    function assignTeacher(teacherId, teacherName) {
-        if (!activeBtn) { return; }
-        statusEl.textContent = 'Saving…';
-        var body = new FormData();
-        body.append('csrf_token', CSRF_TOKEN);
-        body.append('class_session_id', activeBtn.dataset.sessionId);
-        body.append('date', activeBtn.dataset.date);
-        body.append('teacher_id', teacherId);
-
-        fetch(BASE_URL_JS + '/modules/admin/attendance/set-teacher.php', {
-            method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
-        })
-            .then(function (r) { return r.json().catch(function () { return { ok: false }; }); })
-            .then(function (d) {
-                if (d && d.ok) {
-                    var name = d.teacher_name || teacherName;
-                    var key  = activeBtn.dataset.sessionId + '|' + activeBtn.dataset.date;
-                    document.querySelectorAll('[data-teacher-key="' + key + '"]').forEach(function (el) {
-                        el.textContent = name;
-                    });
-                    document.querySelectorAll(
-                        '.assign-teacher-btn[data-session-id="' + activeBtn.dataset.sessionId + '"][data-date="' + activeBtn.dataset.date + '"]'
-                    ).forEach(function (b) { b.dataset.currentTeacher = name; });
-                    statusEl.textContent = 'Saved.';
-                    setTimeout(closeModal, 500);
-                } else {
-                    statusEl.textContent = (d && d.error) || 'Could not save.';
-                }
-            })
-            .catch(function () {
-                statusEl.textContent = 'Network error.';
-            });
-    }
-
-    document.querySelectorAll('.assign-teacher-btn').forEach(function (btn) {
-        btn.addEventListener('click', function () { openModal(btn); });
-    });
-
-    searchInput.addEventListener('input', function () { renderResults(searchInput.value); });
-    closeBtn.addEventListener('click', closeModal);
-    overlay.addEventListener('click', function (e) { if (e.target === overlay) { closeModal(); } });
-    document.addEventListener('keydown', function (e) {
-        if (e.key === 'Escape' && !overlay.hidden) { closeModal(); }
-    });
-})();
-</script>
-<?php endif; ?>
-
 <?php require_once __DIR__ . '/../../includes/footer.php'; ?>

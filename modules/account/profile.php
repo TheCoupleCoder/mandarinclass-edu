@@ -624,7 +624,17 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
         <?php if ($teacherProfile): ?>
         <div class="content-card">
-            <h2>Teacher Profile</h2>
+            <div class="rd-row rd-between" style="margin-bottom:12px;">
+                <h2 style="margin:0;">Teacher Profile</h2>
+                <div class="rd-row">
+                    <?php if ($teacherIsPublic): ?>
+                        <span class="rd-tag rd-tag-ok">Shown on the public website</span>
+                        <a href="<?php echo BASE_URL; ?>/modules/public/teacher.php?id=<?php echo (int)$teacherProfile['id']; ?>" target="_blank" rel="noopener" class="rd-small"><?php echo $isSelf ? 'View my public page' : 'View public page'; ?> ↗</a>
+                    <?php else: ?>
+                        <span class="rd-tag rd-tag-bad">Hidden from the public website</span>
+                    <?php endif; ?>
+                </div>
+            </div>
             <div class="detail-grid">
                 <div class="detail-item">
                     <span class="detail-label">Employee Code</span>

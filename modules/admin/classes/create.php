@@ -1,6 +1,14 @@
 <?php
 $pageTitle = 'Add Class';
 
+// Teachers may only create ONLINE classes (in-person classes are set up by the
+// office), so they get the teacher's online class form instead of this page.
+require_once __DIR__ . '/../../../includes/auth.php';
+require_login();
+if (current_user_role() === ROLE_TEACHER) {
+    redirect('modules/teacher/classes/online-form.php');
+}
+
 require_once __DIR__ . '/../../../includes/header.php';
 
 // Shared by admins and teachers. Teachers reach this via "My Classes → Create";

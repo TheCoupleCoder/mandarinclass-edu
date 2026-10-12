@@ -41,9 +41,28 @@ if ($learnerType !== 'UNSET' && learner_type_from_input($learnerType) === null) 
     $learnerType = '';
 }
 
+// Redesign filters: status (default Active), level, and "show only" quick filters.
+$status = strtoupper(trim($_GET['status'] ?? 'ACTIVE'));
+if (!in_array($status, ['ACTIVE', 'INACTIVE', 'ALL'], true)) {
+    $status = 'ACTIVE';
+}
+$levelFilter = (int)($_GET['level'] ?? 0);
+$quick = $_GET['quick'] ?? '';
+if (!in_array($quick, ['', 'owes', 'nolevel', 'noclass', 'deposit'], true)) {
+    $quick = '';
+}
+ensure_deposits_schema($pdo);
+$owedMap = credit_owed_by_student($pdo);
+$levelOptions = $pdo->query("
+    SELECT l.id, l.name AS level_name, p.name AS programme_name
+    FROM levels l INNER JOIN programmes p ON l.programme_id = p.id
+    WHERE l.status = 'ACTIVE' ORDER BY p.name, l.sort_order, l.name
+")->fetchAll();
+
 $sql = "
     SELECT
         s.*,
+        (SELECT COUNT(*) FROM student_classes scx WHERE scx.student_id = s.id) AS class_count,
         u.full_name,
         u.email,
         u.mobile_number,
@@ -99,6 +118,25 @@ if ($learnerType === 'UNSET') {
     $params['learner_type'] = $learnerType;
 }
 
+if ($status !== 'ALL') {
+    $where[] = "s.status = :st_filter";
+    $params['st_filter'] = $status;
+}
+if ($levelFilter > 0) {
+    $where[] = "EXISTS (SELECT 1 FROM student_levels slf WHERE slf.student_id = s.id AND slf.status = 'ACTIVE' AND slf.level_id = :lv_filter)";
+    $params['lv_filter'] = $levelFilter;
+}
+if ($quick === 'owes') {
+    $owedIds = array_keys($owedMap);
+    $where[] = $owedIds ? 's.id IN (' . implode(',', array_map('intval', $owedIds)) . ')' : '1 = 0';
+} elseif ($quick === 'nolevel') {
+    $where[] = "NOT EXISTS (SELECT 1 FROM student_levels sln WHERE sln.student_id = s.id AND sln.status = 'ACTIVE')";
+} elseif ($quick === 'noclass') {
+    $where[] = "NOT EXISTS (SELECT 1 FROM student_classes scn WHERE scn.student_id = s.id)";
+} elseif ($quick === 'deposit') {
+    $where[] = "EXISTS (SELECT 1 FROM student_deposits sdq WHERE sdq.student_id = s.id AND sdq.status = 'HELD')";
+}
+
 if ($where) {
     $sql .= " WHERE " . implode(' AND ', $where);
 }
@@ -151,124 +189,99 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1><?php echo $isTeacher ? 'Students' : 'Student Management'; ?></h1>
+        <h1>Students</h1>
+        <div class="user-info"><?php echo e($_SESSION['full_name'] ?? ''); ?></div>
     </div>
 
-    <div class="page-content">
+    <div class="page-content rd-stack">
         <?php flash_render(); ?>
-        <div class="content-card">
-            <div class="page-title-row">
-                <div>
-                    <h2>Students</h2>
-                </div>
-                <?php if (can('create', 'module_students')): ?>
-                <a href="<?php echo BASE_URL; ?>/modules/admin/users/create.php?role=STUDENT" class="primary-btn">
-                    + Add Student
-                </a>
+        <div class="rd-row rd-between">
+            <div class="rd-muted"><?php echo $isTeacher ? 'Students at your branches.' : 'Click a name to see and do everything for that student.'; ?></div>
+            <div class="rd-row">
+                <?php if (!$isTeacher && can('create', 'module_billing')): ?><a class="rd-btn rd-btn-ghost" href="<?php echo BASE_URL; ?>/modules/admin/billing/sell-package.php">Take payment</a><?php endif; ?>
+                <?php if (can('create', 'module_students')): ?><a class="rd-btn rd-btn-primary" href="<?php echo BASE_URL; ?>/modules/admin/students/new.php">+ New student</a><?php endif; ?>
+            </div>
+        </div>
+
+        <form method="get" class="rd-card" style="padding:16px 18px;">
+            <div class="rd-row">
+                <label class="rd-sr" for="q">Search students</label>
+                <input id="q" type="search" name="search" class="rd-input" placeholder="Name, student code, email or phone" value="<?php echo e($search); ?>" style="flex:1 1 260px;max-width:380px;">
+                <label class="rd-sr" for="lt">Kids or adults</label>
+                <select id="lt" name="learner_type" class="rd-input" style="width:auto;" onchange="this.form.submit()">
+                    <option value="">Kids &amp; adults</option>
+                    <?php foreach (learner_type_options() as $ltValue => $ltLabel): ?>
+                        <option value="<?php echo e($ltValue); ?>" <?php echo $learnerType === $ltValue ? 'selected' : ''; ?>><?php echo e($ltLabel); ?>s only</option>
+                    <?php endforeach; ?>
+                    <option value="UNSET" <?php echo $learnerType === 'UNSET' ? 'selected' : ''; ?>>Type not set</option>
+                </select>
+                <label class="rd-sr" for="lv">Level</label>
+                <select id="lv" name="level" class="rd-input" style="width:auto;" onchange="this.form.submit()">
+                    <option value="">All levels</option>
+                    <?php foreach ($levelOptions as $lo): ?><option value="<?php echo (int)$lo['id']; ?>" <?php echo $levelFilter === (int)$lo['id'] ? 'selected' : ''; ?>><?php echo e($lo['programme_name'] . ' · ' . $lo['level_name']); ?></option><?php endforeach; ?>
+                </select>
+                <label class="rd-sr" for="st">Status</label>
+                <select id="st" name="status" class="rd-input" style="width:auto;" onchange="this.form.submit()">
+                    <option value="ACTIVE" <?php echo $status === 'ACTIVE' ? 'selected' : ''; ?>>Active</option>
+                    <option value="INACTIVE" <?php echo $status === 'INACTIVE' ? 'selected' : ''; ?>>Inactive</option>
+                    <option value="ALL" <?php echo $status === 'ALL' ? 'selected' : ''; ?>>All</option>
+                </select>
+                <input type="hidden" name="quick" value="<?php echo e($quick); ?>">
+                <button type="submit" class="rd-btn rd-btn-dark">Search</button>
+                <?php if ($search !== '' || $learnerType !== '' || $levelFilter || $status !== 'ACTIVE' || $quick !== ''): ?>
+                    <a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php" class="rd-link">Clear</a>
                 <?php endif; ?>
             </div>
+            <?php if (!$isTeacher): ?>
+            <div class="rd-row" style="margin-top:12px;gap:8px;" role="group" aria-label="Show only">
+                <span class="rd-muted rd-small">Show only:</span>
+                <?php
+                $qp = $_GET; unset($qp['page']);
+                foreach (['owes' => 'Owe classes', 'nolevel' => 'No level set', 'noclass' => 'Not in a class', 'deposit' => 'Deposit held'] as $qk => $ql):
+                    $qp['quick'] = $quick === $qk ? '' : $qk;
+                ?>
+                    <a class="rd-pill <?php echo $quick === $qk ? 'is-on' : ''; ?>" href="?<?php echo e(http_build_query($qp)); ?>"><?php echo $ql; ?></a>
+                <?php endforeach; ?>
+            </div>
+            <?php endif; ?>
+        </form>
 
-            <form method="get">
-                <div class="search-bar" style="margin-bottom:10px;">
-                    <input type="text" name="search" placeholder="Search student..." value="<?php echo e($search); ?>">
-                    <select name="learner_type" onchange="this.form.submit()">
-                        <option value="">All learner types</option>
-                        <?php foreach (learner_type_options() as $ltValue => $ltLabel): ?>
-                            <option value="<?php echo e($ltValue); ?>" <?php echo $learnerType === $ltValue ? 'selected' : ''; ?>><?php echo e($ltLabel); ?></option>
-                        <?php endforeach; ?>
-                        <option value="UNSET" <?php echo $learnerType === 'UNSET' ? 'selected' : ''; ?>>Not set</option>
-                    </select>
-                    <button type="submit">Search</button>
-                    <?php if ($search !== '' || $learnerType !== ''): ?>
-                        <a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php" class="btn-link">Clear ✕</a>
-                    <?php endif; ?>
-                </div>
-            </form>
-
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                    <tr>
-                        <th>Code</th>
-                        <th>Name</th>
-                        <th>Type</th>
-                        <th>Email</th>
-                        <th>Branches</th>
-                        <th>Level</th>
-                        <th>Status</th>
-                        <th>Action</th>
-                    </tr>
-                    </thead>
+        <section class="rd-card" style="padding:8px 18px 14px;">
+            <div class="rd-table-wrap">
+                <table class="rd-table" style="min-width:900px;">
+                    <thead><tr><th>Student</th><th>Kids / Adult</th><th>Branch</th><th>Level</th><th class="rd-r">Classes</th><th class="rd-r">Credits</th><th class="rd-r">Owes</th><th>Status</th><th></th></tr></thead>
                     <tbody>
-                    <?php foreach ($students as $student): ?>
+                    <?php foreach ($students as $student):
+                        $sid = (int)$student['id'];
+                        $sLevel = $levelByStudent[$sid] ?? null;
+                        $bal = $creditByStudent[$sid] ?? null;
+                        $owe = $owedMap[$sid]['owed'] ?? 0;
+                        $viewUrl = $isTeacher
+                            ? BASE_URL . '/modules/account/profile.php?student_id=' . $sid
+                            : BASE_URL . '/modules/admin/students/view.php?id=' . $sid;
+                    ?>
                         <tr>
-                            <td data-label="Code"><?php echo e($student['student_code']); ?></td>
-                            <td data-label="Name"><?php echo e($student['full_name']); ?></td>
-                            <td data-label="Type">
-                                <?php if (empty($student['learner_type'])): ?>
-                                    <span class="muted-text">Not set</span>
-                                <?php else: ?>
-                                    <span class="learner-badge learner-<?php echo e(strtolower($student['learner_type'])); ?>"><?php echo e(learner_type_label($student['learner_type'])); ?></span>
+                            <td><a href="<?php echo e($viewUrl); ?>" style="font-weight:600;"><?php echo e($student['full_name']); ?></a><div class="rd-muted rd-small"><?php echo e($student['student_code']); ?></div></td>
+                            <td><?php if (empty($student['learner_type'])): ?><span class="rd-muted">Not set</span><?php else: ?><span class="rd-tag <?php echo $student['learner_type'] === 'KID' ? 'rd-tag-warn' : 'rd-tag-info'; ?>"><?php echo e(learner_type_label($student['learner_type'])); ?></span><?php endif; ?></td>
+                            <td><?php echo e($student['branches'] ?: '—'); ?></td>
+                            <td><?php echo $sLevel ? '<span class="rd-tag rd-tag-neutral">' . e($sLevel['level_name']) . '</span>' : '<span class="rd-tag rd-tag-warn">Not set</span>'; ?></td>
+                            <td class="rd-r"><?php echo (int)$student['class_count'] ?: '<span class="rd-muted">None</span>'; ?></td>
+                            <td class="rd-r"><?php echo $bal === null ? '<span class="rd-muted">—</span>' : '<span class="' . ($bal < 0 ? 'rd-neg' : '') . '">' . (int)$bal . '</span>'; ?></td>
+                            <td class="rd-r"><?php echo $owe > 0 ? '<span class="rd-neg">RM ' . number_format($owe, 2) . '</span>' : '<span class="rd-muted">—</span>'; ?></td>
+                            <td><?php echo status_pill($student['status']); ?></td>
+                            <td class="rd-r" style="white-space:nowrap;">
+                                <?php if (!$isTeacher && can('create', 'module_billing') && $student['status'] === 'ACTIVE'): ?>
+                                    <a href="<?php echo BASE_URL; ?>/modules/admin/billing/sell-package.php?student_id=<?php echo $sid; ?>" class="rd-small">Take payment</a>
                                 <?php endif; ?>
-                            </td>
-                            <td data-label="Email"><?php echo e($student['email']); ?></td>
-                            <td data-label="Branches"><?php echo e($student['branches']); ?></td>
-                            <td data-label="Level">
-                                <?php $sLevel = $levelByStudent[$student['id']] ?? null; ?>
-                                <?php if ($sLevel === null): ?>
-                                    <span class="muted-text">No level</span>
-                                <?php else: ?>
-                                    <div style="white-space:nowrap;margin-bottom:3px;font-weight:600;"><?php echo e($sLevel['level_name']); ?></div>
-                                    <?php $bal = $creditByStudent[$student['id']] ?? 0; ?>
-                                    <span class="credit-badge <?php echo $bal <= 0 ? 'credit-badge-zero' : ''; ?>"><?php echo $bal; ?></span>
-                                <?php endif; ?>
-                            </td>
-                            <td data-label="Status"><?php echo status_pill($student['status']); ?></td>
-                            <td data-label="">
-                                <div class="table-actions">
-                                    <a href="<?php echo BASE_URL; ?>/modules/account/profile.php?student_id=<?php echo e($student['id']); ?>">View</a>
-                                    <?php if (can('edit', 'module_students')): ?>
-                                    <a href="edit.php?id=<?php echo e($student['id']); ?>">Edit</a>
-                                    <form method="post" action="toggle-status.php" style="display:contents;" onsubmit="return confirm('Change this student status?');">
-                                        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
-                                        <input type="hidden" name="id" value="<?php echo e($student['id']); ?>">
-                                        <button type="submit" class="btn-link <?php echo $student['status'] === 'ACTIVE' ? 'action-danger' : ''; ?>">
-                                            <?php echo $student['status'] === 'ACTIVE' ? 'Deactivate' : 'Activate'; ?>
-                                        </button>
-                                    </form>
-                                    <?php endif; ?>
-                                    <?php if (can('delete', 'module_students')): ?>
-                                    <a href="delete-confirm.php?id=<?php echo e($student['id']); ?>" class="btn-link action-danger">Delete</a>
-                                    <?php endif; ?>
-                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
-
-                    <?php if (empty($students)): ?>
-                        <tr>
-                            <td data-label="" colspan="8">No students found.</td>
-                        </tr>
-                    <?php endif; ?>
+                    <?php if (empty($students)): ?><tr><td colspan="9" class="rd-muted" style="text-align:center;padding:24px;">No students match. Try clearing the filters.</td></tr><?php endif; ?>
                     </tbody>
                 </table>
             </div>
-
             <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
-        </div>
+        </section>
     </div>
-
-<style>
-.credit-badge {
-    font-size:12px; font-weight:600; color:#1c7a3d; background:#e3f5e8;
-    padding:2px 9px; border-radius:999px; white-space:nowrap;
-}
-.credit-badge-zero { color:#b00020; background:#ffe4e4; }
-.learner-badge {
-    font-size:12px; font-weight:600; padding:2px 9px; border-radius:999px; white-space:nowrap;
-}
-.learner-adult { color:#1f4e8c; background:#e3edfa; }
-.learner-kid   { color:#8a4b00; background:#fff0d9; }
-</style>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

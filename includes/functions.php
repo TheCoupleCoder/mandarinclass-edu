@@ -4585,3 +4585,5 @@ function friendly_date(?string $date, string $fallback = '—'): string
     $ts = strtotime($date);
     return $ts !== false ? date('j M Y', $ts) : e($date);
 }
+/* Teaching: teacher check-in/out, occurrence listing (portal redesign). */
+require_once __DIR__ . '/teaching.php';

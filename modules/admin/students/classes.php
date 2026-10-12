@@ -52,7 +52,7 @@ $enrStmt = $pdo->prepare("SELECT class_id FROM student_classes WHERE student_id 
 $enrStmt->execute(['sid' => $id]);
 $enrolledIds = array_map('intval', array_column($enrStmt->fetchAll(), 'class_id'));
 
-$redirectBase = 'modules/admin/students/classes.php?student_id=' . $id;
+$redirectBase = rd_return_or('modules/admin/students/classes.php?student_id=' . $id);
 $branchVal    = (int)($_GET['branch'] ?? $_POST['branch'] ?? 0); // carry filter across POST redirects
 $branchParam  = $branchVal > 0 ? '&branch=' . $branchVal : '';
 

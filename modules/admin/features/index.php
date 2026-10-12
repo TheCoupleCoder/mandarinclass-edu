@@ -270,7 +270,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
         <!-- ── Role permissions matrix ────────────────────────────────────── -->
         <div class="content-card" style="margin-bottom:24px;">
-            <h2 style="margin-bottom:4px;">Role Permissions</h2>
+            <h2 style="margin-bottom:4px;" id="permissions">Role Permissions</h2>
             <p class="muted-text" style="margin-bottom:16px;">
                 Fine-tune what each role can do inside every module: <strong>View</strong>,
                 <strong>Create</strong>, <strong>Edit</strong> and <strong>Delete</strong>.

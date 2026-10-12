@@ -1,5 +1,20 @@
 <?php
-$pageTitle = 'Billing Management';
+/**
+ * Payments (portal redesign of Billing Management) — one page, six tabs, every
+ * table paginated:
+ *
+ *   To check  — student-uploaded receipts (5 a page). Click a row and the receipt
+ *               plus Approve / Reject opens underneath (posts to proof-review.php,
+ *               which records the payment and grants credits exactly as before).
+ *   Unpaid    — unpaid / part-paid bills, highest balance first.
+ *   All bills — the full billing table with search / status / period / class.
+ *   Receipts  — every payment received.
+ *   Deposits  — deposits held, students who have left first.
+ *   Bill a class — the old Class Billing run (kept; marked "to discuss").
+ *
+ * Branch admins see their own branch's students only, as before.
+ */
+$pageTitle = 'Payments';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
@@ -10,651 +25,436 @@ require_feature('module_billing');
 require_permission('view', 'module_billing');
 
 require_once __DIR__ . '/../../../config/database.php';
-
-$db  = new Database();
-$pdo = $db->connect();
+require_once __DIR__ . '/../../../includes/receipt.php';
+$pdo = (new Database())->connect();
 
 ensure_payment_proofs_table($pdo);
-ensure_package_billing_columns($pdo); // DDL — package invoice columns on student_class_payments
-ensure_deposits_schema($pdo);         // DDL — student_deposits
-$proofCountParams = [];
-$proofCountStmt = $pdo->prepare("
-    SELECT COUNT(*) FROM payment_proofs pp
-    INNER JOIN student_class_payments pscp ON pscp.id = pp.student_class_payment_id
-    WHERE pp.status = 'PENDING'
-    " . branch_scope_student_sql('pscp.student_id', $proofCountParams) . "
-");
-$proofCountStmt->execute($proofCountParams);
-$pendingProofs = (int)$proofCountStmt->fetchColumn();
+ensure_package_billing_columns($pdo);
+ensure_deposits_schema($pdo);
 
-// Deposits currently held (not yet returned) — surfaced as a stat card plus
-// the entry point into return-deposit.php.
-$depositParams = [];
-$depositStmt = $pdo->prepare("
-    SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total
-    FROM student_deposits
-    WHERE status = 'HELD'
-    " . branch_scope_student_sql('student_id', $depositParams) . "
-");
-$depositStmt->execute($depositParams);
-$depositAgg    = $depositStmt->fetch();
-$depositsHeld  = (int)$depositAgg['n'];
-$depositsTotal = (float)$depositAgg['total'];
+$today = date('Y-m-d');
+$isSuperAdmin = current_user_role() === ROLE_SUPER_ADMIN;
+$rm = static fn(float $v): string => 'RM ' . number_format($v, 2);
+$methodLabel = static fn(?string $m): string => ucwords(strtolower(str_replace('_', ' ', (string)$m)));
 
-// Un-billed credit debt: negative credits (classes attended beyond paid credits)
-// not yet turned into an invoice. Distinct from invoiced "Outstanding" below; we
-// surface it as a cross-link so admins can act on it (Bill Packages). Reuses the
-// same per-student valuation as the Student Credits page.
-$showCreditDebt     = is_feature_enabled('module_packages');
+/* ---------- Tiles ---------- */
+$p = [];
+$q = $pdo->prepare("SELECT COUNT(*) FROM payment_proofs pp WHERE pp.status = 'PENDING'" . branch_scope_student_sql('pp.student_id', $p));
+$q->execute($p);
+$pendingProofs = (int)$q->fetchColumn();
+
+$p = [];
+$q = $pdo->prepare("
+    SELECT COALESCE(SUM(CASE WHEN payment_status IN ('UNPAID','PARTIAL') THEN amount_due - amount_paid ELSE 0 END), 0) AS outstanding,
+           COALESCE(SUM(CASE WHEN payment_status IN ('UNPAID','PARTIAL') AND due_date IS NOT NULL AND due_date < :t
+                             THEN amount_due - amount_paid ELSE 0 END), 0) AS overdue
+    FROM student_class_payments scp WHERE 1 = 1" . branch_scope_student_sql('scp.student_id', $p));
+$q->execute(array_merge($p, ['t' => $today]));
+$money = $q->fetch();
+
+$p = [];
+$q = $pdo->prepare("
+    SELECT COALESCE(SUM(pt.amount), 0) FROM payment_transactions pt
+    JOIN student_class_payments scp ON scp.id = pt.student_class_payment_id
+    WHERE pt.payment_date >= :ms" . branch_scope_student_sql('scp.student_id', $p));
+$q->execute(array_merge($p, ['ms' => date('Y-m-01')]));
+$collectedMonth = (float)$q->fetchColumn();
+
+$p = [];
+$q = $pdo->prepare("SELECT COUNT(*) AS n, COALESCE(SUM(amount), 0) AS total FROM student_deposits WHERE status = 'HELD'" . branch_scope_student_sql('student_id', $p));
+$q->execute($p);
+$depositAgg = $q->fetch();
+
+$showCreditDebt = is_feature_enabled('module_packages');
 $creditDebtStudents = 0;
-$creditDebtOwed     = 0.0;
-$creditDebtUnpriced = 0;
+$creditDebtOwed = 0.0;
 if ($showCreditDebt) {
-    ensure_packages_schema($pdo); // DDL — idempotent; tables may not exist on a fresh DB
+    ensure_packages_schema($pdo);
     ensure_credits_schema($pdo);
-    foreach (credit_owed_by_student($pdo) as $o) {
+    $owedAll = credit_owed_by_student($pdo);
+    if (is_branch_scoped()) {
+        $p = [];
+        $s = $pdo->prepare("SELECT s.id FROM students s WHERE 1 = 1" . branch_scope_student_sql('s.id', $p));
+        $s->execute($p);
+        $owedAll = array_intersect_key($owedAll, array_flip(array_map('intval', $s->fetchAll(PDO::FETCH_COLUMN))));
+    }
+    foreach ($owedAll as $o) {
         if ($o['credits'] > 0) {
             $creditDebtStudents++;
-            $creditDebtOwed     += $o['owed'];
-            $creditDebtUnpriced += $o['unpriced'];
+            $creditDebtOwed += $o['owed'];
         }
     }
 }
 
-// ── Filters ──────────────────────────────────────────────────────────────────
-$search  = trim($_GET['search']   ?? '');
-$status  = strtoupper(trim($_GET['status'] ?? ''));   // UNPAID|PARTIAL|PAID|WAIVED|OVERDUE
-$period  = trim($_GET['period']   ?? '');              // YYYY-MM
-$classId = (int)($_GET['class_id'] ?? 0);
+/* ---------- Tab ---------- */
+$tabs = [
+    'check'    => 'To check (' . $pendingProofs . ')',
+    'unpaid'   => 'Unpaid',
+    'bills'    => 'All bills',
+    'receipts' => 'Receipts',
+    'deposits' => 'Deposits',
+    'classbill' => 'Bill a class',
+];
+$tab = $_GET['tab'] ?? ($pendingProofs > 0 ? 'check' : 'unpaid');
+if (!isset($tabs[$tab])) {
+    $tab = 'unpaid';
+}
+$page = max(1, (int)($_GET['page'] ?? 1));
 
-$today = date('Y-m-d');
+$proofs = [];
+$sel = null;
+$rows = [];
+$total = 0;
+$perPage = 10;
+$totalPages = 1;
 
-// ── Class list for filter dropdown ───────────────────────────────────────────
-$classListParams = [];
-$classListStmt = $pdo->prepare("
-    SELECT c.id, c.class_name, c.class_code, b.branch_name
-    FROM classes c
-    INNER JOIN branches b ON c.branch_id = b.id
-    WHERE 1 = 1
-    " . branch_scope_sql('c.branch_id', $classListParams) . "
-    ORDER BY b.branch_name, c.class_name
-");
-$classListStmt->execute($classListParams);
-$classList = $classListStmt->fetchAll();
+if ($tab === 'check') {
+    $perPage = 5;
+    $p = [];
+    $base = "
+        SELECT pp.id, pp.amount, pp.notes, pp.filename, pp.uploaded_at, pp.student_class_payment_id,
+               u.full_name AS student_name, s.student_code,
+               scp.amount_due, scp.amount_paid, scp.package_id, scp.item_label, " . billing_item_columns() . "
+        FROM payment_proofs pp
+        JOIN students s ON s.id = pp.student_id JOIN users u ON u.id = s.user_id
+        JOIN student_class_payments scp ON scp.id = pp.student_class_payment_id
+        " . billing_item_joins() . "
+        WHERE pp.status = 'PENDING'" . branch_scope_student_sql('pp.student_id', $p);
+    $pag = paginate($pdo, $base, $p, $page, $perPage, 'ORDER BY pp.uploaded_at ASC, pp.id ASC');
+    $proofs = $pag['rows'];
+    $page = $pag['page'];
+    $total = $pag['total'];
+    $totalPages = $pag['totalPages'];
+    $selId = (int)($_GET['proof'] ?? ($proofs[0]['id'] ?? 0));
+    foreach ($proofs as $pr) {
+        if ((int)$pr['id'] === $selId) {
+            $sel = $pr;
+        }
+    }
+} elseif ($tab === 'unpaid') {
+    $p = [];
+    $base = "
+        SELECT scp.id, scp.amount_due, scp.amount_paid, (scp.amount_due - scp.amount_paid) AS balance, scp.payment_status,
+               scp.due_date, scp.package_id, scp.item_label, s.student_code, u.full_name AS student_name, s.id AS student_id,
+               " . billing_item_columns() . "
+        FROM student_class_payments scp
+        JOIN students s ON s.id = scp.student_id JOIN users u ON u.id = s.user_id
+        " . billing_item_joins() . "
+        WHERE scp.payment_status IN ('UNPAID', 'PARTIAL')" . branch_scope_student_sql('scp.student_id', $p);
+    $pag = paginate($pdo, $base, $p, $page, $perPage, 'ORDER BY balance DESC, scp.due_date IS NULL, scp.due_date ASC');
+    [$rows, $page, $total, $totalPages] = [$pag['rows'], $pag['page'], $pag['total'], $pag['totalPages']];
+} elseif ($tab === 'bills') {
+    $search  = trim($_GET['search'] ?? '');
+    $status  = strtoupper(trim($_GET['status'] ?? ''));
+    $period  = trim($_GET['period'] ?? '');
+    $classId = (int)($_GET['class_id'] ?? 0);
+    $p = [];
+    $cl = $pdo->prepare("SELECT c.id, c.class_name, b.branch_name FROM classes c JOIN branches b ON b.id = c.branch_id WHERE 1 = 1"
+        . branch_scope_sql('c.branch_id', $p) . " ORDER BY b.branch_name, c.class_name");
+    $cl->execute($p);
+    $classList = $cl->fetchAll();
 
-// ── Shared FROM/JOIN/WHERE, reused by the aggregate summary and the page query ─
-// student_deposits is 1:1 with a payment line (uniq_sd_payment), so this LEFT
-// JOIN can't fan out rows or skew the aggregate SUMs below.
-$fromSql = "
-    FROM student_class_payments scp
-    INNER JOIN students s   ON scp.student_id = s.id
-    INNER JOIN users u      ON s.user_id      = u.id
-    " . billing_item_joins() . "
-    LEFT JOIN student_deposits sd ON sd.student_class_payment_id = scp.id
-    WHERE 1 = 1
-";
-
-$params = [];
-
-// Branch admin: invoices for students based at their own branch. Scoped on the
-// STUDENT, not the class — a package invoice has no class (packages are global),
-// so the student is what places the invoice at a branch.
-$fromSql .= branch_scope_student_sql('scp.student_id', $params);
-
-if ($search !== '') {
-    $fromSql .= " AND (u.full_name LIKE :s1 OR s.student_code LIKE :s2
-                   OR c.class_name LIKE :s3 OR c.class_code LIKE :s4
-                   OR pk.label LIKE :s5 OR lv.name LIKE :s6
-                   OR b.branch_name LIKE :s7) ";
-    // Distinct placeholders — :search can't be reused with EMULATE_PREPARES=false.
-    $like = '%' . $search . '%';
-    $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like;
-    $params['s4'] = $like; $params['s5'] = $like; $params['s6'] = $like;
-    $params['s7'] = $like;
+    $params = [];
+    $base = "
+        SELECT scp.id, scp.student_id, scp.class_id, scp.billing_period_start, scp.billing_period_end, scp.fee_type,
+               scp.amount_due, scp.amount_paid, scp.payment_status, scp.due_date, scp.package_id, scp.item_label,
+               s.student_code, u.full_name AS student_name,
+               sd.status AS deposit_status, sd.returned_amount AS deposit_returned_amount,
+               " . billing_item_columns() . "
+        FROM student_class_payments scp
+        INNER JOIN students s ON scp.student_id = s.id
+        INNER JOIN users u ON s.user_id = u.id
+        " . billing_item_joins() . "
+        LEFT JOIN student_deposits sd ON sd.student_class_payment_id = scp.id
+        WHERE 1 = 1" . branch_scope_student_sql('scp.student_id', $params);
+    if ($search !== '') {
+        $base .= " AND (u.full_name LIKE :s1 OR s.student_code LIKE :s2 OR c.class_name LIKE :s3 OR c.class_code LIKE :s4
+                   OR pk.label LIKE :s5 OR lv.name LIKE :s6 OR b.branch_name LIKE :s7) ";
+        $like = '%' . $search . '%';
+        foreach (range(1, 7) as $i) {
+            $params['s' . $i] = $like;
+        }
+    }
+    if ($status === 'OVERDUE') {
+        $base .= " AND scp.due_date < :where_today AND scp.payment_status IN ('UNPAID','PARTIAL') ";
+        $params['where_today'] = $today;
+    } elseif ($status === 'OUTSTANDING') {
+        $base .= " AND scp.payment_status IN ('UNPAID','PARTIAL') ";
+    } elseif (in_array($status, ['UNPAID', 'PARTIAL', 'PAID', 'WAIVED'], true)) {
+        $base .= " AND scp.payment_status = :status ";
+        $params['status'] = $status;
+    }
+    if ($period !== '') {
+        $base .= " AND scp.billing_period_start LIKE :period ";
+        $params['period'] = $period . '%';
+    }
+    if ($classId > 0) {
+        $base .= " AND scp.class_id = :class_id ";
+        $params['class_id'] = $classId;
+    }
+    $hasFilter = ($search !== '' || $status !== '' || $period !== '' || $classId > 0);
+    $pag = paginate($pdo, $base, $params, $page, $perPage, 'ORDER BY scp.billing_period_start DESC, u.full_name ASC');
+    [$rows, $page, $total, $totalPages] = [$pag['rows'], $pag['page'], $pag['total'], $pag['totalPages']];
+} elseif ($tab === 'receipts') {
+    $p = [];
+    $base = "
+        SELECT pt.id, pt.payment_date, pt.amount, pt.payment_method, pt.reference_no, pt.student_class_payment_id,
+               u.full_name AS student_name, s.student_code, scp.package_id, scp.item_label, " . billing_item_columns() . "
+        FROM payment_transactions pt
+        JOIN student_class_payments scp ON scp.id = pt.student_class_payment_id
+        JOIN students s ON s.id = scp.student_id JOIN users u ON u.id = s.user_id
+        " . billing_item_joins() . "
+        WHERE 1 = 1" . branch_scope_student_sql('scp.student_id', $p);
+    $pag = paginate($pdo, $base, $p, $page, $perPage, 'ORDER BY pt.payment_date DESC, pt.id DESC');
+    [$rows, $page, $total, $totalPages] = [$pag['rows'], $pag['page'], $pag['total'], $pag['totalPages']];
+} elseif ($tab === 'deposits') {
+    $p = [];
+    $base = "
+        SELECT d.id, d.amount, d.collected_at, s.id AS student_id, s.status AS student_status, s.student_code, u.full_name AS student_name
+        FROM student_deposits d JOIN students s ON s.id = d.student_id JOIN users u ON u.id = s.user_id
+        WHERE d.status = 'HELD'" . branch_scope_student_sql('s.id', $p);
+    $pag = paginate($pdo, $base, $p, $page, $perPage, "ORDER BY (s.status = 'ACTIVE'), d.collected_at ASC");
+    [$rows, $page, $total, $totalPages] = [$pag['rows'], $pag['page'], $pag['total'], $pag['totalPages']];
 }
 
-if ($status === 'OVERDUE') {
-    // Distinct placeholder name from the aggregate query's own :agg_today below —
-    // the same $today value appears twice in one prepared statement, and named
-    // placeholders can't repeat with EMULATE_PREPARES=false.
-    $fromSql .= " AND scp.due_date < :where_today AND scp.payment_status IN ('UNPAID','PARTIAL') ";
-    $params['where_today'] = $today;
-} elseif ($status === 'OUTSTANDING') {
-    $fromSql .= " AND scp.payment_status IN ('UNPAID','PARTIAL') ";
-} elseif ($status !== '') {
-    $fromSql .= " AND scp.payment_status = :status ";
-    $params['status'] = $status;
-}
-
-if ($period !== '') {
-    $fromSql .= " AND scp.billing_period_start LIKE :period ";
-    $params['period'] = $period . '%';
-}
-
-if ($classId > 0) {
-    $fromSql .= " AND scp.class_id = :class_id ";
-    $params['class_id'] = $classId;
-}
-
-$hasFilter = ($search !== '' || $status !== '' || $period !== '' || $classId > 0);
-
-// ── Filtered summary — one aggregate query over the full filtered set, not a
-//    PHP loop over (now paginated) rows. Math mirrors the old loop exactly.
-$aggStmt = $pdo->prepare("
-    SELECT
-        COUNT(*) AS n,
-        COALESCE(SUM(scp.amount_due), 0)  AS total_due,
-        COALESCE(SUM(scp.amount_paid), 0) AS total_paid,
-        COALESCE(SUM(CASE WHEN scp.payment_status IN ('UNPAID','PARTIAL')
-                           THEN scp.amount_due - scp.amount_paid ELSE 0 END), 0) AS total_outstanding,
-        COALESCE(SUM(CASE WHEN scp.payment_status IN ('UNPAID','PARTIAL')
-                           AND scp.due_date IS NOT NULL
-                           AND scp.due_date < :agg_today
-                           THEN 1 ELSE 0 END), 0) AS overdue_count
-    {$fromSql}
-");
-$aggStmt->execute(array_merge($params, ['agg_today' => $today]));
-$agg = $aggStmt->fetch();
-
-$totalRecords     = (int)$agg['n'];
-$totalDue         = (float)$agg['total_due'];
-$totalPaid        = (float)$agg['total_paid'];
-$totalOutstanding = (float)$agg['total_outstanding'];
-$overdueCount     = (int)$agg['overdue_count'];
-
-// ── Page of records ─────────────────────────────────────────────────────────
-$perPage    = 25;
-$totalPages = max(1, (int)ceil($totalRecords / $perPage));
-$page       = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
-$offset     = ($page - 1) * $perPage;
-$total      = $totalRecords; // alias — includes/partials/pagination.php's contract
-
-$listStmt = $pdo->prepare("
-    SELECT
-        scp.id,
-        scp.student_id,
-        scp.class_id,
-        scp.billing_period_start,
-        scp.billing_period_end,
-        scp.fee_type,
-        scp.amount_due,
-        scp.amount_paid,
-        scp.payment_status,
-        scp.due_date,
-        scp.package_id,
-        scp.item_label,
-        s.student_code,
-        u.full_name AS student_name,
-        sd.status AS deposit_status,
-        sd.returned_amount AS deposit_returned_amount,
-        sd.returned_at AS deposit_returned_at,
-        " . billing_item_columns() . "
-    {$fromSql}
-    ORDER BY scp.billing_period_start DESC, u.full_name ASC
-    LIMIT {$perPage} OFFSET {$offset}
-");
-$listStmt->execute($params);
-$payments = $listStmt->fetchAll();
-
-// Top unpaid/partial invoices, biggest balance owed first — independent of the
-// table filters above, so it always reflects who actually owes the most.
-$topUnpaidLimit = 8;
-$topUnpaidParams = [];
-$topUnpaidStmt = $pdo->prepare("
-    SELECT
-        scp.id,
-        (scp.amount_due - scp.amount_paid) AS balance,
-        scp.payment_status,
-        scp.due_date,
-        s.student_code,
-        u.full_name AS student_name,
-        " . billing_item_columns() . "
-    FROM student_class_payments scp
-    INNER JOIN students s ON scp.student_id = s.id
-    INNER JOIN users u    ON s.user_id      = u.id
-    " . billing_item_joins() . "
-    WHERE scp.payment_status IN ('UNPAID', 'PARTIAL')
-    " . branch_scope_student_sql('scp.student_id', $topUnpaidParams) . "
-    ORDER BY balance DESC, scp.due_date IS NULL, scp.due_date ASC
-    LIMIT {$topUnpaidLimit}
-");
-$topUnpaidStmt->execute($topUnpaidParams);
-$topUnpaid = $topUnpaidStmt->fetchAll();
-
-// friendly_period() and status_pill() now live in includes/functions.php,
-// shared with the student dashboard/payments pages.
-
-$isSuperAdmin = current_user_role() === ROLE_SUPER_ADMIN;
+$tabUrl = static fn(string $t): string => '?tab=' . $t;
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
-
 <main class="main-content">
     <div class="topbar">
-        <h1>Billing Management</h1>
+        <h1>Payments</h1>
+        <div class="user-info"><?php echo e($_SESSION['full_name'] ?? ''); ?></div>
     </div>
-
-    <div class="page-content">
-
+    <div class="page-content rd-stack">
         <?php flash_render(); ?>
-
-        <?php if ($showCreditDebt && $creditDebtStudents > 0): ?>
-        <div class="content-card" style="border-left:6px solid var(--danger);background:#fff5f5;">
-            <h2 style="color:var(--danger);margin-top:0;">⚠ Un-billed class credits</h2>
-            <p style="margin:0 0 10px;">
-                <strong><?php echo $creditDebtStudents; ?></strong> student<?php echo $creditDebtStudents === 1 ? '' : 's'; ?>
-                owe<?php echo $creditDebtStudents === 1 ? 's' : ''; ?> approximately
-                <strong style="color:var(--danger);">≈ RM<?php echo number_format($creditDebtOwed, 2); ?></strong>
-                for classes attended beyond their paid credits, not yet invoiced.
-                <span class="muted-text">This is separate from invoiced Outstanding below.</span>
-                <?php if ($creditDebtUnpriced > 0): ?>
-                    <span class="muted-text">(<?php echo $creditDebtUnpriced; ?> credit<?php echo $creditDebtUnpriced === 1 ? '' : 's'; ?> at a level with no active package price are excluded.)</span>
-                <?php endif; ?>
-            </p>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <a href="<?php echo BASE_URL; ?>/modules/admin/packages/credits.php" class="btn-dark">Review credits</a>
-                <?php if (can('create', 'module_billing')): ?>
-                <a href="sell-package.php" class="primary-btn">Record Package Sale</a>
-                <?php endif; ?>
-            </div>
-        </div>
-        <?php endif; ?>
-
-        <!-- Summary cards (filtered) -->
-        <div class="dashboard-grid">
-            <div class="dashboard-card">
-                <h3><?php echo $hasFilter ? 'Records shown' : 'Total records'; ?></h3>
-                <div class="number"><?php echo $totalRecords; ?></div>
-                <?php if ($hasFilter): ?>
-                    <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">filtered</div>
-                <?php endif; ?>
-            </div>
-            <div class="dashboard-card">
-                <h3>Outstanding</h3>
-                <div class="number" style="color:<?php echo $totalOutstanding > 0 ? 'var(--danger)' : 'inherit'; ?>">
-                    RM<?php echo number_format($totalOutstanding, 2); ?>
-                </div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">unpaid + partial</div>
-            </div>
-            <div class="dashboard-card">
-                <h3>Collected</h3>
-                <div class="number" style="color:var(--success);">
-                    RM<?php echo number_format($totalPaid, 2); ?>
-                </div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">total paid</div>
-            </div>
-            <div class="dashboard-card" style="<?php echo $overdueCount > 0 ? 'border-left:3px solid var(--danger);' : ''; ?>">
-                <h3>Overdue</h3>
-                <div class="number" style="<?php echo $overdueCount > 0 ? 'color:var(--danger);' : ''; ?>">
-                    <?php echo $overdueCount; ?>
-                </div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
-                    <?php if ($overdueCount > 0): ?>
-                        <a href="?status=OVERDUE" style="color:var(--danger);">View overdue →</a>
-                    <?php else: ?>
-                        all on time
-                    <?php endif; ?>
-                </div>
-            </div>
-            <?php if ($showCreditDebt && $creditDebtStudents > 0): ?>
-            <div class="dashboard-card" style="border-left:3px solid var(--danger);">
-                <h3>Un-billed credit debt</h3>
-                <div class="number" style="color:var(--danger);">RM<?php echo number_format($creditDebtOwed, 2); ?></div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
-                    <?php echo $creditDebtStudents; ?> student<?php echo $creditDebtStudents === 1 ? '' : 's'; ?> · not yet invoiced
-                </div>
-            </div>
-            <?php endif; ?>
-            <div class="dashboard-card">
-                <h3>Deposits Held</h3>
-                <div class="number">RM<?php echo number_format($depositsTotal, 2); ?></div>
-                <div style="font-size:12px;color:var(--text-muted);margin-top:4px;">
-                    <?php if ($depositsHeld > 0): ?>
-                        <a href="return-deposit.php"><?php echo $depositsHeld; ?> deposit<?php echo $depositsHeld === 1 ? '' : 's'; ?> · return →</a>
-                    <?php else: ?>
-                        none held
-                    <?php endif; ?>
-                </div>
-            </div>
+        <div class="rd-row rd-between">
+            <div class="rd-muted"><?php echo e(date('F Y')); ?> · <?php echo e(is_branch_scoped() ? (current_branch_name() ?? 'Your branch') : 'All branches'); ?></div>
+            <?php if (can('create', 'module_billing')): ?><a class="rd-btn rd-btn-primary" href="sell-package.php">Take payment</a><?php endif; ?>
         </div>
 
-        <?php if (!empty($topUnpaid)): ?>
-        <div class="content-card">
-            <div class="page-title-row" style="margin-bottom:14px;">
-                <div>
-                    <h2 style="margin:0 0 2px;">Unpaid — highest balance first</h2>
-                    <p class="muted-text" style="margin:0;">Who owes the most right now, across all periods.</p>
-                </div>
-                <a href="?status=OUTSTANDING" class="btn-link">View all outstanding →</a>
-            </div>
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                    <tr>
-                        <th>Student</th>
-                        <th>Billed Item</th>
-                        <th>Balance Owed</th>
-                        <th>Status</th>
-                        <th></th>
-                    </tr>
-                    </thead>
+        <div class="rd-tiles">
+            <div class="rd-tile"><div class="rd-muted">Collected in <?php echo e(date('F')); ?></div><div class="rd-tile-v"><?php echo e($rm($collectedMonth)); ?></div></div>
+            <a class="rd-tile <?php echo $money['outstanding'] > 0 ? 'rd-tile-warn' : ''; ?>" href="?tab=unpaid"><div class="rd-muted">Unpaid</div><div class="rd-tile-v"><?php echo e($rm((float)$money['outstanding'])); ?></div></a>
+            <a class="rd-tile" href="?tab=bills&status=OVERDUE"><div class="rd-muted">Overdue</div><div class="rd-tile-v" style="<?php echo $money['overdue'] > 0 ? 'color:var(--danger-dark);' : ''; ?>"><?php echo e($rm((float)$money['overdue'])); ?></div></a>
+            <?php if ($showCreditDebt): ?><a class="rd-tile" href="<?php echo BASE_URL; ?>/modules/admin/students/index.php?quick=owes"><div class="rd-muted">Classes owed, not billed</div><div class="rd-tile-v"><?php echo e($rm($creditDebtOwed)); ?></div><div class="rd-muted rd-small"><?php echo $creditDebtStudents; ?> student<?php echo $creditDebtStudents === 1 ? '' : 's'; ?></div></a><?php endif; ?>
+            <a class="rd-tile" href="?tab=deposits"><div class="rd-muted">Deposits held</div><div class="rd-tile-v"><?php echo e($rm((float)$depositAgg['total'])); ?></div><div class="rd-muted rd-small"><?php echo (int)$depositAgg['n']; ?> deposits</div></a>
+        </div>
+
+        <nav class="rd-tabs" aria-label="Payment views">
+            <?php foreach ($tabs as $k => $label): ?>
+                <a href="<?php echo e($tabUrl($k)); ?>" class="<?php echo $tab === $k ? 'is-on' : ''; ?>" <?php echo $tab === $k ? 'aria-current="page"' : ''; ?>><?php echo e($label); ?></a>
+            <?php endforeach; ?>
+        </nav>
+
+        <?php if ($tab === 'check'): ?>
+            <section class="rd-card" style="padding:8px 18px 14px;">
+                <div class="rd-table-wrap"><table class="rd-table" style="min-width:720px;">
+                    <thead><tr><th>Uploaded</th><th>Student</th><th>For</th><th class="rd-r">Bill</th><th class="rd-r">They paid</th><th>Match</th></tr></thead>
                     <tbody>
-                    <?php foreach ($topUnpaid as $u):
-                        $isOverdue = !empty($u['due_date']) && $u['due_date'] < $today && $u['payment_status'] !== 'PAID';
+                    <?php if (!$proofs): ?><tr><td colspan="6" style="text-align:center;padding:28px;font-weight:600;color:var(--rd-ok-fg);">&#10003; All receipts checked. New uploads from students appear here and on Today.</td></tr><?php endif; ?>
+                    <?php foreach ($proofs as $pr):
+                        $bal = (float)$pr['amount_due'] - (float)$pr['amount_paid'];
+                        $diff = round($bal - (float)$pr['amount'], 2);
+                        $isSel = $sel && (int)$sel['id'] === (int)$pr['id'];
+                        $rowUrl = '?tab=check&page=' . $page . '&proof=' . (int)$pr['id'] . '#detail';
                     ?>
-                        <tr style="<?php echo $isOverdue ? 'background:#fff8f8;' : ''; ?>">
-                            <td data-label="Student">
-                                <span style="font-weight:600;"><?php echo e($u['student_name']); ?></span><br>
-                                <small style="color:var(--text-muted);"><?php echo e($u['student_code']); ?></small>
-                            </td>
-                            <td data-label="Billed Item">
-                                <?php echo e(billing_item_label($u)); ?>
-                            </td>
-                            <td data-label="Balance Owed" style="white-space:nowrap;">
-                                <span style="font-weight:700;color:<?php echo $isOverdue ? 'var(--danger)' : 'inherit'; ?>;">
-                                    RM<?php echo number_format((float)$u['balance'], 2); ?>
-                                </span>
-                            </td>
-                            <td data-label="Status">
-                                <?php echo status_pill($u['payment_status']); ?>
-                                <?php if ($isOverdue): ?>
-                                    <br><span style="font-size:11px;color:var(--danger);font-weight:600;">Overdue</span>
-                                <?php endif; ?>
-                            </td>
-                            <td data-label="" class="no-wrap">
-                                <a href="view.php?id=<?php echo e($u['id']); ?>">View</a>
-                            </td>
+                        <tr class="is-click <?php echo $isSel ? 'is-on' : ''; ?>" onclick="window.location.href='<?php echo e($rowUrl); ?>'">
+                            <td style="white-space:nowrap;"><?php echo e(format_datetime_smart($pr['uploaded_at'])); ?></td>
+                            <td><a href="<?php echo e($rowUrl); ?>" style="font-weight:600;" <?php echo $isSel ? 'aria-current="true"' : ''; ?>><?php echo e($pr['student_name']); ?></a><div class="rd-muted rd-small"><?php echo e($pr['student_code']); ?></div></td>
+                            <td><?php echo e(billing_item_label($pr)); ?></td>
+                            <td class="rd-r"><?php echo e($rm($bal)); ?></td>
+                            <td class="rd-r" style="font-weight:700;"><?php echo e($rm((float)$pr['amount'])); ?></td>
+                            <td><?php echo abs($diff) < 0.005 ? '<span class="rd-tag rd-tag-ok">Matches</span>' : ($diff > 0 ? '<span class="rd-tag rd-tag-warn">Short ' . e($rm($diff)) . '</span>' : '<span class="rd-tag rd-tag-info">Over ' . e($rm(-$diff)) . '</span>'); ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
-                </table>
-            </div>
-        </div>
-        <?php endif; ?>
+                </table></div>
+                <?php $pagParam = 'page'; require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
+            </section>
 
-        <div class="content-card">
-            <!-- Header row -->
-            <div class="page-title-row" style="margin-bottom:18px;">
-                <div>
-                    <h2 style="margin:0 0 2px;">Class Payments</h2>
-                    <p class="muted-text" style="margin:0;">
-                        <?php echo $totalRecords; ?> record<?php echo $totalRecords === 1 ? '' : 's'; ?>
-                        <?php echo $hasFilter ? 'matching current filters' : 'total'; ?>
-                    </p>
+            <?php if ($sel):
+                $isImg = in_array(strtolower(pathinfo($sel['filename'], PATHINFO_EXTENSION)), ['jpg', 'jpeg', 'png', 'webp'], true);
+                $fileUrl = payment_proof_url($sel['filename']);
+                $bal = (float)$sel['amount_due'] - (float)$sel['amount_paid'];
+                $ret = 'modules/admin/billing/index.php?tab=check';
+            ?>
+            <section class="rd-card" id="detail" aria-labelledby="detT">
+                <div class="rd-row rd-between" style="align-items:baseline;">
+                    <h2 class="rd-h2" id="detT"><?php echo e($sel['student_name']); ?> · <?php echo e(billing_item_label($sel)); ?></h2>
+                    <span class="rd-muted">Uploaded <?php echo e(format_datetime_smart($sel['uploaded_at'])); ?></span>
                 </div>
-                <?php if (can('create', 'module_billing')): ?>
-                <div class="billing-cta">
-                    <div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;">
-                        <a href="sell-package.php" class="primary-btn billing-cta-btn">+ Record Package Sale</a>
-                        <a href="return-deposit.php" class="btn-dark billing-cta-btn">Return Deposit</a>
+                <div class="rd-master" style="margin-top:16px;">
+                    <div style="flex:1 1 240px;max-width:300px;">
+                        <a href="<?php echo e($fileUrl); ?>" target="_blank" rel="noopener" title="Open full size">
+                            <?php if ($isImg): ?><img src="<?php echo e($fileUrl); ?>" alt="Receipt uploaded by <?php echo e($sel['student_name']); ?>" style="width:100%;border-radius:12px;border:1px solid var(--border-light);"><?php else: ?><span class="rd-btn rd-btn-ghost">Open the receipt (PDF)</span><?php endif; ?>
+                        </a>
+                        <?php if ($sel['notes']): ?><div class="rd-muted rd-small" style="margin-top:8px;">Their note: “<?php echo e($sel['notes']); ?>”</div><?php endif; ?>
                     </div>
-                    <p class="billing-cta-hint">For payments collected in person — records the invoice, payment, and class credits in one step.</p>
-                </div>
-                <?php endif; ?>
-            </div>
-
-            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:16px;">
-                <a href="proofs.php" class="btn-link" style="position:relative;">
-                    Proof Submissions
-                    <?php if ($pendingProofs > 0): ?>
-                        <span style="position:absolute;top:-6px;right:-14px;background:var(--danger);color:#fff;border-radius:10px;padding:1px 6px;font-size:11px;font-weight:700;line-height:1.4;">
-                            <?php echo $pendingProofs; ?>
-                        </span>
-                    <?php endif; ?>
-                </a>
-                <span class="muted-text">·</span>
-                <a href="transactions.php" class="btn-link">Transactions</a>
-            </div>
-
-            <?php if (can('create', 'module_billing')): ?>
-            <details class="form-section billing-advanced">
-                <summary>Advanced — create an unpaid invoice</summary>
-                <p class="muted-text" style="margin-top:-4px;">
-                    For payments not collected on the spot (e.g. bank transfer to be confirmed later, or a fee due
-                    on a future date). These create an invoice that stays <strong>unpaid</strong> until someone
-                    records the payment separately — most staff won't need this.
-                </p>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <a href="generate-packages.php" class="btn-dark">Bill Packages (unpaid)</a>
-                    <a href="first-invoice.php" class="btn-dark">Student Invoice</a>
-                    <a href="generate.php" class="btn-dark">Class Billing</a>
-                </div>
-            </details>
-            <?php endif; ?>
-
-            <!-- Filters -->
-            <details class="billing-filters"<?php echo $hasFilter ? ' open' : ''; ?> style="margin-bottom:12px;">
-                <summary style="cursor:pointer;font-weight:600;font-size:13px;color:var(--text-body);padding:6px 0;">
-                    Filters<?php echo $hasFilter ? ' <span class="muted-text" style="font-weight:400;">— active, showing ' . $totalRecords . ' of all records</span>' : ' <span class="muted-text" style="font-weight:400;">— search, status, period, class</span>'; ?>
-                </summary>
-            <form method="get" id="filter-form">
-                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin-bottom:16px;">
-
-                    <div style="display:flex;flex-direction:column;gap:4px;flex:1;min-width:200px;">
-                        <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Search</label>
-                        <input type="text" name="search" placeholder="Student, class, branch…"
-                               value="<?php echo e($search); ?>"
-                               class="filter-input" style="height:40px;">
-                    </div>
-
-                    <div style="display:flex;flex-direction:column;gap:4px;">
-                        <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Status</label>
-                        <select name="status" class="filter-input" style="height:40px;" id="status-filter">
-                            <option value="">All status</option>
-                            <?php foreach (['OUTSTANDING' => 'Outstanding (unpaid + partial)', 'UNPAID' => 'Unpaid', 'PARTIAL' => 'Partial', 'PAID' => 'Paid', 'WAIVED' => 'Waived', 'OVERDUE' => '⚠ Overdue'] as $val => $label): ?>
-                                <option value="<?php echo $val; ?>" <?php echo $status === $val ? 'selected' : ''; ?>>
-                                    <?php echo $label; ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                    </div>
-
-                    <div style="display:flex;flex-direction:column;gap:4px;">
-                        <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Period</label>
-                        <input type="month" name="period"
-                               value="<?php echo e($period); ?>"
-                               class="filter-input" style="height:40px;"
-                               id="period-filter">
-                    </div>
-
-                    <div style="display:flex;flex-direction:column;gap:4px;min-width:180px;">
-                        <label style="font-size:11px;text-transform:uppercase;letter-spacing:0.6px;color:var(--text-muted);font-weight:600;">Class</label>
-                        <select name="class_id" class="filter-input" style="height:40px;" id="class-filter">
-                            <option value="">All classes</option>
-                            <?php
-                            $lastBranch = '';
-                            foreach ($classList as $cl):
-                                if ($cl['branch_name'] !== $lastBranch):
-                                    if ($lastBranch !== '') echo '</optgroup>';
-                                    echo '<optgroup label="' . e($cl['branch_name']) . '">';
-                                    $lastBranch = $cl['branch_name'];
-                                endif;
-                            ?>
-                                <option value="<?php echo e($cl['id']); ?>" <?php echo $classId === (int)$cl['id'] ? 'selected' : ''; ?>>
-                                    <?php echo e($cl['class_code']); ?> — <?php echo e($cl['class_name']); ?>
-                                </option>
-                            <?php endforeach; ?>
-                            <?php if ($lastBranch !== '') echo '</optgroup>'; ?>
-                        </select>
-                    </div>
-
-                    <div style="display:flex;gap:8px;align-items:flex-end;">
-                        <button type="submit" class="btn-dark" style="height:40px;padding:0 18px;">Filter</button>
-                        <?php if ($hasFilter): ?>
-                            <a href="index.php" class="btn-link" style="height:40px;display:flex;align-items:center;padding:0 12px;border:1.5px solid var(--border);border-radius:10px;font-size:13px;color:var(--text-muted);font-weight:500;">
-                                Clear ✕
-                            </a>
+                    <div class="rd-stack" style="flex:1 1 320px;min-width:0;gap:14px;">
+                        <div class="rd-tiles">
+                            <div class="rd-tile" style="padding:10px 12px;"><div class="rd-muted rd-small">Bill</div><strong><?php echo e($rm((float)$sel['amount_due'])); ?></strong></div>
+                            <div class="rd-tile" style="padding:10px 12px;"><div class="rd-muted rd-small">Already paid</div><strong><?php echo e($rm((float)$sel['amount_paid'])); ?></strong></div>
+                            <div class="rd-tile" style="padding:10px 12px;"><div class="rd-muted rd-small">They say they paid</div><strong><?php echo e($rm((float)$sel['amount'])); ?></strong></div>
+                        </div>
+                        <?php if (can('create', 'module_billing')): ?>
+                        <form method="post" action="proof-review.php?id=<?php echo (int)$sel['id']; ?>" class="rd-stack" style="gap:12px;"
+                              onsubmit="return confirm('Record this payment? Credits are added if the bill is now fully paid, and a receipt is emailed.');">
+                            <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                            <input type="hidden" name="action" value="approve"><input type="hidden" name="return_to" value="<?php echo e($ret); ?>">
+                            <div class="rd-grid">
+                                <div class="rd-field"><label for="pa">Amount (RM)</label><input id="pa" name="amount" type="number" step="0.01" min="0.01" max="<?php echo e(number_format($bal, 2, '.', '')); ?>" class="rd-input" value="<?php echo e(number_format(min((float)$sel['amount'], $bal), 2, '.', '')); ?>"></div>
+                                <div class="rd-field"><label for="pd">Paid on</label><input id="pd" name="payment_date" type="date" class="rd-input" value="<?php echo e(substr((string)$sel['uploaded_at'], 0, 10)); ?>"></div>
+                                <div class="rd-field"><label for="pm">Method</label><select id="pm" name="payment_method" class="rd-input"><?php foreach (['BANK_TRANSFER', 'ONLINE_TRANSFER', 'E_WALLET', 'CASH', 'CARD', 'OTHER'] as $mv): ?><option value="<?php echo $mv; ?>"><?php echo e($methodLabel($mv)); ?></option><?php endforeach; ?></select></div>
+                                <div class="rd-field"><label for="pr">Reference</label><input id="pr" name="reference_no" class="rd-input" maxlength="100"></div>
+                            </div>
+                            <div class="rd-row">
+                                <button type="submit" class="rd-btn rd-btn-green">Approve &amp; record payment</button>
+                                <button type="button" class="rd-btn rd-btn-ghost" onclick="var f=document.getElementById('rejF');f.hidden=!f.hidden;">Reject</button>
+                                <a class="rd-link" href="proof-review.php?id=<?php echo (int)$sel['id']; ?>">Open full review page</a>
+                            </div>
+                        </form>
+                        <form method="post" action="proof-review.php?id=<?php echo (int)$sel['id']; ?>" id="rejF" hidden class="rd-panel">
+                            <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
+                            <input type="hidden" name="action" value="reject"><input type="hidden" name="return_to" value="<?php echo e($ret); ?>">
+                            <div class="rd-field" style="flex:1 1 280px;"><label for="rr">Reason (the student sees this)</label><input id="rr" name="admin_notes" required class="rd-input" placeholder="e.g. Amount doesn't match — please check"></div>
+                            <button type="submit" class="rd-btn rd-btn-primary">Send rejection</button>
+                        </form>
                         <?php endif; ?>
                     </div>
-
                 </div>
-            </form>
-            </details>
-
-            <!-- Active filter chips -->
-            <?php if ($hasFilter): ?>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px;">
-                    <?php if ($status !== ''): ?>
-                        <span style="background:var(--input-bg);border:1.5px solid var(--border);border-radius:20px;padding:3px 12px;font-size:12px;color:var(--text-body);">
-                            Status: <strong><?php echo $status === 'OVERDUE' ? 'Overdue' : ucfirst(strtolower($status)); ?></strong>
-                        </span>
-                    <?php endif; ?>
-                    <?php if ($period !== ''): ?>
-                        <?php $pd = DateTime::createFromFormat('Y-m', $period); ?>
-                        <span style="background:var(--input-bg);border:1.5px solid var(--border);border-radius:20px;padding:3px 12px;font-size:12px;color:var(--text-body);">
-                            Period: <strong><?php echo $pd ? $pd->format('M Y') : e($period); ?></strong>
-                        </span>
-                    <?php endif; ?>
-                    <?php if ($classId > 0): ?>
-                        <?php
-                        $activeClass = array_filter($classList, fn($c) => (int)$c['id'] === $classId);
-                        $activeClass = reset($activeClass);
-                        ?>
-                        <span style="background:var(--input-bg);border:1.5px solid var(--border);border-radius:20px;padding:3px 12px;font-size:12px;color:var(--text-body);">
-                            Class: <strong><?php echo $activeClass ? e($activeClass['class_name']) : 'ID ' . $classId; ?></strong>
-                        </span>
-                    <?php endif; ?>
-                    <?php if ($search !== ''): ?>
-                        <span style="background:var(--input-bg);border:1.5px solid var(--border);border-radius:20px;padding:3px 12px;font-size:12px;color:var(--text-body);">
-                            Search: <strong>"<?php echo e($search); ?>"</strong>
-                        </span>
-                    <?php endif; ?>
-                </div>
+            </section>
             <?php endif; ?>
 
-            <!-- Table -->
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                    <tr>
-                        <th>Student</th>
-                        <th>Billed Item</th>
-                        <th>Period</th>
-                        <th>Amount</th>
-                        <th>Status</th>
-                        <th>Actions</th>
-                    </tr>
-                    </thead>
+        <?php elseif ($tab === 'unpaid'): ?>
+            <section class="rd-card" style="padding:8px 18px 14px;">
+                <div class="rd-table-wrap"><table class="rd-table" style="min-width:720px;">
+                    <thead><tr><th>Student</th><th>For</th><th>Due</th><th class="rd-r">Balance</th><th></th></tr></thead>
                     <tbody>
-                    <?php if (empty($payments)): ?>
+                    <?php if (!$rows): ?><tr><td colspan="5" class="rd-muted" style="text-align:center;padding:24px;">Nothing unpaid.</td></tr><?php endif; ?>
+                    <?php foreach ($rows as $u):
+                        $over = !empty($u['due_date']) && substr($u['due_date'], 0, 10) < $today; ?>
                         <tr>
-                            <td colspan="6" style="text-align:center;padding:40px 20px;color:var(--text-muted);">
-                                <?php if ($hasFilter): ?>
-                                    No records match your filters. <a href="index.php">Clear filters</a>
-                                <?php else: ?>
-                                    No billing records yet. <a href="generate.php">Generate billing</a>
-                                <?php endif; ?>
+                            <td><a href="<?php echo BASE_URL; ?>/modules/admin/students/view.php?id=<?php echo (int)$u['student_id']; ?>&tab=payments" style="font-weight:600;"><?php echo e($u['student_name']); ?></a><div class="rd-muted rd-small"><?php echo e($u['student_code']); ?></div></td>
+                            <td><?php echo e(billing_item_label($u)); ?> <?php echo status_pill($u['payment_status']); ?></td>
+                            <td><?php echo $u['due_date'] ? '<span class="rd-tag ' . ($over ? 'rd-tag-bad' : 'rd-tag-neutral') . '">' . ($over ? 'Overdue · ' : 'Due ') . e(date('j M', strtotime($u['due_date']))) . '</span>' : '<span class="rd-muted">—</span>'; ?></td>
+                            <td class="rd-r" style="font-weight:700;"><?php echo e($rm((float)$u['balance'])); ?></td>
+                            <td class="rd-r" style="white-space:nowrap;">
+                                <?php if (can('create', 'module_billing')): ?><a class="rd-btn rd-btn-primary rd-btn-sm" href="record-payment.php?id=<?php echo (int)$u['id']; ?>">Record payment</a><?php endif; ?>
+                                <a class="rd-link" href="view.php?id=<?php echo (int)$u['id']; ?>">View / waive</a>
                             </td>
-                        </tr>
-                    <?php endif; ?>
-
-                    <?php foreach ($payments as $p):
-                        $balance       = (float)$p['amount_due'] - (float)$p['amount_paid'];
-                        $isSettled     = in_array($p['payment_status'], ['PAID', 'WAIVED']);
-                        $isOverdue     = !$isSettled && !empty($p['due_date']) && $p['due_date'] < $today;
-                        $rowStyle      = $isOverdue ? 'background:#fff8f8;' : '';
-                        $depositReturned = ($p['deposit_status'] ?? null) === 'RETURNED';
-                    ?>
-                        <tr style="<?php echo $rowStyle; ?>">
-
-                            <td data-label="Student">
-                                <span style="font-weight:600;"><?php echo e($p['student_name']); ?></span><br>
-                                <small style="color:var(--text-muted);"><?php echo e($p['student_code']); ?></small>
-                            </td>
-
-                            <td data-label="Billed Item">
-                                <?php echo e(billing_item_label($p)); ?>
-                                <?php if (!empty($p['package_id'])): ?>
-                                    <span class="pill pill-neutral" style="font-size:10px;">Package</span>
-                                <?php endif; ?>
-                                <br>
-                                <small style="color:var(--text-muted);"><?php echo e($p['branch_name']); ?></small>
-                            </td>
-
-                            <td data-label="Period" style="white-space:nowrap;">
-                                <?php echo friendly_period($p['billing_period_start'], $p['billing_period_end']); ?><br>
-                                <small style="color:var(--text-muted);"><?php echo e(fee_type_label($p['fee_type'])); ?></small>
-                            </td>
-
-                            <td data-label="Amount" style="white-space:nowrap;">
-                                <?php if ($isSettled): ?>
-                                    <span style="font-weight:600;color:var(--success);">RM<?php echo number_format((float)$p['amount_due'], 2); ?></span><br>
-                                    <small style="color:var(--text-muted);"><?php echo $p['payment_status'] === 'WAIVED' ? 'Waived' : 'Paid in full'; ?></small>
-                                    <?php if ($depositReturned): ?>
-                                        <br><small style="color:var(--danger);font-weight:600;">
-                                            ↩ Returned RM<?php echo number_format((float)$p['deposit_returned_amount'], 2); ?>
-                                            <?php echo !empty($p['deposit_returned_at']) ? '· ' . e($p['deposit_returned_at']) : ''; ?>
-                                        </small>
-                                    <?php endif; ?>
-                                <?php else: ?>
-                                    <span style="font-weight:700;color:<?php echo $isOverdue ? 'var(--danger)' : 'inherit'; ?>;">RM<?php echo number_format($balance, 2); ?></span><br>
-                                    <small style="color:var(--text-muted);">
-                                        of RM<?php echo number_format((float)$p['amount_due'], 2); ?><?php if ((float)$p['amount_paid'] > 0): ?> · RM<?php echo number_format((float)$p['amount_paid'], 2); ?> paid<?php endif; ?>
-                                    </small>
-                                <?php endif; ?>
-                            </td>
-
-                            <td data-label="Status">
-                                <?php echo status_pill($p['payment_status']); ?>
-                                <?php if ($isOverdue): ?>
-                                    <br><span style="font-size:11px;color:var(--danger);font-weight:600;margin-top:3px;display:inline-block;">
-                                        Overdue <?php echo !empty($p['due_date']) ? '· ' . date('j M', strtotime($p['due_date'])) : ''; ?>
-                                    </span>
-                                <?php elseif (!$isSettled && !empty($p['due_date'])): ?>
-                                    <br><small style="color:var(--text-muted);">Due <?php echo date('j M', strtotime($p['due_date'])); ?></small>
-                                <?php endif; ?>
-                            </td>
-
-                            <td data-label="" class="no-wrap">
-                                <div class="table-actions">
-                                    <a href="view.php?id=<?php echo e($p['id']); ?>">View</a>
-                                    <?php if (can('edit', 'module_billing')): ?>
-                                        <a href="edit.php?id=<?php echo e($p['id']); ?>">Edit</a>
-                                    <?php endif; ?>
-                                    <?php if (!$isSettled && can('create', 'module_billing')): ?>
-                                        <a href="record-payment.php?id=<?php echo e($p['id']); ?>" style="color:var(--success);font-weight:700;">Record</a>
-                                    <?php endif; ?>
-                                    <?php if ($isSuperAdmin): ?>
-                                        <form method="post" action="delete.php" style="display:contents;"
-                                              onsubmit="return confirm('Permanently delete this billing record? This also removes its recorded payments, proof uploads, and any credits it granted. This cannot be undone.');">
-                                            <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
-                                            <input type="hidden" name="id" value="<?php echo e($p['id']); ?>">
-                                            <button type="submit" class="btn-link action-danger">Delete</button>
-                                        </form>
-                                    <?php endif; ?>
-                                </div>
-                            </td>
-
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
-                </table>
-            </div>
+                </table></div>
+                <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
+                <div class="rd-muted rd-small" style="margin-top:6px;">Highest balance first. Waiving cancels a charge (for goodwill) and is logged — open the bill to waive it.</div>
+            </section>
 
-            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
+        <?php elseif ($tab === 'bills'): ?>
+            <section class="rd-card rd-stack" style="gap:12px;">
+                <form method="get" class="rd-filters">
+                    <input type="hidden" name="tab" value="bills">
+                    <div class="rd-field"><label for="bq">Search</label><input id="bq" name="search" class="rd-input" placeholder="Student, class, branch…" value="<?php echo e($search); ?>"></div>
+                    <div class="rd-field"><label for="bs">Status</label><select id="bs" name="status" class="rd-input"><option value="">All</option>
+                        <?php foreach (['OUTSTANDING' => 'Outstanding', 'UNPAID' => 'Unpaid', 'PARTIAL' => 'Part paid', 'PAID' => 'Paid', 'WAIVED' => 'Waived', 'OVERDUE' => 'Overdue'] as $v => $l): ?><option value="<?php echo $v; ?>" <?php echo $status === $v ? 'selected' : ''; ?>><?php echo $l; ?></option><?php endforeach; ?></select></div>
+                    <div class="rd-field"><label for="bp">Month</label><input id="bp" type="month" name="period" class="rd-input" value="<?php echo e($period); ?>"></div>
+                    <div class="rd-field"><label for="bc">Class</label><select id="bc" name="class_id" class="rd-input"><option value="">All classes</option>
+                        <?php foreach ($classList as $c): ?><option value="<?php echo (int)$c['id']; ?>" <?php echo $classId === (int)$c['id'] ? 'selected' : ''; ?>><?php echo e($c['branch_name'] . ' · ' . $c['class_name']); ?></option><?php endforeach; ?></select></div>
+                    <div class="rd-row"><button type="submit" class="rd-btn rd-btn-dark">Filter</button><?php if ($hasFilter): ?><a class="rd-link" href="?tab=bills">Clear</a><?php endif; ?></div>
+                </form>
+                <div class="rd-table-wrap"><table class="rd-table" style="min-width:820px;">
+                    <thead><tr><th>Student</th><th>For</th><th>Period</th><th class="rd-r">Amount</th><th class="rd-r">Paid</th><th>Status</th><th></th></tr></thead>
+                    <tbody>
+                    <?php if (!$rows): ?><tr><td colspan="7" class="rd-muted" style="text-align:center;padding:24px;"><?php echo $hasFilter ? 'No bills match these filters.' : 'No bills yet.'; ?></td></tr><?php endif; ?>
+                    <?php foreach ($rows as $b):
+                        $settled = in_array($b['payment_status'], ['PAID', 'WAIVED'], true);
+                        $over = !$settled && !empty($b['due_date']) && substr($b['due_date'], 0, 10) < $today; ?>
+                        <tr>
+                            <td><span style="font-weight:600;"><?php echo e($b['student_name']); ?></span><div class="rd-muted rd-small"><?php echo e($b['student_code']); ?></div></td>
+                            <td><?php echo e(billing_item_label($b)); ?><?php if (($b['deposit_status'] ?? '') === 'RETURNED'): ?><div class="rd-small" style="color:var(--danger-dark);">Deposit returned <?php echo e($rm((float)$b['deposit_returned_amount'])); ?></div><?php endif; ?></td>
+                            <td style="white-space:nowrap;"><?php echo friendly_period($b['billing_period_start'], $b['billing_period_end']); ?></td>
+                            <td class="rd-r"><?php echo e($rm((float)$b['amount_due'])); ?></td>
+                            <td class="rd-r"><?php echo e($rm((float)$b['amount_paid'])); ?></td>
+                            <td><?php echo status_pill($b['payment_status']); ?><?php if ($over): ?> <span class="rd-tag rd-tag-bad">Overdue</span><?php endif; ?></td>
+                            <td class="rd-r" style="white-space:nowrap;">
+                                <a class="rd-link" href="view.php?id=<?php echo (int)$b['id']; ?>">View</a>
+                                <?php if (can('edit', 'module_billing')): ?><a class="rd-link" href="edit.php?id=<?php echo (int)$b['id']; ?>">Edit</a><?php endif; ?>
+                                <?php if (!$settled && can('create', 'module_billing')): ?><a class="rd-link" href="record-payment.php?id=<?php echo (int)$b['id']; ?>" style="color:var(--rd-ok-fg);">Record</a><?php endif; ?>
+                                <?php if ($isSuperAdmin): ?>
+                                    <form method="post" action="delete.php" style="display:inline;" onsubmit="return confirm('Permanently delete this bill? This also removes its payments, proof uploads and any credits it granted. This cannot be undone.');">
+                                        <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>"><input type="hidden" name="id" value="<?php echo (int)$b['id']; ?>">
+                                        <button type="submit" class="rd-link rd-link-red">Delete</button>
+                                    </form>
+                                <?php endif; ?>
+                            </td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table></div>
+                <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
+                <div class="rd-row rd-small" style="gap:6px 14px;border-top:1px solid var(--border-light);padding-top:12px;">
+                    <span class="rd-muted">Create unpaid bills:</span>
+                    <a href="generate-packages.php">Bill packages</a>
+                    <a href="first-invoice.php">New student's first bill</a>
+                    <a href="generate.php">Bill a whole class</a>
+                </div>
+            </section>
 
-        </div>
-    </div><!-- /.page-content -->
+        <?php elseif ($tab === 'receipts'): ?>
+            <section class="rd-card" style="padding:8px 18px 14px;">
+                <div class="rd-table-wrap"><table class="rd-table" style="min-width:760px;">
+                    <thead><tr><th>Receipt</th><th>Date</th><th>Student</th><th>For</th><th>Method</th><th class="rd-r">Amount</th><th></th></tr></thead>
+                    <tbody>
+                    <?php if (!$rows): ?><tr><td colspan="7" class="rd-muted" style="text-align:center;padding:24px;">No payments yet.</td></tr><?php endif; ?>
+                    <?php foreach ($rows as $t): ?>
+                        <tr>
+                            <td><a href="<?php echo e(receipt_url((int)$t['id'])); ?>" target="_blank" rel="noopener"><?php echo e(function_exists('receipt_number') ? receipt_number((int)$t['id']) : '#' . (int)$t['id']); ?></a></td>
+                            <td style="white-space:nowrap;"><?php echo e(date('j M Y', strtotime($t['payment_date']))); ?></td>
+                            <td><?php echo e($t['student_name']); ?></td>
+                            <td><?php echo e(billing_item_label($t)); ?></td>
+                            <td><?php echo e($methodLabel($t['payment_method'])); ?><?php echo $t['reference_no'] ? '<div class="rd-muted rd-small">' . e($t['reference_no']) . '</div>' : ''; ?></td>
+                            <td class="rd-r" style="font-weight:600;<?php echo (float)$t['amount'] < 0 ? 'color:var(--danger-dark);' : ''; ?>"><?php echo e($rm((float)$t['amount'])); ?></td>
+                            <td class="rd-r"><a class="rd-link" href="view.php?id=<?php echo (int)$t['student_class_payment_id']; ?>">Bill</a></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table></div>
+                <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
+                <div class="rd-muted rd-small" style="margin-top:6px;">To delete a payment, open its bill — deleting a payment that added credits takes those credits back. <a href="transactions.php">Search all payments →</a></div>
+            </section>
 
-<style>
-.billing-cta { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; max-width: 320px; }
-.billing-cta-btn { font-size: 15px; padding: 12px 22px; }
-.billing-cta-hint { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-muted); text-align: right; }
-.billing-advanced { margin-bottom: 16px; }
-.billing-advanced > summary { font-size: 13px; font-family: inherit; font-weight: 600; color: var(--text-muted); padding: 10px 0; }
-.billing-advanced[open] > summary { color: var(--text-body); }
-@media (max-width: 640px) {
-    .billing-cta { align-items: flex-start; max-width: none; }
-    .billing-cta-hint { text-align: left; }
-}
-</style>
+        <?php elseif ($tab === 'deposits'): ?>
+            <section class="rd-card" style="padding:8px 18px 14px;">
+                <div class="rd-table-wrap"><table class="rd-table" style="min-width:640px;">
+                    <thead><tr><th>Student</th><th>Status</th><th>Held since</th><th class="rd-r">Amount</th><th></th></tr></thead>
+                    <tbody>
+                    <?php if (!$rows): ?><tr><td colspan="5" class="rd-muted" style="text-align:center;padding:24px;">No deposits held.</td></tr><?php endif; ?>
+                    <?php foreach ($rows as $d): $left = $d['student_status'] !== 'ACTIVE'; ?>
+                        <tr>
+                            <td><a href="<?php echo BASE_URL; ?>/modules/admin/students/view.php?id=<?php echo (int)$d['student_id']; ?>&tab=payments" style="font-weight:600;"><?php echo e($d['student_name']); ?></a><div class="rd-muted rd-small"><?php echo e($d['student_code']); ?></div></td>
+                            <td><span class="rd-tag <?php echo $left ? 'rd-tag-warn' : 'rd-tag-ok'; ?>"><?php echo $left ? 'No longer active' : 'Active'; ?></span></td>
+                            <td><?php echo e(friendly_date($d['collected_at'])); ?></td>
+                            <td class="rd-r"><?php echo e($rm((float)$d['amount'])); ?></td>
+                            <td class="rd-r"><?php if (can('edit', 'module_billing')): ?><a class="rd-btn <?php echo $left ? 'rd-btn-primary' : 'rd-btn-ghost'; ?> rd-btn-sm" href="return-deposit.php?id=<?php echo (int)$d['id']; ?>">Return</a><?php endif; ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table></div>
+                <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
+                <div class="rd-muted rd-small" style="margin-top:6px;">Students who are no longer active are listed first.</div>
+            </section>
+
+        <?php else: ?>
+            <section class="rd-card rd-stack" style="gap:12px;">
+                <div class="rd-row"><span class="rd-tag rd-tag-warn">To discuss</span><span class="rd-muted">Do we still need this? It sends one bill to every student in a class (the old "Class Billing"). For one student, use Take payment or the bills below.</span></div>
+                <div class="rd-row">
+                    <a class="rd-btn rd-btn-primary" href="generate.php">Bill a whole class</a>
+                    <a class="rd-btn rd-btn-ghost" href="generate-packages.php">Bill packages (unpaid)</a>
+                    <a class="rd-btn rd-btn-ghost" href="first-invoice.php">New student's first bill</a>
+                </div>
+            </section>
+        <?php endif; ?>
+    </div>
 
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
-
-<script>
-// Auto-submit on dropdown/month change
-['status-filter', 'period-filter', 'class-filter'].forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.addEventListener('change', () => document.getElementById('filter-form').submit());
-});
-</script>

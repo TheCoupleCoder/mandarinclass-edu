@@ -44,6 +44,12 @@ if (is_branch_scoped()) {
 }
 
 $classId   = $_GET['class_id'] ?? '';
+// Kids / adults filter (students.learner_type).
+ensure_student_learner_type_column($pdo);
+$learnerType = strtoupper(trim($_GET['learner_type'] ?? ''));
+if ($learnerType !== 'UNSET' && learner_type_from_input($learnerType) === null) {
+    $learnerType = '';
+}
 $joinedFrom = trim($_GET['joined_from'] ?? '');
 $joinedTo   = trim($_GET['joined_to'] ?? '');
 
@@ -111,6 +117,13 @@ if ($classId !== '') {
     $params['class_id'] = $classId;
 }
 
+if ($learnerType === 'UNSET') {
+    $sql .= " AND s.learner_type IS NULL ";
+} elseif ($learnerType !== '') {
+    $sql .= " AND s.learner_type = :learner_type ";
+    $params['learner_type'] = $learnerType;
+}
+
 if ($joinedFrom !== '') {
     $sql .= " AND s.enrollment_date >= :joined_from ";
     $params['joined_from'] = $joinedFrom;
@@ -156,6 +169,7 @@ foreach ($students as $st) {
     $report[] = [
         'student_code'    => $st['student_code'],
         'full_name'       => $st['full_name'],
+        'learner_type'    => learner_type_label($st['learner_type'] ?? null, ''),
         'email'           => $st['email'] ?: '',
         'mobile_number'   => $st['mobile_number'] ?: '',
         'branches'        => $st['branches'] ?: '',
@@ -214,6 +228,7 @@ $momChange = $lastMonth > 0 ? (($thisMonth - $lastMonth) / $lastMonth) * 100 : n
 $exportColumns = [
     ['label' => 'Student ID',   'key' => 'student_code',    'type' => 'text', 'width' => 14],
     ['label' => 'Name',         'key' => 'full_name',       'type' => 'text', 'width' => 26],
+    ['label' => 'Kid / Adult',  'key' => 'learner_type',    'type' => 'text', 'width' => 12],
     ['label' => 'Enrolled On',  'key' => 'enrollment_date', 'type' => 'datetime', 'width' => 20],
     ['label' => 'Status',       'key' => 'status',          'type' => 'text', 'width' => 11],
     ['label' => 'Level',        'key' => 'level',           'type' => 'text', 'width' => 24],
@@ -246,6 +261,7 @@ $reportFilters = [
     'Status'           => $status !== '' ? $status : 'All',
     'Branch'           => $branchLabel,
     'Class'            => $classLabel,
+    'Kids / adults'    => $learnerType === '' ? 'Both' : ($learnerType === 'UNSET' ? 'Not set' : learner_type_label($learnerType)),
     'Students'         => number_format(count($report)),
 ];
 
@@ -393,6 +409,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </select>
                 </div>
 
+                <div>
+                    <label>Kids / adults</label>
+                    <select name="learner_type" class="filter-input" onchange="this.form.submit()">
+                        <option value="">Both</option>
+                        <?php foreach (learner_type_options() as $ltv => $ltl): ?>
+                            <option value="<?php echo e($ltv); ?>" <?php echo $learnerType === $ltv ? 'selected' : ''; ?>><?php echo e($ltl); ?>s</option>
+                        <?php endforeach; ?>
+                        <option value="UNSET" <?php echo $learnerType === 'UNSET' ? 'selected' : ''; ?>>Not set</option>
+                    </select>
+                </div>
+
                 <div class="self-end">
                     <button type="submit" class="primary-btn">Filter</button>
                 </div>
@@ -401,7 +428,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <a class="report-export-btn" href="?new_only=1">New This Month</a>
                 </div>
 
-                <?php if ($isIntakeView || $status !== '' || $branchId !== '' || $classId !== ''): ?>
+                <?php if ($isIntakeView || $status !== '' || $branchId !== '' || $classId !== '' || $learnerType !== ''): ?>
                 <div class="self-end">
                     <a class="report-export-btn" href="?">Reset</a>
                 </div>
@@ -418,6 +445,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tr>
                         <th>Student Code</th>
                         <th>Name</th>
+                        <th>Kid / Adult</th>
                         <th>Enrolled On</th>
                         <th>Level</th>
                         <th>Email</th>
@@ -430,7 +458,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($report)): ?>
                         <tr>
-                            <td data-label="" colspan="9">No students found.</td>
+                            <td data-label="" colspan="10">No students found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -438,6 +466,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr>
                             <td data-label="Student Code"><?php echo e($r['student_code']); ?></td>
                             <td data-label="Name"><?php echo e($r['full_name']); ?></td>
+                            <td data-label="Kid / Adult"><?php echo $r['learner_type'] !== '' ? e($r['learner_type']) : '—'; ?></td>
                             <td data-label="Enrolled On" style="white-space:nowrap;"><?php echo $r['enrollment_date'] ? e(format_datetime_smart($r['enrollment_date'])) : '—'; ?></td>
                             <td data-label="Level"><?php echo $r['level'] !== '' ? e($r['level']) : '—'; ?></td>
                             <td data-label="Email"><?php echo $r['email'] !== '' ? e($r['email']) : '—'; ?></td>

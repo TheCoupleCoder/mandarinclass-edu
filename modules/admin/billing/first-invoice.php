@@ -199,7 +199,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <option value="">-- Select Student --</option>
                     <?php foreach ($students as $st): ?>
                         <option value="<?php echo e($st['id']); ?>"
-                            <?php echo ((int)($_POST['student_id'] ?? 0) === (int)$st['id']) ? 'selected' : ''; ?>>
+                            <?php echo ((int)($_POST['student_id'] ?? $_GET['student_id'] ?? 0) === (int)$st['id']) ? 'selected' : ''; ?>>
                             <?php echo e($st['full_name']); ?> (<?php echo e($st['student_code']); ?>)
                         </option>
                     <?php endforeach; ?>

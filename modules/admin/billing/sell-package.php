@@ -1,5 +1,5 @@
 <?php
-$pageTitle = 'Record Package Sale';
+$pageTitle = 'Take payment';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
@@ -311,6 +311,38 @@ foreach ($packages as $pk) {
         break;
     }
 }
+// Take payment (redesign): a student can be pre-chosen from their page or the
+// Students list (?student_id=). Their current level opens first, their unpaid
+// bills and held deposit are shown, and a brand-new student (?new=1) gets the
+// refundable deposit ticked by default.
+$preStudentId = (int)($_POST['student_id'] ?? $_GET['student_id'] ?? 0);
+$preStudent = null;
+$preUnpaid = [];
+$preLevel = null;
+$preBalance = null;
+if ($preStudentId > 0 && student_in_branch_scope($pdo, $preStudentId)) {
+    $ps = $pdo->prepare("SELECT s.id, s.student_code, u.full_name FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = :id");
+    $ps->execute(['id' => $preStudentId]);
+    $preStudent = $ps->fetch() ?: null;
+    if ($preStudent) {
+        $preLevel = student_current_level($pdo, $preStudentId);
+        $preBalance = $preLevel ? credit_balance($pdo, $preStudentId, (int)$preLevel['level_id']) : null;
+        $pu = $pdo->prepare("
+            SELECT scp.id, scp.amount_due, scp.amount_paid, scp.payment_status, scp.package_id, scp.item_label, " . billing_item_columns() . "
+            FROM student_class_payments scp " . billing_item_joins() . "
+            WHERE scp.student_id = :s AND scp.payment_status IN ('UNPAID', 'PARTIAL')
+            ORDER BY scp.due_date, scp.id
+        ");
+        $pu->execute(['s' => $preStudentId]);
+        $preUnpaid = $pu->fetchAll();
+    }
+}
+if (!$postedLevelId && $preLevel && isset($levelGroups[(int)$preLevel['level_id']])) {
+    $postedLevelId = (int)$preLevel['level_id'];
+}
+$preTickDeposit = isset($_POST['charge_deposit']) || ($_SERVER['REQUEST_METHOD'] !== 'POST' && !empty($_GET['new'])
+    && empty($heldDepositsByStudent[$preStudentId]));
+
 $activeLevelId = $postedLevelId ?: (int)(array_key_first($levelGroups) ?? 0);
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
@@ -321,12 +353,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div>
             <?php
             $breadcrumbs = [
-                ['label' => 'Billing', 'href' => BASE_URL . '/modules/admin/billing/index.php'],
-                ['label' => 'Record Package Sale'],
+                ['label' => 'Payments', 'href' => BASE_URL . '/modules/admin/billing/index.php'],
+                ['label' => 'Take payment'],
             ];
             require __DIR__ . '/../../../includes/partials/breadcrumb.php';
             ?>
-            <h1>Record Package Sale</h1>
+            <h1>Take payment</h1>
         </div>
     </div>
 
@@ -339,11 +371,42 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="alert-error"><?php echo e($error); ?></div>
             <?php endif; ?>
 
-            <h2 style="margin-bottom:2px;">Record a Package Sale</h2>
+            <div class="rd-row rd-between" style="margin-bottom:6px;">
+                <h2 style="margin:0;">Package sale</h2>
+                <div class="rd-row rd-small">
+                    <span class="rd-muted">Collecting later instead?</span>
+                    <a href="generate-packages.php">Send a package bill</a> ·
+                    <a href="first-invoice.php<?php echo $preStudent ? '?student_id=' . (int)$preStudent['id'] : ''; ?>">New student's first bill</a>
+                </div>
+            </div>
             <p class="muted-text" style="margin-top:0;">
                 For payments collected in person. Pick who paid and what they bought — the invoice,
                 payment record, and class credits are all handled for you.
             </p>
+
+            <?php if ($preStudent): ?>
+            <div class="rd-panel" style="margin:6px 0 18px;display:block;">
+                <div class="rd-row rd-between">
+                    <strong><?php echo e($preStudent['full_name']); ?> <span class="rd-muted">(<?php echo e($preStudent['student_code']); ?>)</span></strong>
+                    <a class="rd-small" href="<?php echo BASE_URL; ?>/modules/admin/students/view.php?id=<?php echo (int)$preStudent['id']; ?>">Open student page</a>
+                </div>
+                <div class="rd-row" style="margin-top:8px;gap:8px;">
+                    <span class="rd-tag rd-tag-neutral">Level: <?php echo e($preLevel ? $preLevel['programme_name'] . ' · ' . $preLevel['level_name'] : 'not set'); ?></span>
+                    <?php if ($preBalance !== null): ?><span class="rd-tag <?php echo $preBalance < 0 ? 'rd-tag-bad' : 'rd-tag-ok'; ?>"><?php echo $preBalance < 0 ? 'Owes ' . (-$preBalance) . ' classes — a package covers these first' : $preBalance . ' credits left'; ?></span><?php endif; ?>
+                    <span class="rd-tag <?php echo !empty($heldDepositsByStudent[(int)$preStudent['id']]) ? 'rd-tag-ok' : 'rd-tag-warn'; ?>"><?php echo !empty($heldDepositsByStudent[(int)$preStudent['id']]) ? 'Deposit held' : 'No deposit yet'; ?></span>
+                </div>
+                <?php if ($preUnpaid): ?>
+                    <div style="margin-top:12px;"><strong class="rd-small">Unpaid bills</strong>
+                    <?php foreach ($preUnpaid as $ub): ?>
+                        <div class="rd-row rd-between" style="padding:6px 0;border-top:1px solid #eadfd3;font-size:14px;">
+                            <span><?php echo e(billing_item_label($ub)); ?> — <strong>RM <?php echo number_format((float)$ub['amount_due'] - (float)$ub['amount_paid'], 2); ?></strong> left</span>
+                            <a class="rd-btn rd-btn-primary rd-btn-sm" href="record-payment.php?id=<?php echo (int)$ub['id']; ?>">Record payment</a>
+                        </div>
+                    <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
+            <?php endif; ?>
 
             <?php if (empty($students) || empty($packages)): ?>
                 <p class="muted-text">
@@ -360,7 +423,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <option value="">-- Select Student --</option>
                         <?php foreach ($students as $st): ?>
                             <option value="<?php echo e($st['id']); ?>"
-                                <?php echo ((int)($_POST['student_id'] ?? 0) === (int)$st['id']) ? 'selected' : ''; ?>>
+                                <?php echo ($preStudentId === (int)$st['id']) ? 'selected' : ''; ?>>
                                 <?php echo e($st['full_name']); ?> (<?php echo e($st['student_code']); ?>)
                             </option>
                         <?php endforeach; ?>
@@ -447,11 +510,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php else: ?>
                         <label class="checkbox-item" style="display:flex;align-items:center;gap:8px;">
                             <input type="checkbox" name="charge_deposit" id="sp-charge-deposit" value="1"
-                                <?php echo isset($_POST['charge_deposit']) ? 'checked' : ''; ?>>
+                                <?php echo $preTickDeposit ? 'checked' : ''; ?>>
                             Also charge a refundable deposit
                         </label>
 
-                        <div id="sp-deposit-fields" class="sp-inline-fields" style="margin-top:10px;" <?php echo isset($_POST['charge_deposit']) ? '' : 'hidden'; ?>>
+                        <div id="sp-deposit-fields" class="sp-inline-fields" style="margin-top:10px;" <?php echo $preTickDeposit ? '' : 'hidden'; ?>>
                             <label class="sp-inline-field">
                                 <span>Deposit type</span>
                                 <select name="deposit_fee_id" id="sp-deposit-fee" class="form-control">

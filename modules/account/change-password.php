@@ -74,65 +74,44 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Change Password</h1>
+        <div><a href="<?php echo BASE_URL; ?>/modules/account/profile.php" class="rd-back">← My profile</a><h1>Change password</h1></div>
     </div>
 
     <div class="page-content">
-        <div class="content-card" style="max-width:650px;">
-            <h2>Change Your Password</h2>
-            <p class="muted-text">
-                Please enter your current password and choose a new password.
-            </p>
+        <div class="rd-card" style="max-width:560px;">
+            <?php if ($error): ?><div class="alert-error"><?php echo e($error); ?></div><?php endif; ?>
+            <?php if ($success): ?><div class="alert-success"><?php echo e($success); ?> Use it next time you sign in.</div><?php endif; ?>
 
-            <?php if ($error): ?>
-                <div class="alert-error">
-                    <?php echo e($error); ?>
-                </div>
-            <?php endif; ?>
-
-            <?php if ($success): ?>
-                <div class="alert-success">
-                    <?php echo e($success); ?>
-                </div>
-            <?php endif; ?>
-
-            <form method="post">
+            <form method="post" class="rd-stack" style="gap:16px;">
                 <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
-
-                <label>Current Password *</label>
-                <input
-                    type="password"
-                    name="current_password"
-                    required
-                    autocomplete="current-password"
-                    class="form-control"
-                >
-
-                <label>New Password *</label>
-                <input
-                    type="password"
-                    name="new_password"
-                    required
-                    autocomplete="new-password"
-                    minlength="8"
-                    class="form-control"
-                >
-
-                <label>Confirm New Password *</label>
-                <input
-                    type="password"
-                    name="confirm_password"
-                    required
-                    autocomplete="new-password"
-                    minlength="8"
-                    class="form-control-lg"
-                >
-
-                <button type="submit" class="primary-btn">
-                    Update Password
-                </button>
+                <div class="rd-field"><label for="cur">Current password</label>
+                    <input id="cur" type="password" name="current_password" required autocomplete="current-password" class="rd-input js-pw"></div>
+                <div class="rd-field"><label for="np">New password</label>
+                    <input id="np" type="password" name="new_password" required minlength="8" autocomplete="new-password" class="rd-input js-pw"></div>
+                <div class="rd-field"><label for="cp">Confirm new password</label>
+                    <input id="cp" type="password" name="confirm_password" required minlength="8" autocomplete="new-password" class="rd-input js-pw"></div>
+                <label class="rd-check"><input type="checkbox" id="showPw"> Show passwords</label>
+                <div class="rd-stack" style="gap:6px;font-size:13px;">
+                    <div><span class="js-r-len" aria-hidden="true">○</span> At least 8 characters</div>
+                    <div><span class="js-r-match" aria-hidden="true">○</span> Both new passwords match</div>
+                </div>
+                <div class="rd-row" style="justify-content:flex-end;border-top:1px solid var(--border-light);padding-top:16px;">
+                    <a href="<?php echo BASE_URL; ?>/modules/account/profile.php" class="rd-btn rd-btn-dark">Cancel</a>
+                    <button type="submit" class="rd-btn rd-btn-primary">Change password</button>
+                </div>
+                <div class="rd-muted rd-small">Forgot your current password? Ask the office to reset it.</div>
             </form>
         </div>
     </div>
-
+<script>
+(function () {
+    var np = document.getElementById('np'), cp = document.getElementById('cp');
+    function tick(el, ok) { el.textContent = ok ? '✓' : '○'; el.style.color = ok ? 'var(--rd-ok-fg)' : 'var(--text-muted)'; el.style.fontWeight = ok ? '700' : '400'; }
+    function check() { tick(document.querySelector('.js-r-len'), np.value.length >= 8); tick(document.querySelector('.js-r-match'), np.value.length > 0 && np.value === cp.value); }
+    np.addEventListener('input', check); cp.addEventListener('input', check);
+    document.getElementById('showPw').addEventListener('change', function (e) {
+        document.querySelectorAll('.js-pw').forEach(function (i) { i.type = e.target.checked ? 'text' : 'password'; });
+    });
+})();
+</script>
 <?php require_once __DIR__ . '/../../includes/footer.php'; ?>

@@ -102,4 +102,4 @@ if ($newStatus === 'INACTIVE') {
     }
 }
 
-redirect($redirectUrl);
+redirect(rd_return_or($redirectUrl));
