@@ -207,7 +207,33 @@ if ($tab === 'check') {
     $hasFilter = ($search !== '' || $status !== '' || $period !== '' || $classId > 0);
     $pag = paginate($pdo, $base, $params, $page, $perPage, $period !== '' ? 'ORDER BY paid_on DESC, u.full_name ASC' : 'ORDER BY scp.billing_period_start DESC, u.full_name ASC');
     [$rows, $page, $total, $totalPages] = [$pag['rows'], $pag['page'], $pag['total'], $pag['totalPages']];
-} elseif ($tab === 'receipts') {
+} elseif ($tab === 'receipts' || $tab === 'deposits') {
+    // Shared filter for Receipts and Deposits: student (code or name) and a
+    // date range — payment date for receipts, date collected for deposits.
+    $fq   = trim($_GET['q'] ?? '');
+    $from = trim($_GET['from'] ?? '');
+    $to   = trim($_GET['to'] ?? '');
+    $from = preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) ? $from : '';
+    $to   = preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) ? $to : '';
+    $hasFilter = ($fq !== '' || $from !== '' || $to !== '');
+    $dateCol = $tab === 'receipts' ? 'pt.payment_date' : 'd.collected_at';
+    $fSql = '';
+    $fParams = [];
+    if ($fq !== '') {
+        $fSql .= " AND (s.student_code LIKE :fq1 OR u.full_name LIKE :fq2) ";
+        $fParams['fq1'] = '%' . $fq . '%';
+        $fParams['fq2'] = '%' . $fq . '%';
+    }
+    if ($from !== '') {
+        $fSql .= " AND $dateCol >= :f_from ";
+        $fParams['f_from'] = $from;
+    }
+    if ($to !== '') {
+        $fSql .= " AND $dateCol < DATE_ADD(:f_to, INTERVAL 1 DAY) ";
+        $fParams['f_to'] = $to;
+    }
+}
+if ($tab === 'receipts') {
     $p = [];
     $base = "
         SELECT pt.id, pt.payment_date, pt.amount, pt.payment_method, pt.reference_no, pt.student_class_payment_id,
@@ -216,7 +242,8 @@ if ($tab === 'check') {
         JOIN student_class_payments scp ON scp.id = pt.student_class_payment_id
         JOIN students s ON s.id = scp.student_id JOIN users u ON u.id = s.user_id
         " . billing_item_joins() . "
-        WHERE 1 = 1" . branch_scope_student_sql('scp.student_id', $p);
+        WHERE 1 = 1" . branch_scope_student_sql('scp.student_id', $p) . $fSql;
+    $p += $fParams;
     $pag = paginate($pdo, $base, $p, $page, $perPage, 'ORDER BY pt.payment_date DESC, pt.id DESC');
     [$rows, $page, $total, $totalPages] = [$pag['rows'], $pag['page'], $pag['total'], $pag['totalPages']];
 } elseif ($tab === 'deposits') {
@@ -224,7 +251,8 @@ if ($tab === 'check') {
     $base = "
         SELECT d.id, d.amount, d.collected_at, s.id AS student_id, s.status AS student_status, s.student_code, u.full_name AS student_name
         FROM student_deposits d JOIN students s ON s.id = d.student_id JOIN users u ON u.id = s.user_id
-        WHERE d.status = 'HELD'" . branch_scope_student_sql('s.id', $p);
+        WHERE d.status = 'HELD'" . branch_scope_student_sql('s.id', $p) . $fSql;
+    $p += $fParams;
     $pag = paginate($pdo, $base, $p, $page, $perPage, "ORDER BY (s.status = 'ACTIVE'), d.collected_at ASC");
     [$rows, $page, $total, $totalPages] = [$pag['rows'], $pag['page'], $pag['total'], $pag['totalPages']];
 }
@@ -421,11 +449,18 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </section>
 
         <?php elseif ($tab === 'receipts'): ?>
-            <section class="rd-card" style="padding:8px 18px 14px;">
+            <section class="rd-card" style="padding:14px 18px;">
+            <form method="get" class="rd-filters" style="margin:4px 0 14px;">
+                <input type="hidden" name="tab" value="receipts">
+                <div class="rd-field"><label for="fq">Student</label><input id="fq" name="q" class="rd-input" placeholder="Student code or name" value="<?php echo e($fq); ?>"></div>
+                <div class="rd-field"><label for="ff">Paid from</label><input id="ff" type="date" name="from" class="rd-input" value="<?php echo e($from); ?>"></div>
+                <div class="rd-field"><label for="ft">To</label><input id="ft" type="date" name="to" class="rd-input" value="<?php echo e($to); ?>"></div>
+                <div class="rd-row"><button type="submit" class="rd-btn rd-btn-dark">Filter</button><?php if ($hasFilter): ?><a class="rd-link" href="?tab=receipts">Clear</a><?php endif; ?></div>
+            </form>
                 <div class="rd-table-wrap"><table class="rd-table" style="min-width:760px;">
                     <thead><tr><th>Receipt</th><th>Date</th><th>Student</th><th>For</th><th>Method</th><th class="rd-r">Amount</th><th></th></tr></thead>
                     <tbody>
-                    <?php if (!$rows): ?><tr><td colspan="7" class="rd-muted" style="text-align:center;padding:24px;">No payments yet.</td></tr><?php endif; ?>
+                    <?php if (!$rows): ?><tr><td colspan="7" class="rd-muted" style="text-align:center;padding:24px;"><?php echo $hasFilter ? 'No payments match these filters.' : 'No payments yet.'; ?></td></tr><?php endif; ?>
                     <?php foreach ($rows as $t): ?>
                         <tr>
                             <td><a href="<?php echo e(receipt_url((int)$t['id'])); ?>" target="_blank" rel="noopener"><?php echo e(function_exists('receipt_number') ? receipt_number((int)$t['id']) : '#' . (int)$t['id']); ?></a></td>
@@ -444,11 +479,18 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </section>
 
         <?php elseif ($tab === 'deposits'): ?>
-            <section class="rd-card" style="padding:8px 18px 14px;">
+            <section class="rd-card" style="padding:14px 18px;">
+            <form method="get" class="rd-filters" style="margin:4px 0 14px;">
+                <input type="hidden" name="tab" value="deposits">
+                <div class="rd-field"><label for="fq">Student</label><input id="fq" name="q" class="rd-input" placeholder="Student code or name" value="<?php echo e($fq); ?>"></div>
+                <div class="rd-field"><label for="ff">Collected from</label><input id="ff" type="date" name="from" class="rd-input" value="<?php echo e($from); ?>"></div>
+                <div class="rd-field"><label for="ft">To</label><input id="ft" type="date" name="to" class="rd-input" value="<?php echo e($to); ?>"></div>
+                <div class="rd-row"><button type="submit" class="rd-btn rd-btn-dark">Filter</button><?php if ($hasFilter): ?><a class="rd-link" href="?tab=deposits">Clear</a><?php endif; ?></div>
+            </form>
                 <div class="rd-table-wrap"><table class="rd-table" style="min-width:640px;">
                     <thead><tr><th>Student</th><th>Status</th><th>Held since</th><th class="rd-r">Amount</th><th></th></tr></thead>
                     <tbody>
-                    <?php if (!$rows): ?><tr><td colspan="5" class="rd-muted" style="text-align:center;padding:24px;">No deposits held.</td></tr><?php endif; ?>
+                    <?php if (!$rows): ?><tr><td colspan="5" class="rd-muted" style="text-align:center;padding:24px;"><?php echo $hasFilter ? 'No deposits match these filters.' : 'No deposits held.'; ?></td></tr><?php endif; ?>
                     <?php foreach ($rows as $d): $left = $d['student_status'] !== 'ACTIVE'; ?>
                         <tr>
                             <td><a href="<?php echo BASE_URL; ?>/modules/admin/students/view.php?id=<?php echo (int)$d['student_id']; ?>&tab=payments" style="font-weight:600;"><?php echo e($d['student_name']); ?></a><div class="rd-muted rd-small"><?php echo e($d['student_code']); ?></div></td>
