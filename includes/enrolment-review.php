@@ -300,6 +300,7 @@ function enrolment_approve(PDO $pdo, array $sub, array $opts): array
     // DDL before the transaction: an ALTER TABLE inside it would implicitly
     // commit the half-created account.
     ensure_student_learner_type_column($pdo);
+    ensure_branch_short_codes($pdo);
 
     $pdo->beginTransaction();
     try {
@@ -330,15 +331,11 @@ function enrolment_approve(PDO $pdo, array $sub, array $opts): array
         ]);
         $userId = (int)$pdo->lastInsertId();
 
-        // Student code carries the branch prefix, matching users/create.php:
-        // branch "KJ" -> KJ001. Same helper, so the two entry points cannot
-        // drift into producing differently shaped codes.
-        $codeStmt = $pdo->prepare("SELECT branch_code FROM branches WHERE id = :id LIMIT 1");
-        $codeStmt->execute(['id' => $branchId]);
-        $branchCode = (string)$codeStmt->fetchColumn();
-
+        // Student code starts with the branch short form, matching
+        // users/create.php: Kajang -> KJG001. Same helper, so the entry points
+        // cannot drift into producing differently shaped codes.
         $studentCode = generate_sequential_code(
-            $pdo, 'students', 'student_code', student_code_prefix_for_branch($branchCode)
+            $pdo, 'students', 'student_code', student_code_prefix_for_branch_id($pdo, (int)$branchId)
         );
 
         // enrollment_date is a DATETIME moment now, so today's approval lands with

@@ -20,6 +20,7 @@ ensure_packages_schema($pdo);       // DDL — levels/programmes, for each stude
 ensure_credits_schema($pdo);        // DDL — credit_ledger
 ensure_student_levels_schema($pdo); // DDL — student_levels, for student_current_level()
 ensure_student_learner_type_column($pdo); // DDL — students.learner_type (Adult / Kid)
+ensure_branch_short_codes($pdo);          // DDL — branches.short_code + one-time student re-code
 
 // A teacher only sees students at a branch they're assigned to (read-only —
 // module_students grants teachers 'view' only, so Add/Edit/Deactivate/Delete

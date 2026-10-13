@@ -4186,6 +4186,155 @@ function student_code_prefix_for_branch(?string $branchCode): string
 }
 
 /**
+ * Default short form for a branch name, used to fill branches.short_code the
+ * first time: known branches get their agreed form, others take the initials
+ * of the name ("Seri Kembangan" -> "SK").
+ */
+function branch_default_short_code(string $branchName): string
+{
+    $known = [
+        'taman melawati' => 'MLW',
+        'kajang'         => 'KJG',
+        'petaling jaya'  => 'PJ',
+        'puchong'        => 'PCH',
+        'kota kinabalu'  => 'KK',
+        'eco botanic'    => 'ECO',
+        'online'         => 'ONL',
+    ];
+    $lower = strtolower($branchName);
+    foreach ($known as $needle => $short) {
+        if (strpos($lower, $needle) !== false) {
+            return $short;
+        }
+    }
+    $initials = '';
+    foreach (preg_split('/[^A-Za-z]+/', $branchName, -1, PREG_SPLIT_NO_EMPTY) as $word) {
+        $initials .= $word[0];
+    }
+    return strtoupper(substr($initials, 0, 4)) ?: 'S';
+}
+
+/**
+ * Adds branches.short_code (MLW, KJG, PJ ...) — the branch short form that
+ * starts every student code, so anyone looking at a student can tell their
+ * branch. Idempotent. The first time it runs it also fills each branch's
+ * short form and re-codes existing students to <short form><number>
+ * (MLW001, MLW002 ...), numbered per branch in the order students were added.
+ * Students with no branch keep their code.
+ */
+function ensure_branch_short_codes(PDO $pdo): void
+{
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $done = true;
+
+    $exists = (int)$pdo->query("
+        SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'branches' AND COLUMN_NAME = 'short_code'
+    ")->fetchColumn();
+    if ($exists > 0) {
+        return;
+    }
+
+    try {
+        $pdo->exec("ALTER TABLE branches ADD COLUMN short_code VARCHAR(10) NULL DEFAULT NULL AFTER branch_code");
+    } catch (PDOException $e) {
+        return; // another request added it a moment ago and is doing the re-code
+    }
+
+    $setShort = $pdo->prepare("UPDATE branches SET short_code = :s WHERE id = :id");
+    foreach ($pdo->query("SELECT id, branch_name FROM branches")->fetchAll() as $b) {
+        $setShort->execute(['s' => branch_default_short_code((string)$b['branch_name']), 'id' => (int)$b['id']]);
+    }
+
+    recode_students_by_branch($pdo);
+}
+
+/**
+ * Re-codes every student that belongs to a branch as <branch short form><nnn>.
+ * A student in several branches is coded by the branch they were added to
+ * first. Runs in two passes (temporary codes, then final ones) so the unique
+ * key on student_code is never hit mid-way.
+ */
+function recode_students_by_branch(PDO $pdo): void
+{
+    $rows = $pdo->query("
+        SELECT s.id, s.student_code, b.short_code, b.branch_code
+        FROM students s
+        INNER JOIN student_branches sb ON sb.id = (
+            SELECT MIN(sb2.id) FROM student_branches sb2 WHERE sb2.student_id = s.id
+        )
+        INNER JOIN branches b ON b.id = sb.branch_id
+        ORDER BY s.id
+    ")->fetchAll();
+    if (!$rows) {
+        return;
+    }
+
+    // Branch-less students keep their codes; new codes must not collide with them.
+    $kept = [];
+    $recoded = array_column($rows, 'id');
+    $in = implode(',', array_map('intval', $recoded));
+    foreach ($pdo->query("SELECT student_code FROM students WHERE id NOT IN ($in)")->fetchAll(PDO::FETCH_COLUMN) as $c) {
+        $kept[(string)$c] = true;
+    }
+
+    $next = [];
+    $plan = [];
+    foreach ($rows as $r) {
+        $prefix = student_code_prefix_for_branch($r['short_code'] ?: $r['branch_code']);
+        do {
+            $next[$prefix] = ($next[$prefix] ?? 0) + 1;
+            $code = $prefix . str_pad((string)$next[$prefix], 3, '0', STR_PAD_LEFT);
+        } while (isset($kept[$code]));
+        $plan[(int)$r['id']] = ['old' => (string)$r['student_code'], 'new' => $code];
+    }
+
+    $upd = $pdo->prepare("UPDATE students SET student_code = :c WHERE id = :id");
+    $pdo->beginTransaction();
+    try {
+        foreach ($plan as $id => $p) {
+            $upd->execute(['c' => 'TMP' . $id, 'id' => $id]);
+        }
+        foreach ($plan as $id => $p) {
+            $upd->execute(['c' => $p['new'], 'id' => $id]);
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+
+    if (function_exists('audit_log')) {
+        audit_log('RECODE_STUDENTS', 'STUDENTS', 'Student codes now start with the branch short form (' . count($plan) . ' students re-coded)');
+    }
+}
+
+/**
+ * Student-code prefix for a branch id: the branch short form (MLW, KJG ...),
+ * falling back to the letters of branch_code for a branch without one.
+ */
+function student_code_prefix_for_branch_id(PDO $pdo, int $branchId): string
+{
+    // No DDL here — this runs inside the account-creating transactions.
+    // Callers run ensure_branch_short_codes() before they start.
+    try {
+        $stmt = $pdo->prepare("SELECT short_code, branch_code FROM branches WHERE id = :id LIMIT 1");
+        $stmt->execute(['id' => $branchId]);
+    } catch (PDOException $e) {
+        $stmt = $pdo->prepare("SELECT NULL AS short_code, branch_code FROM branches WHERE id = :id LIMIT 1");
+        $stmt->execute(['id' => $branchId]);
+    }
+    $b = $stmt->fetch();
+    if (!$b) {
+        return 'S';
+    }
+    return student_code_prefix_for_branch($b['short_code'] ?: $b['branch_code']);
+}
+
+/**
  * Returns a clash description if enrolling the student into $classId would
  * overlap one of their other active class sessions (in-person OR online —
  * both live in class_sessions), else ''. Mirrors the admin enrollment check.

@@ -15,6 +15,7 @@ $db = new Database();
 $pdo = $db->connect();
 
 ensure_branch_address_columns($pdo); // city / state address columns
+ensure_branch_short_codes($pdo);     // short form that starts student codes
 
 $id = (int)($_GET['id'] ?? 0);
 
@@ -31,15 +32,19 @@ $error = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $branchCode = strtoupper(trim($_POST['branch_code'] ?? ''));
     $branchName = trim($_POST['branch_name'] ?? '');
+    $shortCode  = strtoupper(trim($_POST['short_code'] ?? ''));
 
     if ($branchCode === '' || $branchName === '') {
         $error = 'Please fill in branch code and branch name.';
+    } elseif ($shortCode !== '' && !preg_match('/^[A-Z]{1,6}$/', $shortCode)) {
+        $error = 'Short form must be 1 to 6 letters, e.g. MLW.';
     } else {
         try {
             $stmt = $pdo->prepare("
                 UPDATE branches
                 SET
                     branch_code = :branch_code,
+                    short_code = :short_code,
                     branch_name = :branch_name,
                     contact_number = :contact_number,
                     email = :email,
@@ -57,6 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $stmt->execute([
                 'branch_code' => $branchCode,
+                'short_code' => $shortCode !== '' ? $shortCode : null,
                 'branch_name' => $branchName,
                 'contact_number' => trim($_POST['contact_number'] ?? ''),
                 'email' => trim($_POST['email'] ?? ''),
@@ -103,6 +109,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <label>Branch Code *</label>
                 <input name="branch_code" value="<?php echo e($branch['branch_code']); ?>" required
                        class="form-control">
+
+                <label>Short form</label>
+                <input name="short_code" value="<?php echo e($branch['short_code'] ?? ''); ?>" maxlength="6"
+                       placeholder="e.g. MLW" class="form-control" style="text-transform:uppercase;">
+                <p class="muted-text" style="margin:-6px 0 12px;">Letters only. New student codes start with it (MLW001, MLW002 …). Existing students keep their codes.</p>
 
                 <label>Branch Name *</label>
                 <input name="branch_name" value="<?php echo e($branch['branch_name']); ?>" required

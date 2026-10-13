@@ -30,6 +30,7 @@ require_once __DIR__ . '/../../../config/database.php';
 $pdo = (new Database())->connect();
 ensure_user_address_columns($pdo);
 ensure_student_learner_type_column($pdo);
+ensure_branch_short_codes($pdo);
 ensure_student_levels_schema($pdo);
 ensure_packages_schema($pdo);
 ensure_enrollment_history_table($pdo);
@@ -66,11 +67,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $username = $f['username'] !== '' ? $f['username'] : enrolment_username_from_id_number($f['id_number']);
 
     $branchOk = false;
-    $branchCode = '';
     foreach ($branches as $b) {
         if ((int)$b['id'] === $f['branch_id']) {
             $branchOk = true;
-            $branchCode = (string)$b['branch_code'];
         }
     }
     $classOk = $f['class_id'] === 0;
@@ -118,7 +117,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'ic' => $f['id_number'], 'm' => $f['mobile_number'],
             ]);
             $userId = (int)$pdo->lastInsertId();
-            $studentCode = generate_sequential_code($pdo, 'students', 'student_code', student_code_prefix_for_branch($branchCode));
+            $studentCode = generate_sequential_code($pdo, 'students', 'student_code', student_code_prefix_for_branch_id($pdo, $f['branch_id']));
             $pdo->prepare("
                 INSERT INTO students (user_id, student_code, learner_type, enrollment_date, remarks, status)
                 VALUES (:u, :c, :lt, :ed, :r, 'ACTIVE')

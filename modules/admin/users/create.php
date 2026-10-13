@@ -13,6 +13,7 @@ require_once __DIR__ . '/../../../config/database.php';
 
 $db  = new Database();
 $pdo = $db->connect();
+ensure_branch_short_codes($pdo); // DDL — before any transaction below
 
 ensure_teacher_video_columns($pdo); // teacher intro-video columns (for the teacher section)
 ensure_user_address_columns($pdo);  // city / state address columns
@@ -191,19 +192,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $tb->execute(['t' => $teacherId, 'b' => (int)$bid]);
                 }
             } elseif ($isStudent) {
-                // Student code is prefixed with the (first selected) branch code,
-                // e.g. branch "KL" -> KL001, KL002 (sequence is per branch prefix).
-                $primaryBranchCode = '';
-                $primaryBranchId   = (int)($branchIds[0] ?? 0);
-                foreach ($branches as $br) {
-                    if ((int)$br['id'] === $primaryBranchId) {
-                        $primaryBranchCode = $br['branch_code'];
-                        break;
-                    }
-                }
+                // Student code starts with the (first selected) branch's short
+                // form, e.g. Taman Melawati -> MLW001, MLW002 (sequence per branch).
+                $primaryBranchId = (int)($branchIds[0] ?? 0);
                 $studentCode = generate_sequential_code(
                     $pdo, 'students', 'student_code',
-                    student_code_prefix_for_branch($primaryBranchCode)
+                    student_code_prefix_for_branch_id($pdo, $primaryBranchId)
                 );
                 $pdo->prepare("
                     INSERT INTO students (user_id, student_code, learner_type, enrollment_date, remarks, status)
