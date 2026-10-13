@@ -1,8 +1,10 @@
 <?php
 /**
- * AJAX endpoint: remove a student from one session occurrence (cancel their
- * BOOKED row for this exact class_session_id + date only — not any other
- * date). Symmetric counterpart to book-student.php's walk-in add.
+ * AJAX endpoint: remove a student from one session occurrence — for a student
+ * added by mistake. Cancels their booking for this exact class_session_id +
+ * date only (not any other date) AND deletes any attendance mark they already
+ * have for that date, giving back the credit it used. Symmetric counterpart to
+ * book-student.php's walk-in add.
  */
 
 require_once __DIR__ . '/../../../includes/auth.php';
@@ -72,15 +74,47 @@ if ($isTeacher) {
     }
 }
 
+ensure_credits_schema($pdo);
+$markStmt = $pdo->prepare("
+    SELECT id, status FROM attendance
+    WHERE class_session_id = :cs AND student_id = :s AND DATE(attendance_date) = :d
+    LIMIT 1
+");
+$markStmt->execute(['cs' => $classSessionId, 's' => $studentId, 'd' => substr($date, 0, 10)]);
+$mark = $markStmt->fetch();
+
+// The mark and its credit entry go together, in one transaction.
+$cleared = false;
+if ($mark) {
+    try {
+        $pdo->beginTransaction();
+        // The credit entry is keyed to the attendance row: delete it whatever the
+        // student's level is now, then the mark itself.
+        $pdo->prepare("DELETE FROM credit_ledger WHERE source_type = 'attendance' AND source_id = :id AND reason = 'ATTENDANCE'")
+            ->execute(['id' => (int)$mark['id']]);
+        $pdo->prepare("DELETE FROM attendance WHERE id = :id")->execute(['id' => (int)$mark['id']]);
+        $pdo->commit();
+        $cleared = true;
+    } catch (PDOException $e) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        cancel_booking_fail(500, 'Could not remove the student. Nothing was changed.');
+    }
+}
+
+// Then the booking for this date. Not inside the transaction above: the helper
+// checks its table first, and that DDL would end a transaction early.
 $removed = cancel_class_session_booking($pdo, $classSessionId, $date, $studentId);
-if (!$removed) {
-    cancel_booking_fail(409, 'That student was not booked for this date.');
+if (!$removed && !$cleared) {
+    cancel_booking_fail(409, 'That student was not booked or marked for this date.');
 }
 
 audit_log(
     'CANCEL_STUDENT_BOOKING',
     'ATTENDANCE',
     'Removed student ' . $studentId . ' from class session ' . $classSessionId . ' on ' . $date
+        . ($mark ? ' (deleted ' . $mark['status'] . ' mark, credit returned if one was used)' : '')
 );
 
-echo json_encode(['ok' => true]);
+echo json_encode(['ok' => true, 'cleared_mark' => $mark ? $mark['status'] : null]);

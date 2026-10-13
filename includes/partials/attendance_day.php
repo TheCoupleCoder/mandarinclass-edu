@@ -272,6 +272,9 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
                                 aria-pressed="<?php echo $cur === $code ? 'true' : 'false'; ?>" <?php echo $canThis ? '' : 'disabled'; ?>><?php echo $label; ?></button>
                     <?php endforeach; ?>
                 </div>
+                <?php if ($canMark): ?>
+                    <button type="button" class="rd-link rd-link-red js-remove" title="Added by mistake? Remove from this date only">Remove</button>
+                <?php endif; ?>
                 <?php if ($canMark && !$dayNotHeld): ?>
                     <button type="button" class="rd-link js-more" aria-expanded="false">Time &amp; remark</button>
                     <div class="rd-panel js-detail" hidden style="flex-basis:100%;">
@@ -279,7 +282,6 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
                         <div class="rd-field"><label for="lf<?php echo $sid; ?>">Left</label><input id="lf<?php echo $sid; ?>" class="rd-input js-left" type="time" style="width:auto;" value="<?php echo e($mk && $mk['left_time'] ? substr($mk['left_time'], 0, 5) : ''); ?>"></div>
                         <div class="rd-field" style="flex:1 1 220px;"><label for="rm<?php echo $sid; ?>">Remark</label><input id="rm<?php echo $sid; ?>" class="rd-input js-rem" type="text" maxlength="500" placeholder="e.g. left early for an exam" value="<?php echo e($mk['remarks'] ?? ''); ?>"></div>
                         <button type="button" class="rd-btn rd-btn-primary js-dsave">Save</button>
-                        <?php if ($st['booked']): ?><button type="button" class="rd-link rd-link-red js-remove">Remove from this date</button><?php endif; ?>
                     </div>
                 <?php endif; ?>
             </div>
@@ -432,10 +434,12 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
         if (rm) {
             var rr = rm.closest('.js-stu');
             var nm = rr.querySelector('.rd-title').firstChild.textContent.trim();
-            if (!confirm('Remove ' + nm + ' from this date only? They stay booked for other dates.')) { return; }
+            var marked = rr.getAttribute('data-status');
+            if (!confirm('Remove ' + nm + ' from this class on this date?' + (marked ? '\n\nTheir ' + marked + ' mark for this date is deleted and any credit it used is given back.' : '') + '\n\nOther dates are not affected.')) { return; }
+            rm.disabled = true;
             rdPost(REMOVE, { class_session_id: SID, date: DAY, student_id: rr.getAttribute('data-student') }).then(function (res) {
-                if (res.ok) { rr.remove(); total--; refreshProgress(); rdToast(nm + ' removed from this date only.'); }
-                else { rdToast(res.error || 'Could not remove.'); }
+                if (res.ok) { rr.remove(); total--; refreshProgress(); rdToast(nm + ' removed from this date' + (res.cleared_mark ? ' — mark deleted, credit returned.' : '.')); }
+                else { rm.disabled = false; rdToast(res.error || 'Could not remove.'); }
             });
         }
     });
