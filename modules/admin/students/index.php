@@ -48,6 +48,27 @@ if (!in_array($status, ['ACTIVE', 'INACTIVE', 'ALL'], true)) {
     $status = 'ACTIVE';
 }
 $levelFilter = (int)($_GET['level'] ?? 0);
+
+// Branch filter: a teacher picks from their own branches, an admin from every
+// branch. A branch admin only has one branch, so they get no picker.
+$branchOptions = [];
+if ($isTeacher) {
+    $boStmt = $pdo->prepare("
+        SELECT b.id, b.branch_name, b.short_code
+        FROM branches b
+        INNER JOIN teacher_branches tb ON tb.branch_id = b.id AND tb.teacher_id = :teacher_id
+        WHERE b.status = 'ACTIVE'
+        ORDER BY b.branch_name
+    ");
+    $boStmt->execute(['teacher_id' => $teacherId]);
+    $branchOptions = $boStmt->fetchAll();
+} elseif (!is_branch_scoped()) {
+    $branchOptions = $pdo->query("SELECT id, branch_name, short_code FROM branches WHERE status = 'ACTIVE' ORDER BY branch_name")->fetchAll();
+}
+$branchFilter = (int)($_GET['branch'] ?? 0);
+if (!in_array($branchFilter, array_map('intval', array_column($branchOptions, 'id')), true)) {
+    $branchFilter = 0;
+}
 $quick = $_GET['quick'] ?? '';
 if (!in_array($quick, ['', 'owes', 'nolevel', 'noclass', 'deposit'], true)) {
     $quick = '';
@@ -122,6 +143,10 @@ if ($learnerType === 'UNSET') {
 if ($status !== 'ALL') {
     $where[] = "s.status = :st_filter";
     $params['st_filter'] = $status;
+}
+if ($branchFilter > 0) {
+    $where[] = "EXISTS (SELECT 1 FROM student_branches sbf WHERE sbf.student_id = s.id AND sbf.branch_id = :br_filter)";
+    $params['br_filter'] = $branchFilter;
 }
 if ($levelFilter > 0) {
     $where[] = "EXISTS (SELECT 1 FROM student_levels slf WHERE slf.student_id = s.id AND slf.status = 'ACTIVE' AND slf.level_id = :lv_filter)";
@@ -208,6 +233,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="rd-row">
                 <label class="rd-sr" for="q">Search students</label>
                 <input id="q" type="search" name="search" class="rd-input" placeholder="Name, student code, email or phone" value="<?php echo e($search); ?>" style="flex:1 1 260px;max-width:380px;">
+                <?php if (count($branchOptions) > 1): ?>
+                <label class="rd-sr" for="br">Branch</label>
+                <select id="br" name="branch" class="rd-input" style="width:auto;" onchange="this.form.submit()">
+                    <option value=""><?php echo $isTeacher ? 'All my branches' : 'All branches'; ?></option>
+                    <?php foreach ($branchOptions as $bo): ?><option value="<?php echo (int)$bo['id']; ?>" <?php echo $branchFilter === (int)$bo['id'] ? 'selected' : ''; ?>><?php echo e($bo['branch_name'] . ($bo['short_code'] ? ' (' . $bo['short_code'] . ')' : '')); ?></option><?php endforeach; ?>
+                </select>
+                <?php endif; ?>
                 <label class="rd-sr" for="lt">Kids or adults</label>
                 <select id="lt" name="learner_type" class="rd-input" style="width:auto;" onchange="this.form.submit()">
                     <option value="">Kids &amp; adults</option>
@@ -229,7 +261,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </select>
                 <input type="hidden" name="quick" value="<?php echo e($quick); ?>">
                 <button type="submit" class="rd-btn rd-btn-dark">Search</button>
-                <?php if ($search !== '' || $learnerType !== '' || $levelFilter || $status !== 'ACTIVE' || $quick !== ''): ?>
+                <?php if ($search !== '' || $learnerType !== '' || $branchFilter || $levelFilter || $status !== 'ACTIVE' || $quick !== ''): ?>
                     <a href="<?php echo BASE_URL; ?>/modules/admin/students/index.php" class="rd-link">Clear</a>
                 <?php endif; ?>
             </div>
