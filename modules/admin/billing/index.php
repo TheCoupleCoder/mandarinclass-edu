@@ -159,6 +159,10 @@ if ($tab === 'check') {
         SELECT scp.id, scp.student_id, scp.class_id, scp.billing_period_start, scp.billing_period_end, scp.fee_type,
                scp.amount_due, scp.amount_paid, scp.payment_status, scp.due_date, scp.package_id, scp.item_label,
                s.student_code, u.full_name AS student_name,
+               (SELECT MAX(ptd.payment_date) FROM payment_transactions ptd
+                 WHERE ptd.student_class_payment_id = scp.id AND ptd.amount > 0) AS paid_on,
+               (SELECT COUNT(*) FROM payment_transactions ptc
+                 WHERE ptc.student_class_payment_id = scp.id AND ptc.amount > 0) AS payment_count,
                sd.status AS deposit_status, sd.returned_amount AS deposit_returned_amount,
                " . billing_item_columns() . "
         FROM student_class_payments scp
@@ -358,13 +362,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <div class="rd-field"><label for="bq">Search</label><input id="bq" name="search" class="rd-input" placeholder="Student, class, branch…" value="<?php echo e($search); ?>"></div>
                     <div class="rd-field"><label for="bs">Status</label><select id="bs" name="status" class="rd-input"><option value="">All</option>
                         <?php foreach (['OUTSTANDING' => 'Outstanding', 'UNPAID' => 'Unpaid', 'PARTIAL' => 'Part paid', 'PAID' => 'Paid', 'WAIVED' => 'Waived', 'OVERDUE' => 'Overdue'] as $v => $l): ?><option value="<?php echo $v; ?>" <?php echo $status === $v ? 'selected' : ''; ?>><?php echo $l; ?></option><?php endforeach; ?></select></div>
-                    <div class="rd-field"><label for="bp">Month</label><input id="bp" type="month" name="period" class="rd-input" value="<?php echo e($period); ?>"></div>
+                    <div class="rd-field"><label for="bp">Billing month</label><input id="bp" type="month" name="period" class="rd-input" value="<?php echo e($period); ?>"></div>
                     <div class="rd-field"><label for="bc">Class</label><select id="bc" name="class_id" class="rd-input"><option value="">All classes</option>
                         <?php foreach ($classList as $c): ?><option value="<?php echo (int)$c['id']; ?>" <?php echo $classId === (int)$c['id'] ? 'selected' : ''; ?>><?php echo e($c['branch_name'] . ' · ' . $c['class_name']); ?></option><?php endforeach; ?></select></div>
                     <div class="rd-row"><button type="submit" class="rd-btn rd-btn-dark">Filter</button><?php if ($hasFilter): ?><a class="rd-link" href="?tab=bills">Clear</a><?php endif; ?></div>
                 </form>
                 <div class="rd-table-wrap"><table class="rd-table" style="min-width:820px;">
-                    <thead><tr><th>Student</th><th>For</th><th>Period</th><th class="rd-r">Amount</th><th class="rd-r">Paid</th><th>Status</th><th></th></tr></thead>
+                    <thead><tr><th>Student</th><th>For</th><th>Payment date</th><th class="rd-r">Amount</th><th class="rd-r">Paid</th><th>Status</th><th></th></tr></thead>
                     <tbody>
                     <?php if (!$rows): ?><tr><td colspan="7" class="rd-muted" style="text-align:center;padding:24px;"><?php echo $hasFilter ? 'No bills match these filters.' : 'No bills yet.'; ?></td></tr><?php endif; ?>
                     <?php foreach ($rows as $b):
@@ -373,7 +377,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr>
                             <td><span style="font-weight:600;"><?php echo e($b['student_name']); ?></span><div class="rd-muted rd-small"><?php echo e($b['student_code']); ?></div></td>
                             <td><?php echo e(billing_item_label($b)); ?><?php if (($b['deposit_status'] ?? '') === 'RETURNED'): ?><div class="rd-small" style="color:var(--danger-dark);">Deposit returned <?php echo e($rm((float)$b['deposit_returned_amount'])); ?></div><?php endif; ?></td>
-                            <td style="white-space:nowrap;"><?php echo friendly_period($b['billing_period_start'], $b['billing_period_end']); ?></td>
+                            <td style="white-space:nowrap;">
+                                <?php if (!empty($b['paid_on'])): ?>
+                                    <?php echo e(date('j M Y', strtotime($b['paid_on']))); ?>
+                                    <?php if ((int)$b['payment_count'] > 1): ?><div class="rd-muted rd-small">latest of <?php echo (int)$b['payment_count']; ?> payments</div><?php endif; ?>
+                                <?php else: ?>
+                                    <span class="rd-muted"><?php echo $b['payment_status'] === 'WAIVED' ? '—' : 'Not paid yet'; ?></span>
+                                <?php endif; ?>
+                            </td>
                             <td class="rd-r"><?php echo e($rm((float)$b['amount_due'])); ?></td>
                             <td class="rd-r"><?php echo e($rm((float)$b['amount_paid'])); ?></td>
                             <td><?php echo status_pill($b['payment_status']); ?><?php if ($over): ?> <span class="rd-tag rd-tag-bad">Overdue</span><?php endif; ?></td>
