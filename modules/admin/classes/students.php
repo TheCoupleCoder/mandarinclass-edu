@@ -144,6 +144,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     }
+
+    // Sent from the Classes page: show the outcome there and go back to it.
+    $returnTo = (string)($_POST['return_to'] ?? '');
+    if (preg_match('/^index\.php(\?[A-Za-z0-9_=&%.+\-]*)?$/', $returnTo)) {
+        if ($success !== '') {
+            flash_set('success', $success);
+        }
+        if ($error !== '') {
+            flash_set('error', $error);
+        }
+        redirect('modules/admin/classes/' . $returnTo);
+    }
 }
 
 // Currently enrolled students (with the open period start date)

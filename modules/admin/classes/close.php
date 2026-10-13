@@ -61,4 +61,10 @@ audit_log('CLOSE_CLASS', 'CLASSES',
     'Closed class ID ' . $id . ' (' . $class['class_code'] . ' ' . $class['class_name'] . '), end date ' . $endDate);
 
 flash_set('success', 'Class closed and archived.');
+// Back to the Classes page the action came from (keeps the selected class and
+// filters). Only a plain index.php query string is accepted — never a URL.
+$returnTo = (string)($_POST['return_to'] ?? '');
+if (preg_match('/^index\.php(\?[A-Za-z0-9_=&%.+\-]*)?$/', $returnTo)) {
+    redirect('modules/admin/classes/' . $returnTo);
+}
 redirect('modules/admin/classes/index.php');

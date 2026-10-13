@@ -72,7 +72,9 @@ $perPage = 15;
 $total = count($allRows);
 $totalPages = max(1, (int)ceil($total / $perPage));
 $page = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
-$pageRows = array_slice($allRows, ($page - 1) * $perPage, $perPage);
+// The PDF (?print=1) takes every class taught, not just the page on screen.
+$isPrint = ($_GET['print'] ?? '') === '1';
+$pageRows = $isPrint ? $allRows : array_slice($allRows, ($page - 1) * $perPage, $perPage);
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -95,7 +97,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="rd-muted">From each teacher's own check-in and check-out — never from when students came or left.</div>
             <div class="rd-row">
                 <a class="rd-btn rd-btn-ghost" href="<?php echo BASE_URL; ?>/modules/admin/teachers/hours-export.php?month=<?php echo e($month); ?>">Download CSV</a>
-                <button type="button" class="rd-btn rd-btn-ghost" onclick="window.print()">Print / PDF</button>
+                <a class="rd-btn rd-btn-ghost" href="?<?php echo e(http_build_query(array_merge(array_diff_key($_GET, ['page' => 1]), ['print' => '1']))); ?>" target="_blank" rel="noopener">Print / PDF</a>
             </div>
         </div>
 
@@ -150,7 +152,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php endforeach; ?>
                 </tbody>
             </table></div>
-            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
+            <?php if (!$isPrint) { require __DIR__ . '/../../../includes/partials/pagination.php'; } ?>
         </section>
     </div>
+<?php if ($isPrint): ?><script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 350); });</script><?php endif; ?>
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>
