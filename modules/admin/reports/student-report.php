@@ -50,22 +50,17 @@ $learnerType = strtoupper(trim($_GET['learner_type'] ?? ''));
 if ($learnerType !== 'UNSET' && learner_type_from_input($learnerType) === null) {
     $learnerType = '';
 }
-// Attending = came to at least one class (present or late) in the last 30 days.
-// This is separate from the account status, which stays ACTIVE until someone
-// deactivates the student.
-$attendWindowDays = 30;
-$attendToday = app_today();
-$attendSince = date('Y-m-d', strtotime($attendToday . ' -' . $attendWindowDays . ' days'));
-$attending = strtolower(trim($_GET['attending'] ?? ''));
-if (!in_array($attending, ['active', 'inactive'], true)) {
-    $attending = '';
-}
 $joinedFrom = trim($_GET['joined_from'] ?? '');
 $joinedTo   = trim($_GET['joined_to'] ?? '');
 
-// "New students only" is the intake view of this page: it preselects the current
-// month so the most common question ("who joined this month?") is one click away.
+// New Enrolment report: opens on this month's new students ("who joined this
+// month?"). "All students" (?all=1) drops the date range for the full roster.
 $newOnly = ($_GET['new_only'] ?? '') === '1';
+$showAll = ($_GET['all'] ?? '') === '1';
+$anyFilter = array_intersect_key($_GET, array_flip(['joined_from', 'joined_to', 'status', 'branch_id', 'class_id', 'learner_type', 'page']));
+if (!$showAll && !$anyFilter) {
+    $newOnly = true;
+}
 if ($newOnly && $joinedFrom === '' && $joinedTo === '') {
     $joinedFrom = date('Y-m-01');
     $joinedTo   = date('Y-m-t');
@@ -97,10 +92,7 @@ $sql = "
         lv.name AS level_name,
         pr.name AS programme_name,
         GROUP_CONCAT(DISTINCT b.branch_name ORDER BY b.branch_name SEPARATOR ', ') AS branches,
-        GROUP_CONCAT(DISTINCT c.class_name  ORDER BY c.class_name  SEPARATOR ', ') AS classes,
-        (SELECT MAX(a.attendance_date) FROM attendance a
-          WHERE a.student_id = s.id AND a.status IN ('PRESENT', 'LATE')
-            AND a.attendance_date < DATE_ADD(:attend_today, INTERVAL 1 DAY)) AS last_attended
+        GROUP_CONCAT(DISTINCT c.class_name  ORDER BY c.class_name  SEPARATOR ', ') AS classes
     FROM students s
     INNER JOIN users u ON s.user_id = u.id
     LEFT JOIN student_branches sb ON s.id = sb.student_id
@@ -113,7 +105,7 @@ $sql = "
     WHERE 1 = 1
 ";
 
-$params = ['attend_today' => $attendToday];
+$params = [];
 
 if ($status !== '') {
     $sql .= " AND s.status = :status ";
@@ -159,21 +151,19 @@ $students = $stmt->fetchAll();
 
 $activeCount   = 0;
 $inactiveCount = 0;
-$attendingCount = 0;
-$notAttendingCount = 0;
+$kidCount      = 0;
+$adultCount    = 0;
 $noLevelCount  = 0;
 $unclassedCount = 0;
 
 $report = [];
 
 foreach ($students as $st) {
-    $lastAttended = $st['last_attended'] ? substr((string)$st['last_attended'], 0, 10) : null;
-    $isAttending  = $lastAttended !== null && $lastAttended >= $attendSince;
-    if ($attending === 'active' && !$isAttending || $attending === 'inactive' && $isAttending) {
-        continue;
+    if (($st['learner_type'] ?? '') === 'KID') {
+        $kidCount++;
+    } elseif (($st['learner_type'] ?? '') === 'ADULT') {
+        $adultCount++;
     }
-    $isAttending ? $attendingCount++ : $notAttendingCount++;
-
     if ($st['status'] === 'ACTIVE') {
         $activeCount++;
     } else {
@@ -199,8 +189,6 @@ foreach ($students as $st) {
         'level'           => $level,
         'enrollment_date' => $st['enrollment_date'] ?: null,
         'status'          => $st['status'],
-        'attending'       => $isAttending ? 'Active' : 'Inactive',
-        'last_attended'   => $lastAttended,
     ];
 }
 
@@ -254,9 +242,7 @@ $exportColumns = [
     ['label' => 'Name',         'key' => 'full_name',       'type' => 'text', 'width' => 26],
     ['label' => 'Kid / Adult',  'key' => 'learner_type',    'type' => 'text', 'width' => 12],
     ['label' => 'Enrolled On',  'key' => 'enrollment_date', 'type' => 'datetime', 'width' => 20],
-    ['label' => 'Attending (last 30 days)', 'key' => 'attending', 'type' => 'text', 'width' => 14],
-    ['label' => 'Last attended', 'key' => 'last_attended',  'type' => 'date', 'width' => 14],
-    ['label' => 'Account status', 'key' => 'status',        'type' => 'text', 'width' => 13],
+    ['label' => 'Status',       'key' => 'status',          'type' => 'text', 'width' => 11],
     ['label' => 'Level',        'key' => 'level',           'type' => 'text', 'width' => 24],
     ['label' => 'Branches',     'key' => 'branches',        'type' => 'text', 'width' => 22],
     ['label' => 'Classes',      'key' => 'classes',         'type' => 'text', 'width' => 30],
@@ -288,13 +274,12 @@ $reportFilters = [
     'Branch'           => $branchLabel,
     'Class'            => $classLabel,
     'Kids / adults'    => $learnerType === '' ? 'Both' : ($learnerType === 'UNSET' ? 'Not set' : learner_type_label($learnerType)),
-    'Attending'        => $attending === '' ? 'All' : ($attending === 'active' ? 'Active (came in the last 30 days)' : 'Inactive (no class in the last 30 days)'),
     'Students'         => number_format(count($report)),
 ];
 
 if (($_GET['export'] ?? '') === 'excel') {
-    report_send_excel('student-report_' . date('Y-m-d'), [
-        'title'   => ($joinedFrom !== '' || $joinedTo !== '') ? 'New Student Report' : 'Student Report',
+    report_send_excel('new-enrolment-report_' . date('Y-m-d'), [
+        'title'   => 'New Enrolment Report',
         'filters' => $reportFilters,
         'columns' => $exportColumns,
         'rows'    => $report,
@@ -317,7 +302,7 @@ $totalPages  = max(1, (int)ceil($total / $perPage));
 $page        = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
 $pagedReport = $isPrint ? $report : array_slice($report, ($page - 1) * $perPage, $perPage);
 
-$pageTitle = $isIntakeView ? 'New Student Report' : 'Student Report';
+$pageTitle = 'New Enrolment Report';
 require_once __DIR__ . '/../../../includes/header.php';
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -341,9 +326,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <div class="dashboard-card">
-                <h3>Attending (last 30 days)</h3>
-                <div class="number"><?php echo number_format($attendingCount); ?></div>
-                <p class="muted-text"><?php echo number_format($notAttendingCount); ?> haven't come since <?php echo e(date('j M', strtotime($attendSince))); ?> · accounts: <?php echo number_format($activeCount); ?> active, <?php echo number_format($inactiveCount); ?> inactive</p>
+                <h3>Kids / Adults</h3>
+                <div class="number"><?php echo number_format($kidCount); ?> / <?php echo number_format($adultCount); ?></div>
+                <p class="muted-text"><?php echo number_format(count($report) - $kidCount - $adultCount); ?> not set · <?php echo number_format($activeCount); ?> active, <?php echo number_format($inactiveCount); ?> inactive</p>
             </div>
 
             <div class="dashboard-card">
@@ -384,13 +369,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <div class="page-title-row">
                 <div>
-                    <h2>Students</h2>
-                    <p class="muted-text">Set an enrolment date range to turn this into a new-student intake list.</p>
+                    <h2><?php echo $isIntakeView ? 'New Students' : 'All Students'; ?></h2>
+                    <p class="muted-text"><?php echo $isIntakeView ? 'Students who enrolled in the selected dates. Change the dates to look at another month.' : 'Every student, whenever they enrolled.'; ?></p>
                 </div>
                 <?php echo report_toolbar(); ?>
             </div>
 
             <form method="get" class="filter-form">
+                <?php if ($showAll): ?><input type="hidden" name="all" value="1"><?php endif; ?>
                 <div>
                     <label>Enrolled From</label>
                     <input type="date" name="joined_from" value="<?php echo e($joinedFrom); ?>" class="filter-input">
@@ -437,15 +423,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <div>
-                    <label>Attending</label>
-                    <select name="attending" class="filter-input" onchange="this.form.submit()">
-                        <option value="">All</option>
-                        <option value="active" <?php echo $attending === 'active' ? 'selected' : ''; ?>>Active (last 30 days)</option>
-                        <option value="inactive" <?php echo $attending === 'inactive' ? 'selected' : ''; ?>>Inactive (30+ days)</option>
-                    </select>
-                </div>
-
-                <div>
                     <label>Kids / adults</label>
                     <select name="learner_type" class="filter-input" onchange="this.form.submit()">
                         <option value="">Both</option>
@@ -461,10 +438,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <div class="self-end">
-                    <a class="report-export-btn" href="?new_only=1">New This Month</a>
+                    <a class="report-export-btn" href="?new_only=1">This Month</a>
                 </div>
 
-                <?php if ($isIntakeView || $status !== '' || $branchId !== '' || $classId !== '' || $learnerType !== '' || $attending !== ''): ?>
+                <div class="self-end">
+                    <a class="report-export-btn" href="?all=1">All Students</a>
+                </div>
+
+                <?php if ($status !== '' || $branchId !== '' || $classId !== '' || $learnerType !== ''): ?>
                 <div class="self-end">
                     <a class="report-export-btn" href="?">Reset</a>
                 </div>
@@ -488,14 +469,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Mobile</th>
                         <th>Branches</th>
                         <th>Classes</th>
-                        <th>Attending</th>
-                        <th>Account</th>
+                        <th>Status</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($report)): ?>
                         <tr>
-                            <td data-label="" colspan="11">No students found.</td>
+                            <td data-label="" colspan="10">No students found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -510,11 +490,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Mobile"><?php echo $r['mobile_number'] !== '' ? e($r['mobile_number']) : '—'; ?></td>
                             <td data-label="Branches"><?php echo $r['branches'] !== '' ? e($r['branches']) : '—'; ?></td>
                             <td data-label="Classes"><?php echo $r['classes'] !== '' ? e($r['classes']) : '—'; ?></td>
-                            <td data-label="Attending" style="white-space:nowrap;">
-                                <span class="badge <?php echo $r['attending'] === 'Active' ? 'badge-active' : 'badge-inactive'; ?>"><?php echo e($r['attending']); ?></span>
-                                <div class="muted-text" style="font-size:11.5px;margin-top:2px;"><?php echo $r['last_attended'] ? 'Last ' . e(date('j M Y', strtotime($r['last_attended']))) : 'Never attended'; ?></div>
-                            </td>
-                            <td data-label="Account">
+                            <td data-label="Status">
                                 <span class="badge <?php echo $r['status'] === 'ACTIVE' ? 'badge-active' : 'badge-inactive'; ?>">
                                     <?php echo e($r['status']); ?>
                                 </span>

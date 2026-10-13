@@ -13,9 +13,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 $reports = [
     ['transaction-report.php', 'Money', 'Payments, billing & deposits', 'One report in two tabs. Payments & billing: invoiced, collected, outstanding and overdue, the trend graph, every payment by fee type. Deposits: held, ageing bands and returned. Excel and PDF.'],
-    ['attendance-report.php', 'Student attendance', 'Kids, adults & new enrolments', 'Every student attendance mark by date, class and status, split into new enrolments, kids and adults, plus unmarked / missing attendance. Excel and PDF.'],
-    ['teacher-hours.php', 'Teacher attendance', 'Check-in, hours & classes taught', 'One report in two tabs. Check-in & hours: each teacher’s own check-in and check-out, late starts and missing check-outs. Classes taught: sessions per teacher, month by month, and idle teachers.'],
-    ['student-report.php', 'Students', 'Students & intake', 'Roster by branch, class, level, kids / adults and status, who has attended in the last 30 days, the 12-month intake graph, and new students by enrolment date. Excel and PDF.'],
+    ['attendance-report.php', 'Student Attendance', 'Marks, attending & not attending', 'Every attendance mark, filtered by attending, student, group (kids / adults), branch, teacher and status, plus the students who haven’t come for 30+ days and unmarked attendance. Excel and PDF.'],
+    ['teacher-hours.php', 'Teacher Attendance', 'Check-in, hours & classes taught', 'One report in two tabs. Check-in & hours: each teacher’s own check-in and check-out, late starts and missing check-outs. Classes taught: sessions per teacher, month by month, and idle teachers.'],
+    ['student-report.php', 'New Enrolment', 'New students by month', 'Who enrolled this month (or any dates you pick), by branch, class, level and kids / adults, the 12-month intake graph, and the full roster with All students. Excel and PDF.'],
 ];
 ?>
 <main class="main-content">
