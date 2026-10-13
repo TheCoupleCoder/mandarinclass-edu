@@ -5,7 +5,7 @@
  * starts, missing check-outs and times edited after the day. Every class is
  * listed underneath (paginated). Download as CSV (teachers/hours-export.php).
  */
-$pageTitle = 'Teacher hours report';
+$pageTitle = 'Teacher Attendance Report';
 require_once __DIR__ . '/../../../includes/header.php';
 
 if (!is_admin_role()) {
@@ -78,10 +78,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 <main class="main-content">
     <div class="topbar">
-        <div><a href="index.php" class="rd-back">← Reports</a><h1>Teacher hours report</h1></div>
+        <div><a href="index.php" class="rd-back">← Reports</a><h1>Teacher Attendance Report</h1></div>
     </div>
     <div class="page-content rd-stack">
-        <div class="rd-row rd-between">
+        <?php
+        require_once __DIR__ . '/../../../includes/report_export.php';
+        echo report_print_head('Teacher Attendance Report — Check-in & hours', array_filter([
+            'Month'   => date('F Y', strtotime($start)),
+            'Branch'  => $branchFilter ? (string)$pdo->query('SELECT branch_name FROM branches WHERE id = ' . (int)$branchFilter)->fetchColumn() : 'All branches',
+            'Teacher' => $teacherFilter ? (string)$pdo->query('SELECT u.full_name FROM teachers t JOIN users u ON u.id = t.user_id WHERE t.id = ' . (int)$teacherFilter)->fetchColumn() : 'All teachers',
+        ]));
+        $reportTab = 'hours';
+        require __DIR__ . '/../../../includes/partials/teacher_report_tabs.php';
+        ?>
+        <div class="rd-row rd-between no-print">
             <div class="rd-muted">From each teacher's own check-in and check-out — never from when students came or left.</div>
             <div class="rd-row">
                 <a class="rd-btn rd-btn-ghost" href="<?php echo BASE_URL; ?>/modules/admin/teachers/hours-export.php?month=<?php echo e($month); ?>">Download CSV</a>

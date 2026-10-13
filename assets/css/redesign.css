@@ -218,3 +218,128 @@ a.rd-sched-item:focus-visible { outline: 2px solid var(--primary); outline-offse
 .rd-sched-key { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 4px; border-left: 3px solid; }
 .rd-sched-key.is-inperson { background: var(--rd-neutral-bg); border-left-color: var(--rd-neutral-fg); }
 .rd-sched-key.is-online { background: var(--rd-info-bg); border-left-color: var(--rd-info-fg); }
+
+/* ===========================================================================
+   Report PDF (Download PDF / Print) — redesigned 2026-10.
+   Every report prints as a document: brand band, title, filter chips, KPI
+   tiles, then clean tables. Screen-only controls (filters, tabs, buttons,
+   pagination, chart toggles) never reach the paper. Loaded last, so these
+   rules win over the older print block in style.css.
+   ========================================================================= */
+@media print {
+    @page {
+        size: A4 landscape;
+        margin: 14mm 12mm 16mm;
+        @bottom-left {
+            content: "EDU Mandarin (KL) · Mandarin EDU Portal · Confidential";
+            font: 7.5pt 'Inter', Arial, sans-serif;
+            color: #8a6a55;
+        }
+        @bottom-right {
+            content: "Page " counter(page) " of " counter(pages);
+            font: 7.5pt 'Inter', Arial, sans-serif;
+            color: #8a6a55;
+        }
+    }
+
+    html, body {
+        background: #fff !important;
+        color: #2a1c13 !important;
+        font: 9pt/1.45 'Inter', Arial, sans-serif !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+
+    /* Screen-only controls */
+    form, .filter-form, .rd-filters, .report-tabs, .report-toolbar, .report-export-btn,
+    .pagination, .txn-chart-range, .rd-back, .rd-btn, button, .no-print,
+    #filters, .search-bar, .user-info, .topbar, details > summary {
+        display: none !important;
+    }
+    details { display: block !important; }
+    details > *:not(summary) { display: revert; }
+
+    .main-content, .page-content { margin: 0 !important; padding: 0 !important; max-width: none !important; width: 100% !important; }
+    .rd-stack { gap: 0 !important; }
+
+    /* Letterhead */
+    .report-print-head { display: block !important; margin: 0 0 12pt; padding: 0; border: 0; }
+    .rph-band {
+        display: flex; justify-content: space-between; align-items: center;
+        background: #4a2410 !important; color: #fff !important;
+        padding: 7pt 11pt; border-radius: 4pt;
+    }
+    .rph-brand { font: 600 11pt 'Playfair Display', Georgia, serif; letter-spacing: 0; text-transform: none; color: #fff !important; }
+    .rph-app { font-size: 7.5pt; letter-spacing: .14em; text-transform: uppercase; opacity: .85; }
+    .rph-title { font: 700 18pt/1.2 'Playfair Display', Georgia, serif; color: #1d110b; margin: 10pt 0 7pt; }
+    .rph-chips { display: flex; flex-wrap: wrap; gap: 5pt; margin: 0 0 6pt; }
+    .rph-chip {
+        border: 1px solid #e6d9c8; background: #fbf6ef !important; border-radius: 4pt;
+        padding: 3pt 7pt; display: inline-flex; gap: 6pt; align-items: baseline; font-size: 8pt;
+    }
+    .rph-chip span { color: #8a4a1f; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; font-size: 6.8pt; }
+    .rph-chip b { font-weight: 600; color: #2a1c13; }
+    .rph-generated { font-size: 7.5pt; color: #6b5a4c; margin: 2pt 0 0; padding-bottom: 8pt; border-bottom: 2px solid #8a4a1f; }
+    .rph-meta { display: none !important; }
+
+    /* Sections */
+    .content-card, .rd-card {
+        box-shadow: none !important; border: 0 !important; background: none !important;
+        padding: 0 !important; margin: 0 0 12pt !important; border-radius: 0 !important;
+    }
+    h2, .rd-h2 {
+        font: 700 12pt 'Playfair Display', Georgia, serif !important; color: #1d110b !important;
+        margin: 10pt 0 5pt !important; padding-bottom: 3pt; border-bottom: 1px solid #e6d9c8;
+        break-after: avoid;
+    }
+    .page-title-row { display: block !important; margin: 0 !important; }
+    .muted-text, .rd-muted { color: #6b5a4c !important; font-size: 8pt !important; }
+    a { color: inherit !important; text-decoration: none !important; }
+
+    /* KPI tiles */
+    .dashboard-grid {
+        display: grid !important; grid-template-columns: repeat(4, 1fr) !important;
+        gap: 6pt !important; margin: 0 0 10pt !important; break-inside: avoid;
+    }
+    .dashboard-card {
+        border: 1px solid #e6d9c8 !important; border-left: 3px solid #8a4a1f !important;
+        border-radius: 4pt !important; background: #fff !important; box-shadow: none !important;
+        padding: 6pt 8pt !important; break-inside: avoid;
+    }
+    .dashboard-card::after { display: none !important; }
+    .dashboard-card h3 { font: 700 6.8pt 'Inter', Arial, sans-serif !important; letter-spacing: .08em; text-transform: uppercase; color: #8a4a1f !important; margin: 0 0 2pt !important; }
+    .dashboard-card .number { font: 700 14pt 'Inter', Arial, sans-serif !important; color: #1d110b !important; }
+    .dashboard-card p { margin: 1pt 0 0 !important; }
+
+    /* Notices print as a quiet boxed note, not a coloured banner */
+    .alert-warning, .alert-success, .alert-error, .rd-notice {
+        background: #fbf6ef !important; border: 1px solid #e6d9c8 !important; border-left: 3px solid #b45309 !important;
+        color: #2a1c13 !important; padding: 5pt 8pt !important; margin: 0 0 10pt !important; font-size: 8pt !important;
+    }
+
+    /* Tables */
+    .table-scroll, .rd-table-wrap { overflow: visible !important; }
+    table, .rd-table { width: 100% !important; min-width: 0 !important; border-collapse: collapse !important; font-size: 8pt !important; margin: 0 0 6pt !important; }
+    thead { display: table-header-group; }
+    tfoot { display: table-footer-group; }
+    tr { break-inside: avoid; }
+    th, .rd-table th {
+        background: #f4ebe0 !important; color: #8a4a1f !important;
+        font: 700 6.8pt 'Inter', Arial, sans-serif !important; letter-spacing: .06em; text-transform: uppercase;
+        text-align: left; padding: 4pt 5pt !important; border-bottom: 1px solid #d8c4ab !important;
+    }
+    td, .rd-table td { padding: 3.5pt 5pt !important; border-bottom: 1px solid #efe4d6 !important; vertical-align: top; color: #2a1c13 !important; background: none; }
+    tbody tr:nth-child(even) td { background: #fbf7f2 !important; }
+    tr[style*="background"] td { background: #fff7e6 !important; }
+    td small, .rd-small { color: #6b5a4c !important; font-size: 7pt !important; }
+    .badge, .pill, .rd-tag {
+        background: none !important; border: 1px solid #d8c4ab !important; color: #2a1c13 !important;
+        padding: 0 4pt !important; border-radius: 3pt !important; font-size: 7pt !important;
+    }
+
+    /* Charts scale to the page */
+    .txn-chart-scroll { overflow: visible !important; }
+    .txn-chart-svg { width: 100% !important; height: auto !important; }
+    .stu-trend { height: 110px !important; }
+    .stu-trend-bar { background: #8a4a1f !important; }
+}

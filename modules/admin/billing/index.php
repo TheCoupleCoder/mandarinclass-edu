@@ -147,6 +147,9 @@ if ($tab === 'check') {
     $search  = trim($_GET['search'] ?? '');
     $status  = strtoupper(trim($_GET['status'] ?? ''));
     $period  = trim($_GET['period'] ?? '');
+    if (!preg_match('/^\d{4}-\d{2}$/', $period)) {
+        $period = '';
+    }
     $classId = (int)($_GET['class_id'] ?? 0);
     $p = [];
     $cl = $pdo->prepare("SELECT c.id, c.class_name, b.branch_name FROM classes c JOIN branches b ON b.id = c.branch_id WHERE 1 = 1"
@@ -188,16 +191,21 @@ if ($tab === 'check') {
         $base .= " AND scp.payment_status = :status ";
         $params['status'] = $status;
     }
+    // Payment month: bills with a payment received in that month — the same
+    // date the Payment date column shows (not the month the bill is for).
     if ($period !== '') {
-        $base .= " AND scp.billing_period_start LIKE :period ";
-        $params['period'] = $period . '%';
+        $base .= " AND EXISTS (SELECT 1 FROM payment_transactions ptm
+                               WHERE ptm.student_class_payment_id = scp.id AND ptm.amount > 0
+                                 AND ptm.payment_date >= :pm_from AND ptm.payment_date < :pm_to) ";
+        $params['pm_from'] = $period . '-01';
+        $params['pm_to']   = date('Y-m-01', strtotime($period . '-01 +1 month'));
     }
     if ($classId > 0) {
         $base .= " AND scp.class_id = :class_id ";
         $params['class_id'] = $classId;
     }
     $hasFilter = ($search !== '' || $status !== '' || $period !== '' || $classId > 0);
-    $pag = paginate($pdo, $base, $params, $page, $perPage, 'ORDER BY scp.billing_period_start DESC, u.full_name ASC');
+    $pag = paginate($pdo, $base, $params, $page, $perPage, $period !== '' ? 'ORDER BY paid_on DESC, u.full_name ASC' : 'ORDER BY scp.billing_period_start DESC, u.full_name ASC');
     [$rows, $page, $total, $totalPages] = [$pag['rows'], $pag['page'], $pag['total'], $pag['totalPages']];
 } elseif ($tab === 'receipts') {
     $p = [];
@@ -362,7 +370,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <div class="rd-field"><label for="bq">Search</label><input id="bq" name="search" class="rd-input" placeholder="Student, class, branch…" value="<?php echo e($search); ?>"></div>
                     <div class="rd-field"><label for="bs">Status</label><select id="bs" name="status" class="rd-input"><option value="">All</option>
                         <?php foreach (['OUTSTANDING' => 'Outstanding', 'UNPAID' => 'Unpaid', 'PARTIAL' => 'Part paid', 'PAID' => 'Paid', 'WAIVED' => 'Waived', 'OVERDUE' => 'Overdue'] as $v => $l): ?><option value="<?php echo $v; ?>" <?php echo $status === $v ? 'selected' : ''; ?>><?php echo $l; ?></option><?php endforeach; ?></select></div>
-                    <div class="rd-field"><label for="bp">Billing month</label><input id="bp" type="month" name="period" class="rd-input" value="<?php echo e($period); ?>"></div>
+                    <div class="rd-field"><label for="bp">Payment month</label><input id="bp" type="month" name="period" class="rd-input" value="<?php echo e($period); ?>"></div>
                     <div class="rd-field"><label for="bc">Class</label><select id="bc" name="class_id" class="rd-input"><option value="">All classes</option>
                         <?php foreach ($classList as $c): ?><option value="<?php echo (int)$c['id']; ?>" <?php echo $classId === (int)$c['id'] ? 'selected' : ''; ?>><?php echo e($c['branch_name'] . ' · ' . $c['class_name']); ?></option><?php endforeach; ?></select></div>
                     <div class="rd-row"><button type="submit" class="rd-btn rd-btn-dark">Filter</button><?php if ($hasFilter): ?><a class="rd-link" href="?tab=bills">Clear</a><?php endif; ?></div>

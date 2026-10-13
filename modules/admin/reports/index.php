@@ -12,11 +12,10 @@ require_permission('view', 'module_reports');
 require_once __DIR__ . '/../../../includes/sidebar.php';
 
 $reports = [
-    ['transaction-report.php', 'Money', 'Billing & transactions', 'Invoiced, collected, outstanding and overdue, the trend graph by week / month / year, and every payment split by fee type. Excel, PDF and CSV.'],
-    ['deposit-report.php', 'Deposits', 'Deposit report', 'Deposits held, how long they\'ve been held (ageing bands), and what\'s been returned. Excel and PDF.'],
-    ['attendance-report.php', 'Attendance', 'Attendance & teachers', 'Attendance by date, class and status, per-teacher summary or month by month, idle teachers, and unmarked / missing attendance. Excel and PDF.'],
-    ['student-report.php', 'Students', 'Students & intake', 'Roster by branch, class, level, kids / adults and status, the 12-month intake graph, and new students by enrolment date. Excel and PDF.'],
-    ['teacher-hours.php', 'Teacher hours', 'New', 'Classes and hours per teacher from their own check-in and check-out, late starts and missing check-outs. CSV and print.'],
+    ['transaction-report.php', 'Money', 'Payments, billing & deposits', 'One report in two tabs. Payments & billing: invoiced, collected, outstanding and overdue, the trend graph, every payment by fee type. Deposits: held, ageing bands and returned. Excel and PDF.'],
+    ['attendance-report.php', 'Student attendance', 'Kids, adults & new enrolments', 'Every student attendance mark by date, class and status, split into new enrolments, kids and adults, plus unmarked / missing attendance. Excel and PDF.'],
+    ['teacher-hours.php', 'Teacher attendance', 'Check-in, hours & classes taught', 'One report in two tabs. Check-in & hours: each teacher’s own check-in and check-out, late starts and missing check-outs. Classes taught: sessions per teacher, month by month, and idle teachers.'],
+    ['student-report.php', 'Students', 'Students & intake', 'Roster by branch, class, level, kids / adults and status, who has attended in the last 30 days, the 12-month intake graph, and new students by enrolment date. Excel and PDF.'],
 ];
 ?>
 <main class="main-content">

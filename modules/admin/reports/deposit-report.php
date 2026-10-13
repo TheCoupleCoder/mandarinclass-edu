@@ -433,7 +433,7 @@ $pagedReport = $isPrint ? $report : array_slice($report, ($page - 1) * $perPage,
 
 $canReturn = can('create', 'module_billing');
 
-$pageTitle = 'Deposit Report';
+$pageTitle = 'Money Report';
 require_once __DIR__ . '/../../../includes/header.php';
 require_once __DIR__ . '/../../../includes/sidebar.php';
 
@@ -446,14 +446,15 @@ function dep_rm(float $v): string
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Deposit Report</h1>
+        <h1>Money Report</h1>
         <div class="user-info">
             <a href="index.php">Back to Reports</a>
         </div>
     </div>
 
     <div class="page-content">
-        <?php echo report_print_head('Deposit Report', $reportFilters); ?>
+        <?php echo report_print_head('Money Report — Deposits', $reportFilters); ?>
+        <?php $reportTab = 'deposits'; require __DIR__ . '/../../../includes/partials/money_report_tabs.php'; ?>
 
         <!-- Three cards. This was two rows of four; Average Held and Retained
              All-Time were reference figures nobody acted on, and Students /

@@ -50,6 +50,16 @@ $learnerType = strtoupper(trim($_GET['learner_type'] ?? ''));
 if ($learnerType !== 'UNSET' && learner_type_from_input($learnerType) === null) {
     $learnerType = '';
 }
+// Attending = came to at least one class (present or late) in the last 30 days.
+// This is separate from the account status, which stays ACTIVE until someone
+// deactivates the student.
+$attendWindowDays = 30;
+$attendToday = app_today();
+$attendSince = date('Y-m-d', strtotime($attendToday . ' -' . $attendWindowDays . ' days'));
+$attending = strtolower(trim($_GET['attending'] ?? ''));
+if (!in_array($attending, ['active', 'inactive'], true)) {
+    $attending = '';
+}
 $joinedFrom = trim($_GET['joined_from'] ?? '');
 $joinedTo   = trim($_GET['joined_to'] ?? '');
 
@@ -87,7 +97,10 @@ $sql = "
         lv.name AS level_name,
         pr.name AS programme_name,
         GROUP_CONCAT(DISTINCT b.branch_name ORDER BY b.branch_name SEPARATOR ', ') AS branches,
-        GROUP_CONCAT(DISTINCT c.class_name  ORDER BY c.class_name  SEPARATOR ', ') AS classes
+        GROUP_CONCAT(DISTINCT c.class_name  ORDER BY c.class_name  SEPARATOR ', ') AS classes,
+        (SELECT MAX(a.attendance_date) FROM attendance a
+          WHERE a.student_id = s.id AND a.status IN ('PRESENT', 'LATE')
+            AND a.attendance_date < DATE_ADD(:attend_today, INTERVAL 1 DAY)) AS last_attended
     FROM students s
     INNER JOIN users u ON s.user_id = u.id
     LEFT JOIN student_branches sb ON s.id = sb.student_id
@@ -100,7 +113,7 @@ $sql = "
     WHERE 1 = 1
 ";
 
-$params = [];
+$params = ['attend_today' => $attendToday];
 
 if ($status !== '') {
     $sql .= " AND s.status = :status ";
@@ -146,12 +159,21 @@ $students = $stmt->fetchAll();
 
 $activeCount   = 0;
 $inactiveCount = 0;
+$attendingCount = 0;
+$notAttendingCount = 0;
 $noLevelCount  = 0;
 $unclassedCount = 0;
 
 $report = [];
 
 foreach ($students as $st) {
+    $lastAttended = $st['last_attended'] ? substr((string)$st['last_attended'], 0, 10) : null;
+    $isAttending  = $lastAttended !== null && $lastAttended >= $attendSince;
+    if ($attending === 'active' && !$isAttending || $attending === 'inactive' && $isAttending) {
+        continue;
+    }
+    $isAttending ? $attendingCount++ : $notAttendingCount++;
+
     if ($st['status'] === 'ACTIVE') {
         $activeCount++;
     } else {
@@ -177,6 +199,8 @@ foreach ($students as $st) {
         'level'           => $level,
         'enrollment_date' => $st['enrollment_date'] ?: null,
         'status'          => $st['status'],
+        'attending'       => $isAttending ? 'Active' : 'Inactive',
+        'last_attended'   => $lastAttended,
     ];
 }
 
@@ -230,7 +254,9 @@ $exportColumns = [
     ['label' => 'Name',         'key' => 'full_name',       'type' => 'text', 'width' => 26],
     ['label' => 'Kid / Adult',  'key' => 'learner_type',    'type' => 'text', 'width' => 12],
     ['label' => 'Enrolled On',  'key' => 'enrollment_date', 'type' => 'datetime', 'width' => 20],
-    ['label' => 'Status',       'key' => 'status',          'type' => 'text', 'width' => 11],
+    ['label' => 'Attending (last 30 days)', 'key' => 'attending', 'type' => 'text', 'width' => 14],
+    ['label' => 'Last attended', 'key' => 'last_attended',  'type' => 'date', 'width' => 14],
+    ['label' => 'Account status', 'key' => 'status',        'type' => 'text', 'width' => 13],
     ['label' => 'Level',        'key' => 'level',           'type' => 'text', 'width' => 24],
     ['label' => 'Branches',     'key' => 'branches',        'type' => 'text', 'width' => 22],
     ['label' => 'Classes',      'key' => 'classes',         'type' => 'text', 'width' => 30],
@@ -262,6 +288,7 @@ $reportFilters = [
     'Branch'           => $branchLabel,
     'Class'            => $classLabel,
     'Kids / adults'    => $learnerType === '' ? 'Both' : ($learnerType === 'UNSET' ? 'Not set' : learner_type_label($learnerType)),
+    'Attending'        => $attending === '' ? 'All' : ($attending === 'active' ? 'Active (came in the last 30 days)' : 'Inactive (no class in the last 30 days)'),
     'Students'         => number_format(count($report)),
 ];
 
@@ -314,9 +341,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <div class="dashboard-card">
-                <h3>Active</h3>
-                <div class="number"><?php echo number_format($activeCount); ?></div>
-                <p class="muted-text"><?php echo number_format($inactiveCount); ?> inactive</p>
+                <h3>Attending (last 30 days)</h3>
+                <div class="number"><?php echo number_format($attendingCount); ?></div>
+                <p class="muted-text"><?php echo number_format($notAttendingCount); ?> haven't come since <?php echo e(date('j M', strtotime($attendSince))); ?> · accounts: <?php echo number_format($activeCount); ?> active, <?php echo number_format($inactiveCount); ?> inactive</p>
             </div>
 
             <div class="dashboard-card">
@@ -410,6 +437,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <div>
+                    <label>Attending</label>
+                    <select name="attending" class="filter-input" onchange="this.form.submit()">
+                        <option value="">All</option>
+                        <option value="active" <?php echo $attending === 'active' ? 'selected' : ''; ?>>Active (last 30 days)</option>
+                        <option value="inactive" <?php echo $attending === 'inactive' ? 'selected' : ''; ?>>Inactive (30+ days)</option>
+                    </select>
+                </div>
+
+                <div>
                     <label>Kids / adults</label>
                     <select name="learner_type" class="filter-input" onchange="this.form.submit()">
                         <option value="">Both</option>
@@ -428,7 +464,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <a class="report-export-btn" href="?new_only=1">New This Month</a>
                 </div>
 
-                <?php if ($isIntakeView || $status !== '' || $branchId !== '' || $classId !== '' || $learnerType !== ''): ?>
+                <?php if ($isIntakeView || $status !== '' || $branchId !== '' || $classId !== '' || $learnerType !== '' || $attending !== ''): ?>
                 <div class="self-end">
                     <a class="report-export-btn" href="?">Reset</a>
                 </div>
@@ -452,13 +488,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Mobile</th>
                         <th>Branches</th>
                         <th>Classes</th>
-                        <th>Status</th>
+                        <th>Attending</th>
+                        <th>Account</th>
                     </tr>
                     </thead>
                     <tbody>
                     <?php if (empty($report)): ?>
                         <tr>
-                            <td data-label="" colspan="10">No students found.</td>
+                            <td data-label="" colspan="11">No students found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -473,7 +510,11 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Mobile"><?php echo $r['mobile_number'] !== '' ? e($r['mobile_number']) : '—'; ?></td>
                             <td data-label="Branches"><?php echo $r['branches'] !== '' ? e($r['branches']) : '—'; ?></td>
                             <td data-label="Classes"><?php echo $r['classes'] !== '' ? e($r['classes']) : '—'; ?></td>
-                            <td data-label="Status">
+                            <td data-label="Attending" style="white-space:nowrap;">
+                                <span class="badge <?php echo $r['attending'] === 'Active' ? 'badge-active' : 'badge-inactive'; ?>"><?php echo e($r['attending']); ?></span>
+                                <div class="muted-text" style="font-size:11.5px;margin-top:2px;"><?php echo $r['last_attended'] ? 'Last ' . e(date('j M Y', strtotime($r['last_attended']))) : 'Never attended'; ?></div>
+                            </td>
+                            <td data-label="Account">
                                 <span class="badge <?php echo $r['status'] === 'ACTIVE' ? 'badge-active' : 'badge-inactive'; ?>">
                                     <?php echo e($r['status']); ?>
                                 </span>

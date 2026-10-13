@@ -51,6 +51,23 @@ $onlyFlagged = isset($_GET['only_flagged']) && $_GET['only_flagged'] === '1';
 // to list every student who has ever been marked, which is most of the school.
 $studentQ = trim($_GET['student_q'] ?? '');
 
+// Two reports share this page and its filters:
+//   view=students (default) - Student attendance: the marks, split into
+//                             new enrolments, kids and adults.
+//   view=teachers           - Teacher attendance: classes taught per teacher
+//                             (the "By Teacher" section), alongside the
+//                             check-in / hours report in teacher-hours.php.
+$view = ($_GET['view'] ?? '') === 'teachers' ? 'teachers' : 'students';
+
+// Student groups. "New enrolment" = enrolled inside the selected date range;
+// everyone else is a kid, an adult, or not yet categorised. Mutually
+// exclusive, so the groups add up to the whole.
+$groupLabels = ['new' => 'New enrolments', 'kids' => 'Kids', 'adults' => 'Adults', 'unset' => 'Type not set'];
+$stuGroup = strtolower(trim($_GET['group'] ?? ''));
+if (!isset($groupLabels[$stuGroup])) {
+    $stuGroup = '';
+}
+
 $branches = selectable_branches($pdo, false);
 
 // Branch admin: teachers assigned to their own branch only.
@@ -75,6 +92,8 @@ $sql = "
         a.*,
         s.student_code,
         s.status AS student_status,
+        s.learner_type AS student_learner_type,
+        s.enrollment_date AS student_enrolled,
         u.full_name AS student_name,
         c.class_code,
         c.class_name,
@@ -176,7 +195,39 @@ $flaggedCount = 0;
 
 $report = [];
 
+// Per-group tallies (always over every group, so the group table can show all
+// four even while the records below are filtered to one).
+$groupStats = [];
+foreach ($groupLabels as $gk => $gl) {
+    $groupStats[$gk] = ['group' => $gl, 'students' => [], 'marks' => 0, 'present' => 0, 'late' => 0, 'absent' => 0, 'mc' => 0, 'holiday' => 0];
+}
+$rangeEndDay = substr((string)$endDate, 0, 10);
+$rangeStartDay = substr((string)$startDate, 0, 10);
+$keptRecords = [];
+
 foreach ($records as $record) {
+    $enrolledDay = $record['student_enrolled'] ? substr((string)$record['student_enrolled'], 0, 10) : null;
+    if ($enrolledDay !== null && $enrolledDay >= $rangeStartDay && $enrolledDay <= $rangeEndDay) {
+        $gk = 'new';
+    } elseif (($record['student_learner_type'] ?? '') === 'KID') {
+        $gk = 'kids';
+    } elseif (($record['student_learner_type'] ?? '') === 'ADULT') {
+        $gk = 'adults';
+    } else {
+        $gk = 'unset';
+    }
+    $groupStats[$gk]['students'][(int)$record['student_id']] = true;
+    $groupStats[$gk]['marks']++;
+    $stKey = strtolower((string)$record['status']);
+    if (isset($groupStats[$gk][$stKey])) {
+        $groupStats[$gk][$stKey]++;
+    }
+    if ($stuGroup !== '' && $gk !== $stuGroup) {
+        continue;
+    }
+    $record['student_group'] = $groupLabels[$gk];
+    $keptRecords[] = $record;
+
     if (isset($counts[$record['status']])) {
         $counts[$record['status']]++;
     }
@@ -200,6 +251,24 @@ foreach ($records as $record) {
         'status'          => $record['status'],
         'booking'         => $outside ? 'No booking' : 'Booked',
         'remarks'         => $record['remarks'] ?: '',
+        'student_group'   => $groupLabels[$gk],
+    ];
+}
+$records = $keptRecords;
+
+$groupRows = [];
+foreach ($groupStats as $gk => $gs) {
+    $opp = $gs['present'] + $gs['late'] + $gs['absent'] + $gs['mc'];
+    $groupRows[] = [
+        'key'      => $gk,
+        'group'    => $gs['group'],
+        'students' => count($gs['students']),
+        'marks'    => $gs['marks'],
+        'present'  => $gs['present'],
+        'late'     => $gs['late'],
+        'absent'   => $gs['absent'],
+        'mc'       => $gs['mc'],
+        'rate'     => $opp > 0 ? round(($gs['present'] + $gs['late']) / $opp * 100, 1) : null,
     ];
 }
 
@@ -448,6 +517,7 @@ $exportColumns = [
     ['label' => 'Date',       'key' => 'attendance_date', 'type' => 'date', 'width' => 13],
     ['label' => 'Student',    'key' => 'student_name',    'type' => 'text', 'width' => 26],
     ['label' => 'Student ID', 'key' => 'student_code',    'type' => 'text', 'width' => 14],
+    ['label' => 'Group',      'key' => 'student_group',   'type' => 'text', 'width' => 16],
     ['label' => 'Class',      'key' => 'class_name',      'type' => 'text', 'width' => 26],
     ['label' => 'Class Code', 'key' => 'class_code',      'type' => 'text', 'width' => 14],
     ['label' => 'Branch',     'key' => 'branch_name',     'type' => 'text', 'width' => 18],
@@ -494,6 +564,7 @@ $studentLabel = $studentQ !== '' ? 'Matching "' . $studentQ . '"' : 'All Student
 
 $reportFilters = [
     'Date Range'      => date('d M Y', strtotime($startDate)) . ' – ' . date('d M Y', strtotime($endDate)),
+    'Group'           => $stuGroup !== '' ? $groupLabels[$stuGroup] : 'All students',
     'Status'          => $status !== '' ? $status : 'All',
     'Branch'          => $branchLabel,
     'Teacher'         => $teacherLabel,
@@ -564,8 +635,26 @@ if (($_GET['export'] ?? '') === 'excel') {
         ]);
     }
 
-    report_send_excel('attendance-report_' . $startDate . '_to_' . $endDate, [
-        'title'   => 'Attendance Report',
+    if (($_GET['dataset'] ?? '') === 'groups') {
+        report_send_excel('student-attendance-by-group_' . $startDate . '_to_' . $endDate, [
+            'title'   => 'Student Attendance by Group',
+            'filters' => $reportFilters,
+            'columns' => [
+                ['label' => 'Group',           'key' => 'group',    'type' => 'text',    'width' => 18],
+                ['label' => 'Students',        'key' => 'students', 'type' => 'int',     'width' => 11],
+                ['label' => 'Marks',           'key' => 'marks',    'type' => 'int',     'width' => 10],
+                ['label' => 'Present',         'key' => 'present',  'type' => 'int',     'width' => 10],
+                ['label' => 'Late',            'key' => 'late',     'type' => 'int',     'width' => 10],
+                ['label' => 'Absent',          'key' => 'absent',   'type' => 'int',     'width' => 10],
+                ['label' => 'MC',              'key' => 'mc',       'type' => 'int',     'width' => 10],
+                ['label' => 'Attendance Rate', 'key' => 'rate',     'type' => 'percent', 'width' => 15],
+            ],
+            'rows'    => $groupRows,
+        ]);
+    }
+
+    report_send_excel('student-attendance_' . $startDate . '_to_' . $endDate, [
+        'title'   => 'Student Attendance Report',
         'filters' => $reportFilters,
         'columns' => $exportColumns,
         'rows'    => $report,
@@ -595,22 +684,27 @@ $totalPages   = max(1, (int)ceil($total / $perPage));
 $page         = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
 $pagedRecords = $isPrint ? $records : array_slice($records, ($page - 1) * $perPage, $perPage);
 
-$pageTitle = 'Attendance Report';
+$pageTitle = $view === 'teachers' ? 'Teacher Attendance Report' : 'Student Attendance Report';
 require_once __DIR__ . '/../../../includes/header.php';
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Attendance Report</h1>
+        <h1><?php echo e($pageTitle); ?></h1>
         <div class="user-info">
             <a href="index.php">Back to Reports</a>
         </div>
     </div>
 
     <div class="page-content">
-        <?php echo report_print_head('Attendance Report', $reportFilters); ?>
+        <?php echo report_print_head($pageTitle, $view === 'teachers' ? array_diff_key($reportFilters, ['Group' => 1, 'Student' => 1, 'Attendance Rate' => 1]) : $reportFilters); ?>
 
+        <?php if ($view === 'teachers'): ?>
+            <?php $reportTab = 'classes'; require __DIR__ . '/../../../includes/partials/teacher_report_tabs.php'; ?>
+        <?php endif; ?>
+
+        <?php if ($view === 'students'): ?>
         <div class="dashboard-grid">
             <div class="dashboard-card">
                 <h3>Attendance Rate</h3>
@@ -636,12 +730,6 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <p class="muted-text"><?php echo $counts['HOLIDAY']; ?> holiday mark<?php echo $counts['HOLIDAY'] === 1 ? '' : 's'; ?> excluded from rates</p>
             </div>
 
-            <div class="dashboard-card<?php echo $idleCount > 0 ? ' rep-card-warn' : ''; ?>">
-                <h3>Idle Teachers</h3>
-                <div class="number"><?php echo $idleCount; ?></div>
-                <p class="muted-text">0 sessions and 0 take-overs this period</p>
-            </div>
-
             <div class="dashboard-card" style="<?php echo $flaggedCount > 0 ? 'border-color:#fbbf24;background:#fffbeb;' : ''; ?>">
                 <h3>No Booking Found</h3>
                 <div class="number" style="<?php echo $flaggedCount > 0 ? 'color:#92400e;' : ''; ?>"><?php echo $flaggedCount; ?></div>
@@ -660,12 +748,23 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             These should usually be excluded from absence calculations.
         </div>
         <?php endif; ?>
+        <?php else: ?>
+        <div class="dashboard-grid">
+            <div class="dashboard-card<?php echo $idleCount > 0 ? ' rep-card-warn' : ''; ?>">
+                <h3>Idle Teachers</h3>
+                <div class="number"><?php echo $idleCount; ?></div>
+                <p class="muted-text">0 sessions and 0 take-overs this period</p>
+            </div>
+        </div>
+        <?php endif; ?>
 
         <div class="content-card" id="filters">
             <h2>Filters</h2>
             <p class="muted-text">Applies to every section on this page — set a date range to look back over previous months.</p>
 
             <form method="get" class="filter-form">
+                <input type="hidden" name="view" value="<?php echo e($view); ?>">
+                <input type="hidden" name="group" value="<?php echo e($stuGroup); ?>">
                 <input type="hidden" name="tview" value="<?php echo e($teacherView); ?>">
                 <input type="hidden" name="metric" value="<?php echo e($metric); ?>">
                 <div>
@@ -729,6 +828,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </form>
         </div>
 
+        <?php if ($view === 'teachers'): ?>
         <div class="content-card" id="by-teacher">
             <div class="page-title-row">
                 <div>
@@ -938,6 +1038,44 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
         </div>
 
+        <?php endif; ?>
+
+        <?php if ($view === 'students'): ?>
+        <div class="content-card" id="by-group">
+            <div class="page-title-row">
+                <div>
+                    <h2>By Group</h2>
+                    <p class="muted-text">New enrolments (joined <?php echo e(date('j M', strtotime($startDate))); ?> – <?php echo e(date('j M Y', strtotime($endDate))); ?>), then everyone else as kids or adults. Click a group to see only its marks.</p>
+                </div>
+                <?php echo report_toolbar('groups', false); ?>
+            </div>
+            <div class="table-scroll">
+                <table>
+                    <thead>
+                    <tr><th>Group</th><th>Students</th><th>Marks</th><th>Present</th><th>Late</th><th>Absent</th><th>MC</th><th>Attendance rate</th></tr>
+                    </thead>
+                    <tbody>
+                    <?php $gq = $_GET; unset($gq['page'], $gq['export'], $gq['print'], $gq['dataset']); ?>
+                    <?php foreach ($groupRows as $g): ?>
+                        <tr <?php echo $stuGroup === $g['key'] ? 'style="background:var(--page-bg);font-weight:600;"' : ''; ?>>
+                            <td data-label="Group"><?php if ($isPrint): ?><?php echo e($g['group']); ?><?php else: ?><a href="?<?php echo e(http_build_query(array_merge($gq, ['group' => $stuGroup === $g['key'] ? '' : $g['key']]))); ?>#by-group"><?php echo e($g['group']); ?></a><?php endif; ?></td>
+                            <td data-label="Students"><?php echo $g['students']; ?></td>
+                            <td data-label="Marks"><?php echo $g['marks']; ?></td>
+                            <td data-label="Present"><?php echo $g['present']; ?></td>
+                            <td data-label="Late"><?php echo $g['late']; ?></td>
+                            <td data-label="Absent"><?php echo $g['absent']; ?></td>
+                            <td data-label="MC"><?php echo $g['mc']; ?></td>
+                            <td data-label="Attendance rate"><?php echo $g['rate'] === null ? '—' : e(number_format($g['rate'], 1)) . '%'; ?></td>
+                        </tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <?php if ($stuGroup !== ''): ?>
+                <p class="muted-text no-print" style="margin-top:8px;">Showing <?php echo e($groupLabels[$stuGroup]); ?> only. <a href="?<?php echo e(http_build_query(array_merge($gq, ['group' => '']))); ?>#by-group">Show all students</a></p>
+            <?php endif; ?>
+        </div>
+
         <div class="content-card">
             <div class="page-title-row">
                 <div>
@@ -964,7 +1102,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 // Carry every other filter across, so searching a name keeps the
                 // date range and the rest of the page exactly as they were.
                 foreach (['start_date' => $startDate, 'end_date' => $endDate, 'status' => $status,
-                          'branch_id' => $branchId, 'teacher_id' => $teacherId,
+                          'branch_id' => $branchId, 'teacher_id' => $teacherId, 'group' => $stuGroup,
                           'tview' => $teacherView, 'metric' => $metric] as $hk => $hv):
                     if ($hv === '' || $hv === null) continue; ?>
                     <input type="hidden" name="<?php echo e($hk); ?>" value="<?php echo e($hv); ?>">
@@ -991,6 +1129,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tr>
                         <th>Date</th>
                         <th>Student</th>
+                        <th>Group</th>
                         <th>Class</th>
                         <th>Branch</th>
                         <th>Session</th>
@@ -1004,18 +1143,19 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($records)): ?>
                         <tr>
-                            <td data-label="" colspan="10">No attendance records found.</td>
+                            <td data-label="" colspan="11">No attendance records found.</td>
                         </tr>
                     <?php endif; ?>
 
                     <?php foreach ($pagedRecords as $record): ?>
                         <?php $outside = (int)$record['enrolled_on_date'] === 0; ?>
                         <tr <?php echo $outside ? 'style="background:#fffbeb;"' : ''; ?>>
-                            <td data-label="Date"><?php echo e($record['attendance_date']); ?></td>
+                            <td data-label="Date" style="white-space:nowrap;"><?php echo e(date('j M Y', strtotime($record['attendance_date']))); ?></td>
                             <td data-label="Student">
                                 <?php echo e($record['student_name']); ?><br>
                                 <small><?php echo e($record['student_code']); ?></small>
                             </td>
+                            <td data-label="Group"><?php echo e($record['student_group']); ?></td>
                             <td data-label="Class">
                                 <?php echo e($record['class_name']); ?><br>
                                 <small><?php echo e($record['class_code']); ?></small>
@@ -1142,6 +1282,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php endif; ?>
             </details>
         </div>
+        <?php endif; ?>
     </div>
 
     <script>
