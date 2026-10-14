@@ -327,6 +327,14 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             <a href="<?php echo BASE_URL; ?>/modules/account/upload-avatar.php" class="btn-link">
                                 <?php echo $avatarFile ? 'Change Photo' : 'Upload Photo'; ?>
                             </a>
+                            <?php if ($avatarFile): ?>
+                                <form method="post" action="<?php echo BASE_URL; ?>/modules/account/upload-avatar.php" style="display:inline;margin:0 0 0 8px;"
+                                      onsubmit="return confirm('Remove your profile picture? Your initials will show instead.');">
+                                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                                    <input type="hidden" name="action" value="remove">
+                                    <button type="submit" class="btn-link" style="background:none;border:0;padding:0;cursor:pointer;font:inherit;color:var(--danger);">Remove Photo</button>
+                                </form>
+                            <?php endif; ?>
                         <?php endif; ?>
                     </div>
                 </div>
