@@ -328,6 +328,21 @@ h3, h4, h5, h6 {
     text-decoration: underline;
 }
 
+/* The signed-in name, top right: a quiet link to My Profile. */
+.user-info a.user-info-me {
+    color: var(--text-muted);
+    font-weight: 600;
+    border-radius: 6px;
+    padding: 4px 8px;
+    margin: -4px -8px;
+}
+.user-info a.user-info-me:hover,
+.user-info a.user-info-me:focus-visible {
+    color: var(--primary);
+    background: rgba(0, 0, 0, 0.04);
+    text-decoration: none;
+}
+
 .page-content {
     padding: 28px;
 }

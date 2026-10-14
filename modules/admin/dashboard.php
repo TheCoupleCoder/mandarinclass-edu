@@ -184,7 +184,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 <main class="main-content">
     <div class="topbar">
         <h1><?php echo e($greeting . ($firstName !== '' ? ', ' . $firstName : '')); ?></h1>
-        <div class="user-info">Welcome, <?php echo e($_SESSION['full_name'] ?? ''); ?></div>
+        <div class="user-info"><a class="user-info-me" href="<?php echo BASE_URL; ?>/modules/account/profile.php" title="My profile">Welcome, <?php echo e($_SESSION['full_name'] ?? ''); ?></a></div>
     </div>
 
     <div class="page-content rd-stack">

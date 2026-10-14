@@ -21,7 +21,7 @@ $reports = [
 <main class="main-content">
     <div class="topbar">
         <h1>Reports</h1>
-        <div class="user-info"><?php echo e($_SESSION['full_name'] ?? ''); ?></div>
+        <div class="user-info"><a class="user-info-me" href="<?php echo BASE_URL; ?>/modules/account/profile.php" title="My profile"><?php echo e($_SESSION['full_name'] ?? ''); ?></a></div>
     </div>
     <div class="page-content rd-stack">
         <div class="rd-muted">Pick a report. Every report has its own filters and downloads.</div>
