@@ -342,4 +342,16 @@ a.rd-sched-item:focus-visible { outline: 2px solid var(--primary); outline-offse
     .txn-chart-svg { width: 100% !important; height: auto !important; }
     .stu-trend { height: 110px !important; }
     .stu-trend-bar { background: #8a4a1f !important; }
+
+    /* Grouped timesheet (Teacher Attendance Report): a band per teacher, a
+       subtotal under each, a grand total at the end. */
+    .rd-table tr.rph-group td {
+        background: #f4ebe0 !important; color: #1d110b !important; font-weight: 700;
+        border-top: 1px solid #d8c4ab !important; padding-top: 5pt !important;
+    }
+    .rd-table tr.rph-group { break-after: avoid; }
+    .rd-table tr.rph-subtotal td {
+        background: #fff !important; font-weight: 700; border-top: 1px solid #d8c4ab !important;
+        border-bottom: 1.5px solid #8a4a1f !important;
+    }
 }

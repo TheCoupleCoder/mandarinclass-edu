@@ -4,6 +4,10 @@
  * teacher for a month, from each teacher's own check-in / check-out, with late
  * starts, missing check-outs and times edited after the day. Every class is
  * listed underneath (paginated). Download as CSV (teachers/hours-export.php).
+ *
+ * Print / PDF (?print=1) is a table document: the per-teacher table with its
+ * totals, then a timesheet with every class grouped by teacher (oldest first)
+ * and a subtotal row per teacher. The on-screen tiles are left off the paper.
  */
 $pageTitle = 'Teacher Attendance Report';
 require_once __DIR__ . '/../../../includes/header.php';
@@ -58,6 +62,7 @@ foreach ($allTeachers as $t) {
         $row['edited'] += !empty($r['clock']['edited_late']) ? 1 : 0;
         $row['covered'] += $r['status'] === 'covered' ? 1 : 0;
         $r['teacher'] = $t['full_name'];
+        $r['teacher_code'] = $t['employee_code'];
         $allRows[] = $r;
     }
     foreach ($tot as $k => $v) {
@@ -75,6 +80,16 @@ $page = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
 // The PDF (?print=1) takes every class taught, not just the page on screen.
 $isPrint = ($_GET['print'] ?? '') === '1';
 $pageRows = $isPrint ? $allRows : array_slice($allRows, ($page - 1) * $perPage, $perPage);
+
+// PDF timesheet: every class grouped by teacher (A–Z), oldest date first.
+$timesheet = [];
+if ($isPrint) {
+    $sorted = $allRows;
+    usort($sorted, fn($a, $b) => strcasecmp($a['teacher'], $b['teacher']) ?: strcmp($a['date'] . $a['start_time'], $b['date'] . $b['start_time']));
+    foreach ($sorted as $r) {
+        $timesheet[$r['teacher']][] = $r;
+    }
+}
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -112,7 +127,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="rd-row"><button type="submit" class="rd-btn rd-btn-dark">Filter</button><a class="rd-link" href="?">Reset</a></div>
         </form>
 
-        <div class="rd-tiles">
+        <div class="rd-tiles no-print">
             <div class="rd-tile"><div class="rd-muted">Hours taught</div><div class="rd-tile-v"><?php echo e(fmt_hours($tot['mins'])); ?></div></div>
             <div class="rd-tile"><div class="rd-muted">Classes taught</div><div class="rd-tile-v"><?php echo (int)$tot['classes']; ?></div></div>
             <div class="rd-tile"><div class="rd-muted">Late starts</div><div class="rd-tile-v"><?php echo (int)$tot['late']; ?></div><div class="rd-muted rd-small">Checked in over 10 min late</div></div>
@@ -137,6 +152,38 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="rd-muted rd-small" style="margin-top:8px;">Pay amounts aren't shown — waiting on how teachers are paid (per hour or per class).</div>
         </section>
 
+        <?php if ($isPrint): ?>
+        <section class="rd-card">
+            <h2 class="rd-h2">Timesheet — every class taught</h2>
+            <table class="rd-table rph-timesheet">
+                <thead><tr><th>Date</th><th>Class</th><th>Where</th><th>Scheduled</th><th>Check-in</th><th>Check-out</th><th class="rd-r">Hours</th><th>Status</th></tr></thead>
+                <tbody>
+                <?php if (!$timesheet): ?><tr><td colspan="8" class="rd-muted">No classes in this month.</td></tr><?php endif; ?>
+                <?php foreach ($timesheet as $name => $rows):
+                    $subMins = array_sum(array_column($rows, 'minutes'));
+                    $subTaught = count(array_filter($rows, fn($r) => $r['minutes'] > 0));
+                ?>
+                    <tr class="rph-group"><td colspan="8"><?php echo e($name); ?><?php if ($rows[0]['teacher_code']): ?> <span class="rd-small"><?php echo e($rows[0]['teacher_code']); ?></span><?php endif; ?></td></tr>
+                    <?php foreach ($rows as $r): [$lab] = teacher_hours_status($r['status']); ?>
+                        <tr><td style="white-space:nowrap;"><?php echo e(date('D j M', strtotime($r['date']))); ?></td>
+                            <td><?php echo e($r['class_name']); ?></td>
+                            <td><?php echo e($r['is_online'] ? 'Online' : $r['branch_name']); ?></td>
+                            <td style="white-space:nowrap;"><?php echo e(fmt_time12($r['start_time'])); ?> – <?php echo e(fmt_time12($r['end_time'])); ?></td>
+                            <td><?php echo e($r['check_in'] ? fmt_time12($r['check_in']) : '—'); ?></td>
+                            <td><?php echo e($r['check_out'] ? fmt_time12($r['check_out']) : '—'); ?></td>
+                            <td class="rd-r"><?php echo $r['minutes'] ? e(number_format($r['minutes'] / 60, 1)) : '—'; ?></td>
+                            <td><?php echo e($lab); ?><?php echo !empty($r['clock']['edited_late']) ? ' · edited' : ''; ?></td></tr>
+                    <?php endforeach; ?>
+                    <tr class="rph-subtotal"><td colspan="6">Subtotal — <?php echo e($name); ?> · <?php echo $subTaught === 1 ? '1 class' : $subTaught . ' classes'; ?> taught</td><td class="rd-r"><?php echo e(number_format($subMins / 60, 1)); ?></td><td></td></tr>
+                <?php endforeach; ?>
+                </tbody>
+                <?php if ($timesheet): ?>
+                <tfoot><tr class="rph-subtotal"><td colspan="6">Total — <?php echo (int)$tot['classes']; ?> classes taught</td><td class="rd-r"><?php echo e(number_format($tot['mins'] / 60, 1)); ?></td><td></td></tr></tfoot>
+                <?php endif; ?>
+            </table>
+            <div class="rd-muted rd-small">Hours are from each teacher's own check-in and check-out. "edited" = times changed after the class day.</div>
+        </section>
+        <?php else: ?>
         <section class="rd-card">
             <h2 class="rd-h2">Every class taught</h2>
             <div class="rd-table-wrap" style="margin-top:10px;"><table class="rd-table" style="min-width:820px;">
@@ -152,8 +199,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php endforeach; ?>
                 </tbody>
             </table></div>
-            <?php if (!$isPrint) { require __DIR__ . '/../../../includes/partials/pagination.php'; } ?>
+            <?php require __DIR__ . '/../../../includes/partials/pagination.php'; ?>
         </section>
+        <?php endif; ?>
     </div>
 <?php if ($isPrint): ?><script>window.addEventListener('load', function () { setTimeout(function () { window.print(); }, 350); });</script><?php endif; ?>
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

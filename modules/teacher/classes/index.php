@@ -12,6 +12,10 @@
  *   ?view=all: every class at the teacher's branches, to look at a roster before
  *     picking a class up. Other teachers' online classes are view-only there.
  *
+ *   Each class shows how many students are enrolled, plus students added to a
+ *   single session (class_session_bookings — walk-ins / replacements who aren't
+ *   on the roster) from the start of the date range onward, with their dates.
+ *
  *   In-person classes are view-only for teachers: "Details" shows every field
  *   locked — they are set up by the office (admin Classes page).
  *   Online classes can be created and edited by the teacher who runs them
@@ -30,6 +34,7 @@ require_once __DIR__ . '/../../../config/database.php';
 $pdo = (new Database())->connect();
 ensure_online_class_columns($pdo);
 ensure_class_session_teacher_assignments_table($pdo);
+ensure_class_session_bookings_table($pdo);
 
 $teacherId = teacher_id_for_user($pdo, (int)$_SESSION['user_id']);
 if (!$teacherId) {
@@ -102,6 +107,7 @@ $all = $stmt->fetchAll();
 $ids = array_map(fn($c) => (int)$c['id'], $all);
 $sessions = [];
 $people = [];
+$added = [];
 if ($ids) {
     $ph = implode(',', array_fill(0, count($ids), '?'));
     $sStmt = $pdo->prepare("
@@ -121,6 +127,24 @@ if ($ids) {
     $pStmt->execute($ids);
     foreach ($pStmt->fetchAll() as $p) {
         $people[(int)$p['class_id']][] = $p['full_name'];
+    }
+
+    // Students added to one session who aren't on the class roster, per class.
+    $bSql = "
+        SELECT cs.class_id, b.session_date, cs.start_time, u.full_name
+        FROM class_session_bookings b
+        INNER JOIN class_sessions cs ON cs.id = b.class_session_id
+        INNER JOIN students s ON s.id = b.student_id
+        INNER JOIN users u ON u.id = s.user_id
+        WHERE b.status = 'BOOKED' AND s.status = 'ACTIVE' AND cs.class_id IN ($ph)
+          AND b.session_date >= ?" . ($to !== '' ? ' AND b.session_date <= ?' : '') . "
+          AND NOT EXISTS (SELECT 1 FROM student_classes sc WHERE sc.class_id = cs.class_id AND sc.student_id = b.student_id)
+        ORDER BY b.session_date, cs.start_time, u.full_name
+    ";
+    $bStmt = $pdo->prepare($bSql);
+    $bStmt->execute(array_merge($ids, [$from], $to !== '' ? [$to] : []));
+    foreach ($bStmt->fetchAll() as $b) {
+        $added[(int)$b['class_id']][] = $b;
     }
 }
 
@@ -310,6 +334,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             $active = $c['status'] === 'ACTIVE';
             $sess = $sessions[$cid] ?? [];
             $count = (int)$c['student_count'];
+            $addedRows = $added[$cid] ?? [];
+            $addedCount = count($addedRows);
+            $addedLabel = $addedCount === 1 ? '1 added to a session' : $addedCount . ' added to sessions';
             $cap = (int)$c['capacity'];
             $dates = $myDates[$cid] ?? [];
 
@@ -347,12 +374,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <div class="rd-row" style="margin-top:12px;gap:8px 12px;">
                             <span style="display:inline-block;width:160px;height:8px;border-radius:99px;background:#efe5da;overflow:hidden;" aria-hidden="true"><span style="display:block;height:8px;background:#1f4e8c;width:<?php echo $cap > 0 ? min(100, round($count / $cap * 100)) : 0; ?>%;"></span></span>
                             <span style="font-size:14px;font-weight:600;"><?php echo $count; ?> of <?php echo $cap; ?> seats booked</span>
+                            <?php if ($addedCount): ?><span class="rd-tag rd-tag-info"><?php echo e($addedLabel); ?></span><?php endif; ?>
                             <?php if ($mine): ?>
                                 <?php if ($c['meeting_link']): ?><a href="<?php echo e($c['meeting_link']); ?>" target="_blank" rel="noopener" class="rd-small">Meeting link ↗</a><?php else: ?><span class="rd-tag rd-tag-warn">No meeting link yet</span><?php endif; ?>
                             <?php endif; ?>
                         </div>
                     <?php else: ?>
-                        <div class="rd-muted rd-small" style="margin-top:12px;"><?php echo e(n_students($count)); ?> enrolled.</div>
+                        <div class="rd-row" style="margin-top:12px;gap:8px;">
+                            <span style="font-size:14px;font-weight:600;"><?php echo e(n_students($count)); ?> enrolled</span>
+                            <?php if ($addedCount): ?><span class="rd-tag rd-tag-info"><?php echo e($addedLabel); ?></span><?php endif; ?>
+                        </div>
                     <?php endif; ?>
                 </div>
                 <div class="rd-acts">
@@ -363,7 +394,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <a class="rd-btn rd-btn-primary" href="<?php echo e($attendanceUrl((int)$attendDate['class_session_id'], $attendDate['session_date'])); ?>">Take attendance · <?php echo e(date('j M', strtotime($attendDate['session_date']))); ?></a>
                         <?php endif; ?>
                     <?php endif; ?>
-                    <button type="button" class="rd-btn rd-btn-ghost js-toggle" data-target="ppl<?php echo $cid; ?>" aria-expanded="false">Students (<?php echo $count; ?>)</button>
+                    <button type="button" class="rd-btn rd-btn-ghost js-toggle" data-target="ppl<?php echo $cid; ?>" aria-expanded="false">Students (<?php echo $count; ?><?php echo $addedCount ? ' + ' . $addedCount . ' added' : ''; ?>)</button>
                     <?php if ($mine): ?>
                         <?php if (can('edit', 'module_classes')): ?><a class="rd-btn rd-btn-ghost" href="online-form.php?id=<?php echo $cid; ?>">Edit</a><?php endif; ?>
                         <form method="post" action="<?php echo BASE_URL; ?>/modules/teacher/availability/cancel.php" style="margin:0;"
@@ -379,10 +410,23 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
             </div>
 
-            <div id="ppl<?php echo $cid; ?>" hidden style="margin-top:14px;border-top:1px solid var(--border-light);padding-top:10px;"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:6px 18px;">
-                <?php foreach ($people[$cid] ?? [] as $n): ?><div style="font-size:14px;padding:4px 0;"><?php echo e($n); ?></div><?php endforeach; ?>
-                <?php if (empty($people[$cid])): ?><div class="rd-muted">No students yet.</div><?php endif; ?>
-            </div></div>
+            <div id="ppl<?php echo $cid; ?>" hidden style="margin-top:14px;border-top:1px solid var(--border-light);padding-top:10px;">
+                <div class="rd-small" style="font-weight:600;">Enrolled (<?php echo $count; ?>)</div>
+                <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr));gap:6px 18px;">
+                    <?php foreach ($people[$cid] ?? [] as $n): ?><div style="font-size:14px;padding:4px 0;"><?php echo e($n); ?></div><?php endforeach; ?>
+                    <?php if (empty($people[$cid])): ?><div class="rd-muted">No students enrolled yet.</div><?php endif; ?>
+                </div>
+                <?php if ($addedRows): ?>
+                    <div class="rd-small" style="font-weight:600;margin-top:12px;">Added to a session (<?php echo $addedCount; ?>)</div>
+                    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr));gap:6px 18px;">
+                        <?php foreach ($addedRows as $a): ?>
+                            <div style="font-size:14px;padding:4px 0;"><?php echo e($a['full_name']); ?>
+                                <span class="rd-tag rd-tag-neutral" style="font-size:12px;"><?php echo e(date('D j M', strtotime($a['session_date']))); ?> · <?php echo e(fmt_time12($a['start_time'])); ?></span>
+                            </div>
+                        <?php endforeach; ?>
+                    </div>
+                <?php endif; ?>
+            </div>
 
             <?php if (!$online): ?>
             <div id="det<?php echo $cid; ?>" hidden style="margin-top:14px;border-top:1px solid var(--border-light);padding-top:14px;">

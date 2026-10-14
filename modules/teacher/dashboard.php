@@ -9,7 +9,9 @@
  *                  "Can't make it" (release-teacher.php).
  *   Open classes — occurrences at their branches with no teacher yet, filtered by
  *                  week and branch: "I'll teach" (set-teacher.php) for one date or
- *                  "Every <day>" for all shown weeks.
+ *                  "Every <day>" for all shown weeks. Signing up for a class
+ *                  today reloads the page so it moves straight under Today,
+ *                  ready to check in.
  *
  * A teacher is down to teach an occurrence once it is claimed/assigned in
  * class_session_teacher_assignments — the same rule as before; the class's
@@ -346,9 +348,17 @@ require_once __DIR__ . '/../../includes/sidebar.php';
     var SET = '<?php echo BASE_URL; ?>/modules/admin/attendance/set-teacher.php';
     var REL = '<?php echo BASE_URL; ?>/modules/admin/attendance/release-teacher.php';
     var CLOCK = '<?php echo BASE_URL; ?>/modules/teacher/clock.php';
+    var TODAY = '<?php echo e($today); ?>';
 
     function claim(s, d) { return rdPost(SET, { class_session_id: s, date: d, teacher_id: TID }); }
     function release(s, d) { return rdPost(REL, { class_session_id: s, date: d }); }
+    // Reload onto the Today card (where the new class now sits with Check in), with msg as a toast.
+    function toToday(msg) {
+        var u = new URL(window.location.href);
+        u.searchParams.set('rd_msg', msg);
+        u.hash = 'todayT';
+        window.location.href = u.href;
+    }
 
     // Week / branch filters for Open classes.
     var week = '0', branch = '';
@@ -407,6 +417,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             btn.disabled = true;
             claim(s, d).then(function (r) {
                 if (!r.ok) { btn.disabled = false; rdToast(r.error || 'Could not sign up.'); return; }
+                // A class today belongs under Today with its Check in button.
+                if (d === TODAY) { toToday('You’re teaching ' + btn.getAttribute('data-label') + '. It’s under Today — check in when you start.'); return; }
                 markTaken(row, '✓ You’re teaching');
                 rdToast('You’re teaching ' + btn.getAttribute('data-label') + '.', function () {
                     release(s, d).then(function (u) { if (u.ok) { restore(row, actsHtml); } else { rdToast(u.error || 'Could not undo.'); } });
@@ -425,7 +437,12 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 });
             }, Promise.resolve()).then(function () {
                 if (!done.length) { btn.disabled = false; rdToast('Those dates were already taken.'); return; }
-                rdToast('You’re teaching every ' + day + ' — ' + done.length + ' date' + (done.length > 1 ? 's' : '') + ' added.', function () {
+                var msg = 'You’re teaching every ' + day + ' — ' + done.length + ' date' + (done.length > 1 ? 's' : '') + ' added.';
+                if (done.some(function (r) { return r.getAttribute('data-date') === TODAY; })) {
+                    toToday(msg + ' Today’s class is under Today — check in when you start.');
+                    return;
+                }
+                rdToast(msg, function () {
                     done.forEach(function (r) {
                         release(s, r.getAttribute('data-date')).then(function () { restore(r, htmls[rows.indexOf(r)]); });
                     });
