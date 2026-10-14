@@ -2,7 +2,7 @@
 /**
  * Classes (admin, portal redesign) — master / detail.
  *
- * Left: the class list (search, type pills, status, 15 per page). Each card
+ * Left: the class list (search, branch, type pills, status, 15 per page). Each card
  * carries every column the old table had: name + code, where, every-week
  * times, usual teacher, students (or seats booked), period and status.
  * Right: the selected class — header, then two tabs:
@@ -39,6 +39,13 @@ if (!in_array($status, ['ACTIVE', 'INACTIVE', 'ALL'], true)) {
 }
 $tab = ($_GET['tab'] ?? '') === 'details' ? 'details' : 'students';
 
+// Branch filter (same as Students). Branch admins are already scoped to theirs.
+$branchOptions = is_branch_scoped() ? [] : selectable_branches($pdo);
+$branchFilter = (int)($_GET['branch'] ?? 0);
+if (!in_array($branchFilter, array_map('intval', array_column($branchOptions, 'id')), true)) {
+    $branchFilter = 0;
+}
+
 $sessionsSql = "(SELECT GROUP_CONCAT(CONCAT(LEFT(cs.day_of_week, 3), ' ', TIME_FORMAT(cs.start_time, '%l:%i %p'), '–', TIME_FORMAT(cs.end_time, '%l:%i %p'))
                    ORDER BY FIELD(cs.day_of_week,'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'), cs.start_time SEPARATOR ', ')
               FROM class_sessions cs WHERE cs.class_id = c.id AND cs.status = 'ACTIVE')";
@@ -64,6 +71,10 @@ if ($type === 'online') {
     $sql .= " AND COALESCE(c.is_online, 0) = 1 ";
 } elseif ($type === 'inperson') {
     $sql .= " AND COALESCE(c.is_online, 0) = 0 ";
+}
+if ($branchFilter > 0) {
+    $sql .= " AND c.branch_id = :br_filter ";
+    $params['br_filter'] = $branchFilter;
 }
 if ($status !== 'ALL') {
     $sql .= " AND c.status = :st ";
@@ -179,13 +190,22 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content rd-stack">
         <?php flash_render(); ?>
         <div class="rd-row rd-between">
-            <div class="rd-muted">In-person and online classes · <?php echo e(is_branch_scoped() ? (current_branch_name() ?? 'Your branch') : 'All branches'); ?> · <?php echo (int)$total; ?> class<?php echo $total === 1 ? '' : 'es'; ?></div>
+            <?php $branchLabel = is_branch_scoped() ? (current_branch_name() ?? 'Your branch') : 'All branches';
+            foreach ($branchOptions as $bo) { if ((int)$bo['id'] === $branchFilter) { $branchLabel = $bo['branch_name']; } } ?>
+            <div class="rd-muted">In-person and online classes · <?php echo e($branchLabel); ?> · <?php echo (int)$total; ?> class<?php echo $total === 1 ? '' : 'es'; ?></div>
             <?php if (can('create', 'module_classes')): ?><a href="create.php" class="rd-btn rd-btn-primary">+ New class</a><?php endif; ?>
         </div>
 
         <form method="get" class="rd-row" style="gap:10px;">
             <label class="rd-sr" for="q">Search classes</label>
             <input id="q" type="search" name="search" class="rd-input" placeholder="Class, code, branch or teacher" value="<?php echo e($search); ?>" style="flex:1 1 240px;max-width:360px;">
+            <?php if (count($branchOptions) > 1): ?>
+                <label class="rd-sr" for="br">Branch</label>
+                <select id="br" name="branch" class="rd-input" style="width:auto;" onchange="this.form.submit()">
+                    <option value="">All branches</option>
+                    <?php foreach ($branchOptions as $bo): ?><option value="<?php echo (int)$bo['id']; ?>" <?php echo $branchFilter === (int)$bo['id'] ? 'selected' : ''; ?>><?php echo e($bo['branch_name']); ?></option><?php endforeach; ?>
+                </select>
+            <?php endif; ?>
             <label class="rd-sr" for="st">Status</label>
             <select id="st" name="status" class="rd-input" style="width:auto;" onchange="this.form.submit()">
                 <option value="ACTIVE" <?php echo $status === 'ACTIVE' ? 'selected' : ''; ?>>Active</option>
@@ -194,7 +214,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </select>
             <input type="hidden" name="type" value="<?php echo e($type); ?>">
             <button type="submit" class="rd-btn rd-btn-dark">Search</button>
-            <?php if ($search !== '' || $type !== '' || $status !== 'ACTIVE'): ?><a class="rd-link" href="index.php">Clear</a><?php endif; ?>
+            <?php if ($search !== '' || $type !== '' || $branchFilter || $status !== 'ACTIVE'): ?><a class="rd-link" href="index.php">Clear</a><?php endif; ?>
         </form>
 
         <div class="rd-pills" role="group" aria-label="Show">
