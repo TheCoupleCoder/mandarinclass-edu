@@ -282,76 +282,130 @@ a.rd-sched-item:focus-visible { outline: 2px solid var(--primary); outline-offse
     .rph-generated { font-size: 7.5pt; color: #6b5a4c; margin: 2pt 0 0; padding-bottom: 8pt; border-bottom: 2px solid #8a4a1f; }
     .rph-meta { display: none !important; }
 
-    /* Sections */
+    /* Sections. A long table may break across pages: "avoid" here pushed
+       every big section onto a fresh page and left page 1 mostly blank. */
     .content-card, .rd-card {
         box-shadow: none !important; border: 0 !important; background: none !important;
-        padding: 0 !important; margin: 0 0 12pt !important; border-radius: 0 !important;
+        padding: 0 !important; margin: 0 0 14pt !important; border-radius: 0 !important;
+        break-inside: auto !important;
     }
     h2, .rd-h2 {
-        font: 700 12pt 'Playfair Display', Georgia, serif !important; color: #1d110b !important;
-        margin: 10pt 0 5pt !important; padding-bottom: 3pt; border-bottom: 1px solid #e6d9c8;
+        font: 700 12.5pt 'Playfair Display', Georgia, serif !important; color: #4a2410 !important;
+        margin: 12pt 0 6pt !important; padding: 0 0 0 7pt !important;
+        border: 0 !important; border-left: 3.5pt solid #b36633 !important;
         break-after: avoid;
     }
     .page-title-row { display: block !important; margin: 0 !important; }
     .muted-text, .rd-muted { color: #6b5a4c !important; font-size: 8pt !important; }
     a { color: inherit !important; text-decoration: none !important; }
 
-    /* KPI tiles */
-    .dashboard-grid {
-        display: grid !important; grid-template-columns: repeat(4, 1fr) !important;
-        gap: 6pt !important; margin: 0 0 10pt !important; break-inside: avoid;
+    /* Summary figures (KPI cards / tiles) print as one table-like strip:
+       a brown label band on top of each cell, the figure underneath. */
+    .dashboard-grid, .rd-tiles, .dep-aging {
+        display: grid !important; grid-template-columns: repeat(auto-fit, minmax(62mm, 1fr)) !important;
+        gap: 0 !important; margin: 0 0 12pt !important; break-inside: avoid;
+        border: 1px solid #c9ad8c !important; border-radius: 4pt; overflow: hidden;
     }
-    .dashboard-card {
-        border: 1px solid #e6d9c8 !important; border-left: 3px solid #8a4a1f !important;
-        border-radius: 4pt !important; background: #fff !important; box-shadow: none !important;
-        padding: 6pt 8pt !important; break-inside: avoid;
+    .dashboard-card, .rd-tile, .dep-aging-band {
+        border: 0 !important; border-right: 1px solid #c9ad8c !important; border-bottom: 1px solid #c9ad8c !important;
+        border-radius: 0 !important; background: #fff !important; box-shadow: none !important;
+        padding: 0 0 6pt !important; margin: 0 !important; break-inside: avoid; min-height: 0 !important;
+        color: #1d110b !important;
     }
     .dashboard-card::after { display: none !important; }
-    .dashboard-card h3 { font: 700 6.8pt 'Inter', Arial, sans-serif !important; letter-spacing: .08em; text-transform: uppercase; color: #8a4a1f !important; margin: 0 0 2pt !important; }
-    .dashboard-card .number { font: 700 14pt 'Inter', Arial, sans-serif !important; color: #1d110b !important; }
-    .dashboard-card p { margin: 1pt 0 0 !important; }
+    .dashboard-card h3, .rd-tile > .rd-muted:first-child, .dep-aging-label {
+        display: block; margin: 0 0 4pt !important; padding: 4pt 8pt !important;
+        background: #4a2410 !important; color: #fff !important;
+        font: 700 6.8pt 'Inter', Arial, sans-serif !important; letter-spacing: .08em; text-transform: uppercase;
+    }
+    .dashboard-card h3 a { color: #fff !important; }
+    .dashboard-card .number, .rd-tile-v, .dep-aging-amount {
+        display: block; padding: 0 8pt; font: 700 14pt 'Inter', Arial, sans-serif !important; color: #1d110b !important;
+    }
+    .dashboard-card p, .rd-tile > .rd-muted:not(:first-child), .dep-aging-count { margin: 1pt 0 0 !important; padding: 0 8pt; font-size: 7.5pt !important; color: #6b5a4c !important; }
+    .dep-aging-bar { margin: 3pt 8pt 0 !important; height: 4pt !important; background: #efe4d6 !important; }
+    .dep-aging-bar > span { background: #b36633 !important; }
 
     /* Notices print as a quiet boxed note, not a coloured banner */
     .alert-warning, .alert-success, .alert-error, .rd-notice {
         background: #fbf6ef !important; border: 1px solid #e6d9c8 !important; border-left: 3px solid #b45309 !important;
         color: #2a1c13 !important; padding: 5pt 8pt !important; margin: 0 0 10pt !important; font-size: 8pt !important;
+        border-radius: 3pt !important;
     }
 
-    /* Tables */
-    .table-scroll, .rd-table-wrap { overflow: visible !important; }
-    table, .rd-table { width: 100% !important; min-width: 0 !important; border-collapse: collapse !important; font-size: 8pt !important; margin: 0 0 6pt !important; }
-    thead { display: table-header-group; }
-    tfoot { display: table-footer-group; }
-    tr { break-inside: avoid; }
-    th, .rd-table th {
-        background: #f4ebe0 !important; color: #8a4a1f !important;
+    /* Tables. Undo the phone layout (each row stacked as a labelled card),
+       which also matched on paper and printed one record per block. */
+    .table-scroll, .rd-table-wrap { overflow: visible !important; border: 0 !important; }
+    table, .rd-table {
+        display: table !important; width: 100% !important; min-width: 0 !important;
+        border-collapse: separate !important; border-spacing: 0 !important;
+        border: 0 !important; border-radius: 0; overflow: visible;
+        font-size: 8pt !important; margin: 0 0 8pt !important; background: #fff !important;
+        table-layout: auto !important;
+    }
+    thead { display: table-header-group !important; }
+    tbody { display: table-row-group !important; }
+    tfoot { display: table-footer-group !important; }
+    tr, table tbody tr {
+        display: table-row !important; break-inside: avoid;
+        border: 0 !important; border-radius: 0 !important; box-shadow: none !important; margin: 0 !important;
+    }
+    th, td, table td { display: table-cell !important; }
+    table td::before { content: none !important; display: none !important; }
+    table td > br { display: inline !important; }
+    table td small { display: block !important; }
+
+    th, table th, .rd-table th, th.dep-sortable {
+        background: #4a2410 !important; color: #fff !important;
         font: 700 6.8pt 'Inter', Arial, sans-serif !important; letter-spacing: .06em; text-transform: uppercase;
-        text-align: left; padding: 4pt 5pt !important; border-bottom: 1px solid #d8c4ab !important;
+        text-align: left; padding: 5pt 6pt !important; border: 0 !important; border-right: 1px solid #6b3a1c !important;
+        white-space: nowrap; vertical-align: bottom;
     }
-    td, .rd-table td { padding: 3.5pt 5pt !important; border-bottom: 1px solid #efe4d6 !important; vertical-align: top; color: #2a1c13 !important; background: none; }
-    tbody tr:nth-child(even) td { background: #fbf7f2 !important; }
-    tr[style*="background"] td { background: #fff7e6 !important; }
+    th:last-child { border-right: 0 !important; }
+    th a, th.dep-sortable a, th.dep-sortable.is-sorted { color: #fff !important; background: none !important; }
+    th.rd-r, th.tm-num { text-align: right; }
+    td, table td, .rd-table td {
+        overflow-wrap: normal !important; word-break: normal !important;
+        padding: 4pt 6pt !important; border: 0 !important; border-bottom: 1px solid #eadccb !important;
+        vertical-align: top; color: #2a1c13 !important; background: #fff;
+        font-size: 8pt !important; line-height: 1.35 !important;
+    }
+    tbody tr:nth-child(even) td { background: #faf3ea !important; }
+    table td:first-child { border-left: 1px solid #e3d3bf !important; }
+    table td:last-child { border-right: 1px solid #e3d3bf !important; }
+    tbody tr:last-child td { border-bottom: 1px solid #c9ad8c !important; }
+    tr[style*="background"] td { background: #fff4dc !important; }
+    tfoot td, .rd-table tfoot td, td.tm-total {
+        background: #f1e2cf !important; color: #1d110b !important; font-weight: 700 !important;
+        border-top: 1.5px solid #8a4a1f !important; border-bottom: 0 !important;
+    }
     td small, .rd-small { color: #6b5a4c !important; font-size: 7pt !important; }
-    .badge, .pill, .rd-tag {
-        background: none !important; border: 1px solid #d8c4ab !important; color: #2a1c13 !important;
-        padding: 0 4pt !important; border-radius: 3pt !important; font-size: 7pt !important;
-    }
+    .tm-sticky { position: static !important; }
 
-    /* Charts scale to the page */
-    .txn-chart-scroll { overflow: visible !important; }
-    .txn-chart-svg { width: 100% !important; height: auto !important; }
-    .stu-trend { height: 110px !important; }
-    .stu-trend-bar { background: #8a4a1f !important; }
+    /* Status chips keep a hint of colour so good / bad reads at a glance. */
+    .badge, .pill, .rd-tag {
+        display: inline-block; background: #f4ebe0 !important; border: 1px solid #d8c4ab !important; color: #4a2410 !important;
+        padding: 0 5pt !important; border-radius: 8pt !important; font-size: 6.8pt !important; font-weight: 700;
+    }
+    .pill-success, .badge-success, .rd-tag-ok { background: #e3f1e6 !important; border-color: #a9d3b2 !important; color: #1f6b35 !important; }
+    .pill-danger, .badge-danger, .rd-tag-bad { background: #fbe4e1 !important; border-color: #eab3ab !important; color: #9b2c1f !important; }
+    .pill-warning, .badge-warning, .rd-tag-warn { background: #fdf0d8 !important; border-color: #ecc98a !important; color: #8a5a06 !important; }
+
+    /* Charts scale to the page, at a sensible height */
+    .txn-chart-scroll { overflow: visible !important; break-inside: avoid; }
+    .txn-chart-svg { width: 100% !important; height: auto !important; max-height: 62mm; }
+    .stu-trend { height: 110px !important; break-inside: avoid; }
+    .stu-trend-bar { background: #b36633 !important; }
 
     /* Grouped timesheet (Teacher Attendance Report): a band per teacher, a
        subtotal under each, a grand total at the end. */
     .rd-table tr.rph-group td {
-        background: #f4ebe0 !important; color: #1d110b !important; font-weight: 700;
-        border-top: 1px solid #d8c4ab !important; padding-top: 5pt !important;
+        background: #f1e2cf !important; color: #4a2410 !important; font-weight: 700;
+        border-top: 1px solid #c9ad8c !important; padding-top: 5pt !important;
     }
     .rd-table tr.rph-group { break-after: avoid; }
     .rd-table tr.rph-subtotal td {
-        background: #fff !important; font-weight: 700; border-top: 1px solid #d8c4ab !important;
+        background: #fff !important; font-weight: 700; border-top: 1px solid #c9ad8c !important;
         border-bottom: 1.5px solid #8a4a1f !important;
     }
 }

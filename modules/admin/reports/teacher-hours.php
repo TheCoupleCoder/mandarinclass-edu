@@ -127,7 +127,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <div class="rd-row"><button type="submit" class="rd-btn rd-btn-dark">Filter</button><a class="rd-link" href="?">Reset</a></div>
         </form>
 
-        <div class="rd-tiles no-print">
+        <div class="rd-tiles">
             <div class="rd-tile"><div class="rd-muted">Hours taught</div><div class="rd-tile-v"><?php echo e(fmt_hours($tot['mins'])); ?></div></div>
             <div class="rd-tile"><div class="rd-muted">Classes taught</div><div class="rd-tile-v"><?php echo (int)$tot['classes']; ?></div></div>
             <div class="rd-tile"><div class="rd-muted">Late starts</div><div class="rd-tile-v"><?php echo (int)$tot['late']; ?></div><div class="rd-muted rd-small">Checked in over 10 min late</div></div>
