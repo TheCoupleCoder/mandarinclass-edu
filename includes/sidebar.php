@@ -67,7 +67,18 @@ if (is_admin_role($currentRole)) {
         $main[] = '<li><a href="' . BASE_URL . '/modules/admin/classes/index.php" class="' . $clsActive . '">Classes</a></li>';
     }
     if (can('view', 'module_attendance')) $main[] = nav_li('Attendance', '/modules/admin/attendance/index.php', '/modules/admin/attendance/');
-    if (can('view', 'module_teachers'))   $main[] = nav_li('Teachers', '/modules/admin/teachers/index.php', '/modules/admin/teachers/');
+    if (can('view', 'module_teachers')) {
+        // Badge = public teacher applications awaiting review; ADMIN / SUPER_ADMIN only.
+        $navBadgeApps = 0;
+        if (isset($navPdo) && in_array($currentRole, [ROLE_SUPER_ADMIN, ROLE_ADMIN], true)) {
+            try {
+                $navBadgeApps = (int)$navPdo->query("SELECT COUNT(*) FROM teacher_applications WHERE status = 'NEW'")->fetchColumn();
+            } catch (Throwable $e) {
+                // Table not created yet on this install.
+            }
+        }
+        $main[] = nav_li('Teachers' . $navBadge($navBadgeApps), '/modules/admin/teachers/index.php', '/modules/admin/teachers/');
+    }
     if (can('view', 'module_billing')) {
         $payActive = nav_active('/modules/admin/billing/') ?: nav_active('/modules/admin/packages/credit');
         $main[] = '<li><a href="' . BASE_URL . '/modules/admin/billing/index.php" class="rd-nav ' . $payActive . '">Payments' . $navBadge($navBadgeProof) . '</a></li>';

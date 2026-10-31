@@ -3,6 +3,7 @@ $pageTitle = 'Our Teachers';
 
 require_once __DIR__ . '/../../includes/public-header.php';
 require_once __DIR__ . '/../../config/database.php';
+require_once __DIR__ . '/../../includes/teacher-applications.php';
 
 $db  = new Database();
 $pdo = $db->connect();
@@ -336,6 +337,9 @@ function truncate(string $text, int $max = 110): string {
         <a class="pub-btn pub-btn-wa" href="https://wa.me/60166228057" target="_blank" rel="noopener">WhatsApp +60 16-622 8057</a>
         <a class="pub-btn pub-btn-primary" href="mailto:info@mandarinclass.my">Email Us</a>
     </div>
+    <?php if (teacher_applications_enabled()): ?>
+        <p style="margin-top:18px;">Are you a Mandarin teacher? <a href="<?php echo BASE_URL; ?>/modules/public/teach-with-us.php">Teach with us →</a></p>
+    <?php endif; ?>
 </section>
 
 <?php require_once __DIR__ . '/../../includes/public-footer.php'; ?>

@@ -19,6 +19,15 @@ require_once __DIR__ . '/../../../config/database.php';
 $pdo = (new Database())->connect();
 ensure_teacher_clock_table($pdo);
 
+// Public applications waiting for a decision — ADMIN / SUPER_ADMIN only.
+require_once __DIR__ . '/../../../includes/teacher-applications.php';
+$canReviewApplications = teacher_application_can_review();
+$pendingApplications = 0;
+if ($canReviewApplications) {
+    ensure_teacher_applications_schema($pdo);
+    $pendingApplications = teacher_application_queue_count($pdo);
+}
+
 $current = date('Y-m', app_now());
 $month = $_GET['month'] ?? $current;
 if (!preg_match('/^\d{4}-\d{2}$/', $month) || $month > $current) {
@@ -99,6 +108,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <a class="rd-step" href="<?php echo e($qs(['month' => $nextM])); ?>" aria-label="Next month" <?php echo $month >= $current ? 'aria-disabled="true"' : ''; ?>><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></a>
             </div>
             <div class="rd-row">
+                <?php if ($canReviewApplications): ?><a class="rd-btn rd-btn-ghost" href="applications.php">Applications<?php echo $pendingApplications > 0 ? ' <span class="rd-badge">' . $pendingApplications . '</span>' : ''; ?></a><?php endif; ?>
                 <a class="rd-btn rd-btn-ghost" href="hours-export.php?month=<?php echo e($month); ?>">Export hours</a>
                 <?php if (can('create', 'module_users')): ?><a class="rd-btn rd-btn-primary" href="<?php echo BASE_URL; ?>/modules/admin/users/create.php?role=TEACHER">+ Add teacher</a><?php endif; ?>
             </div>

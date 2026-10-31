@@ -2772,6 +2772,8 @@ a.csd-enroll-btn:hover { color: #fff; text-decoration: none; }
 .enrol-field input[type="tel"],
 .enrol-field input[type="email"],
 .enrol-field input[type="date"],
+.enrol-field input[type="number"],
+.enrol-field input[type="url"],
 .enrol-field select,
 .enrol-field textarea {
     width: 100%;
