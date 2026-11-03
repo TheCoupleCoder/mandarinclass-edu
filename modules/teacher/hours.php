@@ -91,23 +91,16 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <tbody>
                     <?php foreach ($rows as $r):
                         [$label, $cls] = teacher_hours_status($r['status']);
-                        $canFix = in_array($r['status'], ['missing', 'noclock', 'late', 'ok', 'edited'], true) && $r['date'] <= app_today();
                     ?>
                         <tr class="js-hrow" data-session="<?php echo (int)$r['class_session_id']; ?>" data-date="<?php echo e($r['date']); ?>">
                             <td style="font-weight:600;white-space:nowrap;"><?php echo e(date('D j M', strtotime($r['date']))); ?></td>
                             <td><?php echo e($r['class_name']); ?> <?php echo $r['is_online'] ? '<span class="rd-tag rd-tag-online">Online</span>' : '<span class="rd-tag rd-tag-inperson">' . e($r['branch_name']) . '</span>'; ?></td>
                             <td style="white-space:nowrap;"><?php echo e(fmt_time12($r['start_time'])); ?> – <?php echo e(fmt_time12($r['end_time'])); ?></td>
-                            <td><span class="js-view"><?php echo e($r['check_in'] ? fmt_time12($r['check_in']) : '—'); ?></span>
-                                <input class="rd-input js-in" type="time" hidden style="width:auto;min-height:38px;" aria-label="Check-in time" value="<?php echo e($r['check_in'] ? substr($r['check_in'], 11, 5) : substr($r['start_time'], 0, 5)); ?>"></td>
-                            <td><span class="js-view"><?php echo e($r['check_out'] ? fmt_time12($r['check_out']) : '—'); ?></span>
-                                <input class="rd-input js-out" type="time" hidden style="width:auto;min-height:38px;" aria-label="Check-out time" value="<?php echo e($r['check_out'] ? substr($r['check_out'], 11, 5) : substr($r['end_time'], 0, 5)); ?>"></td>
+                            <td><?php echo e($r['check_in'] ? fmt_time12($r['check_in']) : '—'); ?></td>
+                            <td><?php echo e($r['check_out'] ? fmt_time12($r['check_out']) : '—'); ?></td>
                             <td class="rd-r" style="font-weight:600;"><?php echo $r['minutes'] ? e(number_format($r['minutes'] / 60, 1)) : '—'; ?></td>
                             <td style="white-space:nowrap;">
                                 <span class="<?php echo e($cls); ?>"><?php echo e($label); ?></span>
-                                <?php if ($canFix): ?>
-                                    <button type="button" class="rd-btn rd-btn-ghost rd-btn-sm js-fix" style="margin-left:6px;"><?php echo in_array($r['status'], ['missing', 'noclock'], true) ? 'Fix' : 'Edit'; ?></button>
-                                    <button type="button" class="rd-btn rd-btn-primary rd-btn-sm js-save" hidden>Save</button>
-                                <?php endif; ?>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -115,31 +108,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 </table>
             </div>
             <?php if (!$rows): ?><div class="rd-muted" style="padding:24px;text-align:center;">No classes recorded in <?php echo e(date('F Y', strtotime($start))); ?>.</div><?php endif; ?>
-            <div class="rd-muted rd-small" style="margin-top:14px;">Hours come from your own check-in and check-out, not from when students arrived or left. Times you change after the class day show as "Edited" for the office.</div>
+            <div class="rd-muted rd-small" style="margin-top:14px;">Hours come from your own check-in and check-out, not from when students arrived or left. If a time is wrong or missing, ask the office to correct it.</div>
         </section>
     </div>
-<script>
-(function () {
-    var CLOCK = '<?php echo BASE_URL; ?>/modules/teacher/clock.php';
-    document.addEventListener('click', function (e) {
-        var fx = e.target.closest('.js-fix'), sv = e.target.closest('.js-save');
-        if (fx) {
-            var row = fx.closest('.js-hrow');
-            row.querySelectorAll('.js-view').forEach(function (v) { v.hidden = true; });
-            row.querySelectorAll('.js-in, .js-out').forEach(function (i) { i.hidden = false; });
-            fx.hidden = true; row.querySelector('.js-save').hidden = false;
-        } else if (sv) {
-            var r = sv.closest('.js-hrow');
-            sv.disabled = true;
-            rdPost(CLOCK, { action: 'set', class_session_id: r.getAttribute('data-session'), date: r.getAttribute('data-date'),
-                check_in: r.querySelector('.js-in').value, check_out: r.querySelector('.js-out').value })
-                .then(function (d) {
-                    sv.disabled = false;
-                    if (d.ok) { rdReloadWithMsg(d.message); }
-                    else { rdToast(d.error || 'Not saved.'); }
-                });
-        }
-    });
-})();
-</script>
 <?php require_once __DIR__ . '/../../includes/footer.php'; ?>

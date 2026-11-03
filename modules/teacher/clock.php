@@ -21,8 +21,11 @@
  * check. A branch with no coordinates yet is allowed through but marked
  * UNVERIFIED, so the office can see which clock-ins were not checked.
  *
- * Typed-in times (action=set) are still allowed for corrections; they are
- * marked MANUAL (teacher) or ADMIN (office) and every change is in the history.
+ * TEACHERS RECORD ONCE, THE OFFICE CORRECTS. A teacher can check in once and
+ * check out once per class; they cannot type times (action=set), re-stamp a
+ * time already recorded, or hand a class they have checked in to over to
+ * another teacher. Corrections are admin-only (action=set, marked ADMIN), and
+ * every change is in the history.
  *
  * Teachers act on their own record; an admin may pass teacher_id to correct a
  * teacher's record. A teacher checking in to an occurrence nobody holds yet is
@@ -145,6 +148,26 @@ if ($isTeacher) {
 
 $current = teacher_clock_get($pdo, $classSessionId, $date, $teacherId);
 $meta    = ['action' => $action, 'branch_id' => (int)$session['branch_id']];
+
+/* ---------------------------------- teachers record once, office corrects -- */
+// A teacher's times come only from the location-checked check in / out, once
+// each. Typing times, re-stamping a time already recorded, or wiping recorded
+// times by marking the class "covered" is office-only (admin, action=set).
+if ($isTeacher) {
+    $askOffice = ' If it needs correcting, ask the office.';
+    if ($action === 'set') {
+        clock_fail(403, 'Only the office can change check-in and check-out times.' . $askOffice, ['code' => 'ADMIN_ONLY']);
+    }
+    if ($action === 'in' && $current && $current['check_in']) {
+        clock_fail(409, 'You already checked in at ' . fmt_time12($current['check_in']) . '.' . $askOffice, ['code' => 'ALREADY_IN']);
+    }
+    if ($action === 'out' && $current && $current['check_out']) {
+        clock_fail(409, 'You already checked out at ' . fmt_time12($current['check_out']) . '.' . $askOffice, ['code' => 'ALREADY_OUT']);
+    }
+    if ($action === 'covered' && $current && ($current['check_in'] || $current['check_out'])) {
+        clock_fail(409, 'You have already checked in to this class, so it can\'t be handed to another teacher from here.' . $askOffice, ['code' => 'ALREADY_IN']);
+    }
+}
 
 /* ------------------------------------------------- location check -------- */
 

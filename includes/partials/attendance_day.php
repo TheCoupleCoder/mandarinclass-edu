@@ -161,7 +161,10 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
         <?php else: ?>
             <div class="rd-pills" style="margin-top:14px;" role="group" aria-label="What happened">
                 <button type="button" class="rd-pill js-tmode" data-mode="TAUGHT" aria-pressed="<?php echo $clockState === 'TAUGHT' ? 'true' : 'false'; ?>"><?php echo $isTeacher ? 'I taught this class' : 'Class was taught'; ?></button>
+                <?php // Once a teacher has checked in, handing the class over (which clears their times) is office-only. ?>
+                <?php if (!$isTeacher || !$clock || (!$clock['check_in'] && !$clock['check_out'])): ?>
                 <button type="button" class="rd-pill js-tmode" data-mode="COVERED" aria-pressed="<?php echo $clockState === 'COVERED' ? 'true' : 'false'; ?>">Another teacher covered</button>
+                <?php endif; ?>
                 <button type="button" class="rd-pill js-tmode" data-mode="NOT_HELD" aria-pressed="false">Class not held</button>
             </div>
 
@@ -192,23 +195,39 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
                             <span class="rd-muted rd-small" style="margin-left:8px;">Checks your location at the branch first.</span>
                         </div>
                     <?php endif; ?>
-                    <div class="rd-field">
-                        <label for="tIn">Checked in<?php echo $clock ? $srcTag($clock['check_in_source'] ?? null) : ''; ?></label>
-                        <div class="rd-row" style="gap:6px;"><input id="tIn" class="rd-input" type="time" style="width:auto;" value="<?php echo e($clock && $clock['check_in'] ? substr($clock['check_in'], 11, 5) : ''); ?>"><?php if ($dayDate === $todayDate && !$isTeacher): ?><button type="button" class="rd-btn rd-btn-ghost js-now" data-for="tIn">Now</button><?php endif; ?></div>
-                    </div>
-                    <div class="rd-field">
-                        <label for="tOut">Checked out<?php echo $clock ? $srcTag($clock['check_out_source'] ?? null) : ''; ?></label>
-                        <div class="rd-row" style="gap:6px;"><input id="tOut" class="rd-input" type="time" style="width:auto;" value="<?php echo e($clock && $clock['check_out'] ? substr($clock['check_out'], 11, 5) : ''); ?>"><?php if ($dayDate === $todayDate && !$isTeacher): ?><button type="button" class="rd-btn rd-btn-ghost js-now" data-for="tOut">Now</button><?php endif; ?></div>
-                    </div>
+                    <?php if ($isTeacher): ?>
+                        <!-- Teachers see their times read-only; only the office corrects them. -->
+                        <div class="rd-field">
+                            <div class="rd-label">Checked in<?php echo $clock ? $srcTag($clock['check_in_source'] ?? null) : ''; ?></div>
+                            <div class="rd-big"><?php echo e($clock && $clock['check_in'] ? fmt_time12($clock['check_in']) : '—'); ?></div>
+                        </div>
+                        <div class="rd-field">
+                            <div class="rd-label">Checked out<?php echo $clock ? $srcTag($clock['check_out_source'] ?? null) : ''; ?></div>
+                            <div class="rd-big"><?php echo e($clock && $clock['check_out'] ? fmt_time12($clock['check_out']) : '—'); ?></div>
+                        </div>
+                    <?php else: ?>
+                        <div class="rd-field">
+                            <label for="tIn">Checked in<?php echo $clock ? $srcTag($clock['check_in_source'] ?? null) : ''; ?></label>
+                            <div class="rd-row" style="gap:6px;"><input id="tIn" class="rd-input" type="time" style="width:auto;" value="<?php echo e($clock && $clock['check_in'] ? substr($clock['check_in'], 11, 5) : ''); ?>"><?php if ($dayDate === $todayDate): ?><button type="button" class="rd-btn rd-btn-ghost js-now" data-for="tIn">Now</button><?php endif; ?></div>
+                        </div>
+                        <div class="rd-field">
+                            <label for="tOut">Checked out<?php echo $clock ? $srcTag($clock['check_out_source'] ?? null) : ''; ?></label>
+                            <div class="rd-row" style="gap:6px;"><input id="tOut" class="rd-input" type="time" style="width:auto;" value="<?php echo e($clock && $clock['check_out'] ? substr($clock['check_out'], 11, 5) : ''); ?>"><?php if ($dayDate === $todayDate): ?><button type="button" class="rd-btn rd-btn-ghost js-now" data-for="tOut">Now</button><?php endif; ?></div>
+                        </div>
+                    <?php endif; ?>
                     <div style="flex:1 1 150px;">
                         <div class="rd-muted">Hours recorded</div>
                         <div class="rd-big js-hours"><?php echo $clockMins > 0 ? e(fmt_hours($clockMins)) : '—'; ?></div>
                     </div>
-                    <button type="button" class="rd-btn rd-btn-primary js-tsave">Save times</button>
+                    <?php if (!$isTeacher): ?>
+                        <button type="button" class="rd-btn rd-btn-primary js-tsave">Save times</button>
+                    <?php endif; ?>
                     <div class="rd-muted" style="flex-basis:100%;">Scheduled <?php echo e(fmt_time12($dayStart)); ?> – <?php echo e(fmt_time12($dayEnd)); ?>.
                         <?php if ($lateStart): ?>Checked in more than 10 minutes after the start time.<?php endif; ?>
                         <?php if (!empty($clock['edited_late'])): ?><span class="rd-tag rd-tag-info">Edited after the day</span><?php endif; ?>
-                        <?php if ($dayDate < $todayDate): ?>Changes made after the class day show as "Edited" for the office.<?php endif; ?></div>
+                        <?php if ($isTeacher): ?>
+                            Times are recorded when you check in and out. If one is wrong or missing, ask the office to correct it.
+                        <?php elseif ($dayDate < $todayDate): ?>Changes made after the class day show as "Edited".<?php endif; ?></div>
                 <?php endif; ?>
             </div>
 
