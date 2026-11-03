@@ -493,6 +493,15 @@ textarea {
     margin-bottom: 24px;
 }
 
+/* Fields fill their column, but stop growing at a readable width: on an
+   ultra-wide monitor a 2000px-wide dropdown puts its arrow (and its option
+   list) a screen away from its label, and looks like it failed to load. */
+.form-control,
+.form-control-lg,
+.rd-input {
+    max-width: 760px;
+}
+
 /* =========================
    Search Bar (connected input + button)
 ========================= */
