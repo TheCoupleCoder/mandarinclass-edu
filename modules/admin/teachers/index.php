@@ -149,6 +149,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <h2 class="rd-h2"><?php echo e($sel['full_name']); ?></h2>
                 <div class="rd-row">
                     <a class="rd-btn rd-btn-ghost rd-btn-sm" href="<?php echo BASE_URL; ?>/modules/account/profile.php?teacher_id=<?php echo $tid; ?>">Profile</a>
+                    <a class="rd-btn rd-btn-ghost rd-btn-sm" href="clock-history.php?teacher_id=<?php echo $tid; ?>&amp;month=<?php echo e($month); ?>">Check-in history</a>
                     <?php if (can('edit', 'module_teachers')): ?><a class="rd-btn rd-btn-ghost rd-btn-sm" href="edit.php?id=<?php echo $tid; ?>">Edit</a><?php endif; ?>
                     <?php if (can('edit', 'module_users')): ?><a class="rd-btn rd-btn-ghost rd-btn-sm" href="<?php echo BASE_URL; ?>/modules/admin/users/reset-password.php?id=<?php echo (int)$sel['user_id']; ?>">Reset password</a><?php endif; ?>
                     <?php if (can('edit', 'module_teachers')): ?>

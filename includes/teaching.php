@@ -40,6 +40,166 @@ function ensure_teacher_clock_table(PDO $pdo): void
             INDEX idx_clock_date (session_date)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
+    ensure_teacher_clock_location_schema($pdo);
+}
+
+/**
+ * Clock-in location check + change history. Idempotent; runs once per request.
+ * Mirrors database/migrations/2026-11-03_teacher_clock_location_history.sql.
+ *
+ *   branches.latitude / longitude / geofence_m — where the branch is, and how
+ *       close (metres) a teacher must be to clock in or out there.
+ *   teacher_session_clock.check_in_source / check_out_source — how each time
+ *       got there: LOCATION (verified on site), ONLINE (online class, no check),
+ *       UNVERIFIED (branch has no coordinates yet), MANUAL (typed in by the
+ *       teacher), ADMIN (entered by the office).
+ *   teacher_session_clock_history — one row per change, never updated or
+ *       deleted: old/new values, who, when, from where. Refused clock-ins
+ *       (too far away) are logged too, as IN_DENIED / OUT_DENIED.
+ */
+function ensure_teacher_clock_location_schema(PDO $pdo): void
+{
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $done = true;
+
+    $branchCols = $pdo->query("
+        SELECT LOWER(COLUMN_NAME) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'branches'
+    ")->fetchAll(PDO::FETCH_COLUMN);
+    $add = [];
+    if (!in_array('latitude', $branchCols, true))   $add[] = "ADD COLUMN latitude DECIMAL(10,7) NULL";
+    if (!in_array('longitude', $branchCols, true))  $add[] = "ADD COLUMN longitude DECIMAL(10,7) NULL";
+    if (!in_array('geofence_m', $branchCols, true)) $add[] = "ADD COLUMN geofence_m INT NOT NULL DEFAULT 150";
+    if ($add) {
+        $pdo->exec("ALTER TABLE branches " . implode(', ', $add));
+    }
+
+    $clockCols = $pdo->query("
+        SELECT LOWER(COLUMN_NAME) FROM information_schema.COLUMNS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'teacher_session_clock'
+    ")->fetchAll(PDO::FETCH_COLUMN);
+    $add = [];
+    if (!in_array('check_in_source', $clockCols, true))  $add[] = "ADD COLUMN check_in_source VARCHAR(12) NULL";
+    if (!in_array('check_out_source', $clockCols, true)) $add[] = "ADD COLUMN check_out_source VARCHAR(12) NULL";
+    if ($add) {
+        $pdo->exec("ALTER TABLE teacher_session_clock " . implode(', ', $add));
+    }
+
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS teacher_session_clock_history (
+            id               INT AUTO_INCREMENT PRIMARY KEY,
+            class_session_id INT          NOT NULL,
+            session_date     DATE         NOT NULL,
+            teacher_id       INT          NOT NULL,
+            action           VARCHAR(20)  NOT NULL,
+            source           VARCHAR(12)  NULL,
+            old_check_in     DATETIME     NULL,
+            new_check_in     DATETIME     NULL,
+            old_check_out    DATETIME     NULL,
+            new_check_out    DATETIME     NULL,
+            old_status       VARCHAR(10)  NULL,
+            new_status       VARCHAR(10)  NULL,
+            old_covered_by   INT          NULL,
+            new_covered_by   INT          NULL,
+            branch_id        INT          NULL,
+            latitude         DECIMAL(10,7) NULL,
+            longitude        DECIMAL(10,7) NULL,
+            accuracy_m       INT          NULL,
+            distance_m       INT          NULL,
+            note             VARCHAR(255) NOT NULL DEFAULT '',
+            changed_by       INT          NULL,
+            changed_role     VARCHAR(20)  NULL,
+            ip_address       VARCHAR(45)  NOT NULL DEFAULT '',
+            user_agent       VARCHAR(255) NOT NULL DEFAULT '',
+            created_at       TIMESTAMP    DEFAULT CURRENT_TIMESTAMP,
+            INDEX idx_tch_occ (class_session_id, session_date),
+            INDEX idx_tch_teacher_date (teacher_id, session_date),
+            INDEX idx_tch_created (created_at)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+}
+
+/**
+ * Appends one row to the clock history. $old / $new are clock rows (or []),
+ * $meta: action, source, branch_id, latitude, longitude, accuracy_m,
+ * distance_m, note. Never throws — a history failure must not lose the clock.
+ */
+function teacher_clock_history_add(PDO $pdo, int $classSessionId, string $date, int $teacherId, array $old, array $new, array $meta): void
+{
+    try {
+        ensure_teacher_clock_location_schema($pdo);
+        $pdo->prepare("
+            INSERT INTO teacher_session_clock_history
+                (class_session_id, session_date, teacher_id, action, source,
+                 old_check_in, new_check_in, old_check_out, new_check_out,
+                 old_status, new_status, old_covered_by, new_covered_by,
+                 branch_id, latitude, longitude, accuracy_m, distance_m, note,
+                 changed_by, changed_role, ip_address, user_agent)
+            VALUES
+                (:s, :d, :t, :action, :source,
+                 :oci, :nci, :oco, :nco,
+                 :ost, :nst, :ocb, :ncb,
+                 :branch, :lat, :lng, :acc, :dist, :note,
+                 :by, :role, :ip, :ua)
+        ")->execute([
+            's' => $classSessionId, 'd' => $date, 't' => $teacherId,
+            'action' => strtoupper((string)($meta['action'] ?? 'SAVE')),
+            'source' => $meta['source'] ?? null,
+            'oci' => $old['check_in'] ?? null,   'nci' => $new['check_in'] ?? null,
+            'oco' => $old['check_out'] ?? null,  'nco' => $new['check_out'] ?? null,
+            'ost' => $old['status'] ?? null,     'nst' => $new['status'] ?? null,
+            'ocb' => $old['covered_by'] ?? null, 'ncb' => $new['covered_by'] ?? null,
+            'branch' => $meta['branch_id'] ?? null,
+            'lat'  => $meta['latitude'] ?? null,
+            'lng'  => $meta['longitude'] ?? null,
+            'acc'  => isset($meta['accuracy_m']) ? (int)round((float)$meta['accuracy_m']) : null,
+            'dist' => isset($meta['distance_m']) ? (int)round((float)$meta['distance_m']) : null,
+            'note' => mb_substr((string)($meta['note'] ?? ''), 0, 255),
+            'by'   => $_SESSION['user_id'] ?? null,
+            'role' => $_SESSION['role'] ?? null,
+            'ip'   => function_exists('client_ip') ? client_ip() : ($_SERVER['REMOTE_ADDR'] ?? ''),
+            'ua'   => mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 255),
+        ]);
+    } catch (Throwable $e) {
+        error_log('teacher_clock_history_add failed: ' . $e->getMessage());
+    }
+}
+
+/** Great-circle distance in metres between two lat/lng points (haversine). */
+function geo_distance_m(float $lat1, float $lng1, float $lat2, float $lng2): float
+{
+    $r = 6371000.0;
+    $dLat = deg2rad($lat2 - $lat1);
+    $dLng = deg2rad($lng2 - $lng1);
+    $a = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
+    return 2 * $r * asin(min(1.0, sqrt($a)));
+}
+
+/** "85 m" / "1.2 km". */
+function fmt_distance_m(float $m): string
+{
+    return $m < 1000 ? (int)round($m) . ' m' : number_format($m / 1000, 1) . ' km';
+}
+
+/** A reading worse than this (metres) is refused as too imprecise to judge. */
+function teacher_clock_max_accuracy_m(): int
+{
+    return 150;
+}
+
+/** Human label for a clock source, for tags in the portal. */
+function teacher_clock_source_label(?string $source): string
+{
+    return [
+        'LOCATION'   => 'Location checked',
+        'ONLINE'     => 'Online class',
+        'UNVERIFIED' => 'Branch location not set',
+        'MANUAL'     => 'Typed in',
+        'ADMIN'      => 'Entered by office',
+    ][(string)$source] ?? '';
 }
 
 /** Adds optional arrived/left times to attendance marks. Idempotent. */
@@ -275,11 +435,17 @@ function teacher_clock_map(PDO $pdo, int $teacherId, string $start, string $end)
  * Upserts a teacher's clock row. $fields may hold check_in / check_out
  * (DATETIME strings or null), status, covered_by, note. $editedLate flags a
  * change made after the class day, so the office can see it was corrected.
+ *
+ * Every save is also written to teacher_session_clock_history. $meta describes
+ * the change for that log (see teacher_clock_history_add()); its `source` is
+ * stamped on whichever of check_in / check_out this save changed. Without a
+ * source, the change is ADMIN when an admin made it and MANUAL otherwise.
  */
-function teacher_clock_save(PDO $pdo, int $classSessionId, string $date, int $teacherId, array $fields, bool $editedLate = false): void
+function teacher_clock_save(PDO $pdo, int $classSessionId, string $date, int $teacherId, array $fields, bool $editedLate = false, array $meta = []): void
 {
     ensure_teacher_clock_table($pdo);
     $current = teacher_clock_get($pdo, $classSessionId, $date, $teacherId) ?? [];
+    $source = $meta['source'] ?? (is_admin_role() ? 'ADMIN' : 'MANUAL');
     $row = [
         'check_in'   => array_key_exists('check_in', $fields) ? $fields['check_in'] : ($current['check_in'] ?? null),
         'check_out'  => array_key_exists('check_out', $fields) ? $fields['check_out'] : ($current['check_out'] ?? null),
@@ -288,19 +454,36 @@ function teacher_clock_save(PDO $pdo, int $classSessionId, string $date, int $te
         'note'       => $fields['note'] ?? ($current['note'] ?? ''),
         'edited'     => ($editedLate || !empty($current['edited_late'])) ? 1 : 0,
     ];
+
+    // A time keeps its source until the time itself changes; a cleared time
+    // has no source.
+    $sourceFor = static function (string $col) use ($row, $current, $source) {
+        if ($row[$col] === null) {
+            return null;
+        }
+        return ($row[$col] === ($current[$col] ?? null)) ? ($current[$col . '_source'] ?? null) : $source;
+    };
+    $row['check_in_source']  = $sourceFor('check_in');
+    $row['check_out_source'] = $sourceFor('check_out');
+
     $pdo->prepare("
         INSERT INTO teacher_session_clock
-            (class_session_id, session_date, teacher_id, check_in, check_out, status, covered_by, edited_late, note, updated_by)
-        VALUES (:s, :d, :t, :ci, :co, :st, :cb, :ed, :note, :ub)
+            (class_session_id, session_date, teacher_id, check_in, check_out, status, covered_by, edited_late, note, updated_by,
+             check_in_source, check_out_source)
+        VALUES (:s, :d, :t, :ci, :co, :st, :cb, :ed, :note, :ub, :cis, :cos)
         ON DUPLICATE KEY UPDATE check_in = VALUES(check_in), check_out = VALUES(check_out),
             status = VALUES(status), covered_by = VALUES(covered_by), edited_late = VALUES(edited_late),
-            note = VALUES(note), updated_by = VALUES(updated_by)
+            note = VALUES(note), updated_by = VALUES(updated_by),
+            check_in_source = VALUES(check_in_source), check_out_source = VALUES(check_out_source)
     ")->execute([
         's' => $classSessionId, 'd' => $date, 't' => $teacherId,
         'ci' => $row['check_in'], 'co' => $row['check_out'], 'st' => $row['status'],
         'cb' => $row['covered_by'], 'ed' => $row['edited'], 'note' => $row['note'],
         'ub' => $_SESSION['user_id'] ?? null,
+        'cis' => $row['check_in_source'], 'cos' => $row['check_out_source'],
     ]);
+
+    teacher_clock_history_add($pdo, $classSessionId, $date, $teacherId, $current, $row, $meta + ['source' => $source]);
 }
 
 /** Minutes recorded on a clock row (TAUGHT with both times), else 0. */

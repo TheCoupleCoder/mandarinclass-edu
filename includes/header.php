@@ -36,9 +36,11 @@ $bodyClass = implode(' ', $uiClasses);
     <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/style.css?v=<?php echo $cssVersion; ?>">
     <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/redesign.css?v=<?php echo @filemtime(__DIR__ . '/../assets/css/redesign.css') ?: time(); ?>">
     <script src="<?php echo BASE_URL; ?>/assets/js/redesign.js?v=<?php echo @filemtime(__DIR__ . '/../assets/js/redesign.js') ?: time(); ?>" defer></script>
+    <script src="<?php echo BASE_URL; ?>/assets/js/clock-location.js?v=<?php echo @filemtime(__DIR__ . '/../assets/js/clock-location.js') ?: time(); ?>" defer></script>
 
     <script>
         window.CSRF_TOKEN = "<?php echo e(csrf_token()); ?>";
+        window.RD_BASE_URL = "<?php echo e(rtrim(BASE_URL, '/')); ?>";
 
         document.addEventListener('DOMContentLoaded', function () {
             document.querySelectorAll('form').forEach(function (form) {

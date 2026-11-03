@@ -171,13 +171,34 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
                 <?php elseif ($isFuture): ?>
                     <div class="rd-muted">This class hasn't happened yet. Check-in opens on the day.</div>
                 <?php else: ?>
+                    <?php
+                    // Teachers check in / out on the day through the location check
+                    // (rdClock); the "Now" shortcut stays for the office only.
+                    $geoClock = $isTeacher && $dayDate === $todayDate;
+                    $srcTag = static function (?string $src): string {
+                        $label = teacher_clock_source_label($src);
+                        if ($label === '') return '';
+                        $cls = $src === 'LOCATION' || $src === 'ONLINE' ? 'rd-tag-ok' : ($src === 'MANUAL' || $src === 'UNVERIFIED' ? 'rd-tag-warn' : 'rd-tag-info');
+                        return ' <span class="rd-tag ' . $cls . '">' . e($label) . '</span>';
+                    };
+                    ?>
+                    <?php if ($geoClock && (!$clock || !$clock['check_in'] || !$clock['check_out'])): ?>
+                        <div style="flex-basis:100%;">
+                            <?php if (!$clock || !$clock['check_in']): ?>
+                                <button type="button" class="rd-btn rd-btn-green js-geo-clock" data-action="in">📍 Check in</button>
+                            <?php else: ?>
+                                <button type="button" class="rd-btn rd-btn-green js-geo-clock" data-action="out">📍 Check out</button>
+                            <?php endif; ?>
+                            <span class="rd-muted rd-small" style="margin-left:8px;">Checks your location at the branch first.</span>
+                        </div>
+                    <?php endif; ?>
                     <div class="rd-field">
-                        <label for="tIn">Checked in</label>
-                        <div class="rd-row" style="gap:6px;"><input id="tIn" class="rd-input" type="time" style="width:auto;" value="<?php echo e($clock && $clock['check_in'] ? substr($clock['check_in'], 11, 5) : ''); ?>"><?php if ($dayDate === $todayDate): ?><button type="button" class="rd-btn rd-btn-ghost js-now" data-for="tIn">Now</button><?php endif; ?></div>
+                        <label for="tIn">Checked in<?php echo $clock ? $srcTag($clock['check_in_source'] ?? null) : ''; ?></label>
+                        <div class="rd-row" style="gap:6px;"><input id="tIn" class="rd-input" type="time" style="width:auto;" value="<?php echo e($clock && $clock['check_in'] ? substr($clock['check_in'], 11, 5) : ''); ?>"><?php if ($dayDate === $todayDate && !$isTeacher): ?><button type="button" class="rd-btn rd-btn-ghost js-now" data-for="tIn">Now</button><?php endif; ?></div>
                     </div>
                     <div class="rd-field">
-                        <label for="tOut">Checked out</label>
-                        <div class="rd-row" style="gap:6px;"><input id="tOut" class="rd-input" type="time" style="width:auto;" value="<?php echo e($clock && $clock['check_out'] ? substr($clock['check_out'], 11, 5) : ''); ?>"><?php if ($dayDate === $todayDate): ?><button type="button" class="rd-btn rd-btn-ghost js-now" data-for="tOut">Now</button><?php endif; ?></div>
+                        <label for="tOut">Checked out<?php echo $clock ? $srcTag($clock['check_out_source'] ?? null) : ''; ?></label>
+                        <div class="rd-row" style="gap:6px;"><input id="tOut" class="rd-input" type="time" style="width:auto;" value="<?php echo e($clock && $clock['check_out'] ? substr($clock['check_out'], 11, 5) : ''); ?>"><?php if ($dayDate === $todayDate && !$isTeacher): ?><button type="button" class="rd-btn rd-btn-ghost js-now" data-for="tOut">Now</button><?php endif; ?></div>
                     </div>
                     <div style="flex:1 1 150px;">
                         <div class="rd-muted">Hours recorded</div>
@@ -334,6 +355,15 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
         b.addEventListener('click', function () {
             var d = new Date();
             document.getElementById(b.getAttribute('data-for')).value = ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+        });
+    });
+    document.querySelectorAll('.js-geo-clock').forEach(function (b) {
+        b.addEventListener('click', function () {
+            b.disabled = true;
+            rdClock(b.getAttribute('data-action'), SID, DAY).then(function (r) {
+                b.disabled = false;
+                if (r && r.ok) { rdReloadWithMsg(r.message); }
+            });
         });
     });
     var ts = document.querySelector('.js-tsave');

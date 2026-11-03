@@ -401,11 +401,12 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         var row = btn.closest('.js-occ');
 
         if (btn.classList.contains('js-clock')) {
+            // Location-checked: opens the map sheet, then clocks in / out.
             btn.disabled = true;
-            rdPost(CLOCK, { action: btn.getAttribute('data-action'), class_session_id: btn.getAttribute('data-session'), date: btn.getAttribute('data-date') })
+            rdClock(btn.getAttribute('data-action'), btn.getAttribute('data-session'), btn.getAttribute('data-date'))
                 .then(function (d) {
-                    if (d.ok) { rdReloadWithMsg(d.message); }
-                    else { btn.disabled = false; rdToast(d.error || 'Could not save.'); }
+                    btn.disabled = false;
+                    if (d && d.ok) { rdReloadWithMsg(d.message); }
                 });
             return;
         }

@@ -3,12 +3,26 @@
  * AJAX endpoint: a teacher's own check-in / check-out for one class occurrence
  * (class_session_id + date). Returns JSON.
  *
- *   action=in   — check in now (or at ?time=HH:MM)
- *   action=out  — check out now (or at ?time=HH:MM)
+ *   action=context  — what the clock-in screen needs: whether a location check
+ *                     applies, and the branch's position and radius (no write)
+ *   action=in   — check in now
+ *   action=out  — check out now
  *   action=set  — save both times: check_in=HH:MM, check_out=HH:MM (either may be blank)
  *   action=covered  — another teacher covered this class: covered_by=<teacher id>
  *                     (the occurrence is handed over to them)
  *   action=taught   — undo "covered": back to normal (TAUGHT, times kept)
+ *
+ * LOCATION CHECK. When a TEACHER clocks in or out of an in-person class, the
+ * request must carry latitude / longitude / accuracy from the device, and the
+ * server — not the browser — checks it is within the branch's geofence_m
+ * (default 150 m). Too far away is refused and logged as IN_DENIED /
+ * OUT_DENIED in teacher_session_clock_history. The time is always the
+ * server's clock; a teacher cannot choose it here. Online classes skip the
+ * check. A branch with no coordinates yet is allowed through but marked
+ * UNVERIFIED, so the office can see which clock-ins were not checked.
+ *
+ * Typed-in times (action=set) are still allowed for corrections; they are
+ * marked MANUAL (teacher) or ADMIN (office) and every change is in the history.
  *
  * Teachers act on their own record; an admin may pass teacher_id to correct a
  * teacher's record. A teacher checking in to an occurrence nobody holds yet is
@@ -20,10 +34,10 @@ require_once __DIR__ . '/../../includes/auth.php';
 require_login();
 header('Content-Type: application/json');
 
-function clock_fail(int $code, string $msg): void
+function clock_fail(int $code, string $msg, array $extra = []): void
 {
     http_response_code($code);
-    echo json_encode(['ok' => false, 'error' => $msg]);
+    echo json_encode(['ok' => false, 'error' => $msg] + $extra);
     exit;
 }
 
@@ -41,7 +55,7 @@ if (!$isTeacher) {
 
 require_once __DIR__ . '/../../config/database.php';
 $pdo = (new Database())->connect();
-ensure_teacher_clock_table($pdo);
+ensure_teacher_clock_table($pdo); // also adds the location / history schema
 ensure_class_session_teacher_assignments_table($pdo);
 ensure_class_session_teacher_log_table($pdo);
 
@@ -53,8 +67,10 @@ if ($classSessionId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || strto
 }
 
 $sStmt = $pdo->prepare("
-    SELECT cs.id, cs.start_time, cs.end_time, c.branch_id, c.class_name
+    SELECT cs.id, cs.start_time, cs.end_time, c.branch_id, c.class_name, c.is_online,
+           b.branch_name, b.latitude, b.longitude, b.geofence_m
     FROM class_sessions cs INNER JOIN classes c ON cs.class_id = c.id
+    LEFT JOIN branches b ON b.id = c.branch_id
     WHERE cs.id = :s LIMIT 1
 ");
 $sStmt->execute(['s' => $classSessionId]);
@@ -83,9 +99,39 @@ if ($isTeacher) {
     }
 }
 
+$isOnline     = !empty($session['is_online']);
+$branchHasGeo = $session['latitude'] !== null && $session['longitude'] !== null;
+$radius       = max(20, (int)($session['geofence_m'] ?? 150));
+$needsGeo     = $isTeacher && !$isOnline; // applies to action in / out
+
+if ($action === 'context') {
+    // For the check-out sheet: when they checked in, and how long so far.
+    $ctxClock = teacher_clock_get($pdo, $classSessionId, $date, $teacherId);
+    $ctxIn    = $ctxClock['check_in'] ?? null;
+    echo json_encode([
+        'checked_in_at'  => $ctxIn ? fmt_time12($ctxIn) : '',
+        'minutes_so_far' => $ctxIn && empty($ctxClock['check_out']) ? max(0, minutes_between($ctxIn, date('Y-m-d H:i:s', app_now()))) : 0,
+        'ok'             => true,
+        'needs_location' => $needsGeo,
+        'branch'         => [
+            'name'    => (string)($session['branch_name'] ?? ''),
+            'lat'     => $branchHasGeo ? (float)$session['latitude'] : null,
+            'lng'     => $branchHasGeo ? (float)$session['longitude'] : null,
+            'radius'  => $radius,
+            'has_geo' => $branchHasGeo,
+        ],
+        'max_accuracy'   => teacher_clock_max_accuracy_m(),
+        'class_name'     => (string)$session['class_name'],
+    ]);
+    exit;
+}
+
 $today = app_today();
 if ($date > $today && in_array($action, ['in', 'out', 'set'], true)) {
     clock_fail(409, 'You can\'t record times for a class that hasn\'t happened yet.');
+}
+if ($isTeacher && $date !== $today && in_array($action, ['in', 'out'], true)) {
+    clock_fail(409, 'Check in and out on the day of the class. To correct an earlier day, use Fix / Edit times.');
 }
 $editedLate = $date < $today;
 
@@ -95,9 +141,58 @@ if ($isTeacher) {
     if ($holder && (int)$holder['teacher_id'] !== $teacherId && $action !== 'taught') {
         clock_fail(409, $holder['full_name'] . ' is teaching this class.');
     }
-    if (!$holder && in_array($action, ['in', 'set'], true)) {
-        set_session_teacher($pdo, $classSessionId, $date, $teacherId);
+}
+
+$current = teacher_clock_get($pdo, $classSessionId, $date, $teacherId);
+$meta    = ['action' => $action, 'branch_id' => (int)$session['branch_id']];
+
+/* ------------------------------------------------- location check -------- */
+
+if (in_array($action, ['in', 'out'], true) && $isTeacher) {
+    if ($action === 'out' && (!$current || !$current['check_in'])) {
+        clock_fail(409, 'Check in first.');
     }
+
+    if (!$needsGeo) {
+        $meta['source'] = 'ONLINE';
+    } else {
+        $lat = filter_var($_POST['latitude'] ?? null, FILTER_VALIDATE_FLOAT);
+        $lng = filter_var($_POST['longitude'] ?? null, FILTER_VALIDATE_FLOAT);
+        $acc = filter_var($_POST['accuracy'] ?? null, FILTER_VALIDATE_FLOAT);
+        if ($lat === false || $lng === false || $lat < -90 || $lat > 90 || $lng < -180 || $lng > 180) {
+            clock_fail(422, 'We need your location to check ' . $action . '. Allow location access for this site and try again.', ['code' => 'NO_LOCATION']);
+        }
+        $acc = ($acc === false || $acc < 0) ? null : $acc;
+
+        $meta += ['latitude' => $lat, 'longitude' => $lng, 'accuracy_m' => $acc];
+
+        if ($acc === null || $acc > teacher_clock_max_accuracy_m()) {
+            clock_fail(422, 'Your location reading is not precise enough'
+                . ($acc !== null ? ' (±' . (int)round($acc) . ' m)' : '')
+                . '. Turn on precise location / GPS, step near a window, and try again.', ['code' => 'IMPRECISE']);
+        }
+
+        if ($branchHasGeo) {
+            $dist = geo_distance_m($lat, $lng, (float)$session['latitude'], (float)$session['longitude']);
+            $meta['distance_m'] = $dist;
+            if ($dist > $radius) {
+                teacher_clock_history_add($pdo, $classSessionId, $date, $teacherId, $current ?? [], $current ?? [],
+                    ['action' => strtoupper($action) . '_DENIED', 'source' => 'LOCATION', 'note' => 'Outside ' . $radius . ' m geofence'] + $meta);
+                clock_fail(403, 'You are ' . fmt_distance_m($dist) . ' from ' . $session['branch_name']
+                    . '. You need to be within ' . $radius . ' m of the branch to check ' . $action . '.',
+                    ['code' => 'TOO_FAR', 'distance_m' => (int)round($dist)]);
+            }
+            $meta['source'] = 'LOCATION';
+        } else {
+            $meta['source'] = 'UNVERIFIED';
+            $meta['note']   = 'Branch has no coordinates set';
+        }
+    }
+}
+
+// Only after the location check passes may checking in sign them up.
+if ($isTeacher && !$holder && in_array($action, ['in', 'set'], true)) {
+    set_session_teacher($pdo, $classSessionId, $date, $teacherId);
 }
 
 $toDateTime = static function (string $hhmm) use ($date): ?string {
@@ -112,13 +207,18 @@ $toDateTime = static function (string $hhmm) use ($date): ?string {
 };
 
 $nowHm = date('H:i', app_now());
-$current = teacher_clock_get($pdo, $classSessionId, $date, $teacherId);
 $message = 'Saved.';
+
+// A teacher's clock in/out is always the server's time; only the office may
+// pass ?time= to record a different one.
+$stampAt = static function () use ($isTeacher, $toDateTime, $nowHm): ?string {
+    return $toDateTime($isTeacher ? $nowHm : ($_POST['time'] ?? $nowHm));
+};
 
 switch ($action) {
     case 'in':
-        $at = $toDateTime($_POST['time'] ?? $nowHm);
-        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['check_in' => $at, 'status' => 'TAUGHT', 'covered_by' => null], $editedLate);
+        $at = $stampAt();
+        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['check_in' => $at, 'status' => 'TAUGHT', 'covered_by' => null], $editedLate, $meta);
         $message = 'Checked in at ' . fmt_time12($at) . ' for ' . $session['class_name'] . '.';
         break;
 
@@ -126,11 +226,11 @@ switch ($action) {
         if (!$current || !$current['check_in']) {
             clock_fail(409, 'Check in first.');
         }
-        $at = $toDateTime($_POST['time'] ?? $nowHm);
+        $at = $stampAt();
         if ($at <= $current['check_in']) {
             clock_fail(422, 'Check-out must be after check-in.');
         }
-        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['check_out' => $at], $editedLate);
+        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['check_out' => $at], $editedLate, $meta);
         $mins = minutes_between($current['check_in'], $at);
         $message = 'Checked out at ' . fmt_time12($at) . '. ' . fmt_hours($mins) . ' recorded for ' . $session['class_name'] . '.';
         break;
@@ -141,10 +241,12 @@ switch ($action) {
         if ($in && $out && $out <= $in) {
             clock_fail(422, 'Check-out must be after check-in.');
         }
-        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['check_in' => $in, 'check_out' => $out, 'status' => 'TAUGHT', 'covered_by' => null], $editedLate);
+        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['check_in' => $in, 'check_out' => $out, 'status' => 'TAUGHT', 'covered_by' => null], $editedLate, $meta);
         $message = ($in && $out) ? fmt_hours(minutes_between($in, $out)) . ' recorded.' : 'Times saved.';
         if ($editedLate) {
             $message .= ' Marked "Edited" for the office.';
+        } elseif ($isTeacher) {
+            $message .= ' Typed-in times show as "Typed in" for the office.';
         }
         break;
 
@@ -157,14 +259,14 @@ switch ($action) {
             clock_fail(422, 'That teacher is not assigned to this branch.');
         }
         set_session_teacher($pdo, $classSessionId, $date, $coverId);
-        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['status' => 'COVERED', 'covered_by' => $coverId, 'check_in' => null, 'check_out' => null], $editedLate);
+        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['status' => 'COVERED', 'covered_by' => $coverId, 'check_in' => null, 'check_out' => null], $editedLate, $meta);
         $n = $pdo->prepare("SELECT u.full_name FROM teachers t JOIN users u ON u.id = t.user_id WHERE t.id = :t");
         $n->execute(['t' => $coverId]);
         $message = 'Saved — ' . ($n->fetchColumn() ?: 'the other teacher') . ' is now down as teaching this class.';
         break;
 
     case 'taught':
-        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['status' => 'TAUGHT', 'covered_by' => null], $editedLate);
+        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['status' => 'TAUGHT', 'covered_by' => null], $editedLate, $meta);
         if ($isTeacher) {
             set_session_teacher($pdo, $classSessionId, $date, $teacherId);
         }
@@ -175,7 +277,8 @@ switch ($action) {
         clock_fail(422, 'Unknown action.');
 }
 
-audit_log('TEACHER_CLOCK', 'ATTENDANCE', strtoupper($action) . ' · session ' . $classSessionId . ' · ' . $date . ' · teacher ' . $teacherId);
+audit_log('TEACHER_CLOCK', 'ATTENDANCE', strtoupper($action) . ' · session ' . $classSessionId . ' · ' . $date . ' · teacher ' . $teacherId
+    . (isset($meta['distance_m']) ? ' · ' . (int)round($meta['distance_m']) . ' m from branch' : ''));
 
 $after = teacher_clock_get($pdo, $classSessionId, $date, $teacherId);
 echo json_encode([
