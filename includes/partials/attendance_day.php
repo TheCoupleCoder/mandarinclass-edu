@@ -196,14 +196,17 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
                         </div>
                     <?php endif; ?>
                     <?php if ($isTeacher): ?>
-                        <!-- Teachers see their times read-only; only the office corrects them. -->
+                        <!-- Teachers see their times read-only; "Edit times" opens the boxes,
+                             and saving records their current location (rdClock 'set'). -->
                         <div class="rd-field">
                             <div class="rd-label">Checked in<?php echo $clock ? $srcTag($clock['check_in_source'] ?? null) : ''; ?></div>
-                            <div class="rd-big"><?php echo e($clock && $clock['check_in'] ? fmt_time12($clock['check_in']) : '—'); ?></div>
+                            <div class="rd-big js-tview"><?php echo e($clock && $clock['check_in'] ? fmt_time12($clock['check_in']) : '—'); ?></div>
+                            <input id="tIn" class="rd-input js-tedit" type="time" style="width:auto;" hidden value="<?php echo e($clock && $clock['check_in'] ? substr($clock['check_in'], 11, 5) : substr($dayStart, 0, 5)); ?>" aria-label="Check-in time">
                         </div>
                         <div class="rd-field">
                             <div class="rd-label">Checked out<?php echo $clock ? $srcTag($clock['check_out_source'] ?? null) : ''; ?></div>
-                            <div class="rd-big"><?php echo e($clock && $clock['check_out'] ? fmt_time12($clock['check_out']) : '—'); ?></div>
+                            <div class="rd-big js-tview"><?php echo e($clock && $clock['check_out'] ? fmt_time12($clock['check_out']) : '—'); ?></div>
+                            <input id="tOut" class="rd-input js-tedit" type="time" style="width:auto;" hidden value="<?php echo e($clock && $clock['check_out'] ? substr($clock['check_out'], 11, 5) : substr($dayEnd, 0, 5)); ?>" aria-label="Check-out time">
                         </div>
                     <?php else: ?>
                         <div class="rd-field">
@@ -221,12 +224,16 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
                     </div>
                     <?php if (!$isTeacher): ?>
                         <button type="button" class="rd-btn rd-btn-primary js-tsave">Save times</button>
+                    <?php else: ?>
+                        <button type="button" class="rd-btn rd-btn-ghost js-tedit-open">Edit times</button>
+                        <button type="button" class="rd-btn rd-btn-primary js-tedit-save" hidden>📍 Save change</button>
+                        <button type="button" class="rd-btn rd-btn-ghost js-tedit-cancel" hidden>Cancel</button>
                     <?php endif; ?>
                     <div class="rd-muted" style="flex-basis:100%;">Scheduled <?php echo e(fmt_time12($dayStart)); ?> – <?php echo e(fmt_time12($dayEnd)); ?>.
                         <?php if ($lateStart): ?>Checked in more than 10 minutes after the start time.<?php endif; ?>
                         <?php if (!empty($clock['edited_late'])): ?><span class="rd-tag rd-tag-info">Edited after the day</span><?php endif; ?>
                         <?php if ($isTeacher): ?>
-                            Times are recorded when you check in and out. If one is wrong or missing, ask the office to correct it.
+                            Saving a time change records your current location for the office.
                         <?php elseif ($dayDate < $todayDate): ?>Changes made after the class day show as "Edited".<?php endif; ?></div>
                 <?php endif; ?>
             </div>
@@ -385,6 +392,27 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
             });
         });
     });
+    // Teacher: Edit times → time boxes → Save change (location sheet, recorded only).
+    var teOpen = document.querySelector('.js-tedit-open');
+    if (teOpen) {
+        var teSave = document.querySelector('.js-tedit-save'), teCancel = document.querySelector('.js-tedit-cancel');
+        var toggleEdit = function (on) {
+            document.querySelectorAll('.js-tview').forEach(function (v) { v.hidden = on; });
+            document.querySelectorAll('.js-tedit').forEach(function (i) { i.hidden = !on; });
+            teOpen.hidden = on; teSave.hidden = !on; teCancel.hidden = !on;
+        };
+        teOpen.addEventListener('click', function () { toggleEdit(true); document.getElementById('tIn').focus(); });
+        teCancel.addEventListener('click', function () { toggleEdit(false); });
+        teSave.addEventListener('click', function () {
+            var ci = document.getElementById('tIn').value, co = document.getElementById('tOut').value;
+            if (ci && co && co <= ci) { rdToast('Check-out must be after check-in.'); return; }
+            teSave.disabled = true;
+            rdClock('set', SID, DAY, { check_in: ci, check_out: co }).then(function (r) {
+                teSave.disabled = false;
+                if (r && r.ok) { rdReloadWithMsg(r.message); }
+            });
+        });
+    }
     var ts = document.querySelector('.js-tsave');
     if (ts) {
         ts.addEventListener('click', function () {

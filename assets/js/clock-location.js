@@ -60,6 +60,13 @@
         return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; });
     }
     function wait(ms) { return new Promise(function (r) { setTimeout(r, reduceMotion ? 0 : ms); }); }
+    /** "19:55" -> "7:55 pm". */
+    function to12h(hhmm) {
+        var m = /^(\d{1,2}):(\d{2})/.exec(hhmm || '');
+        if (!m) { return ''; }
+        var h = +m[1];
+        return (h % 12 || 12) + ':' + m[2] + (h < 12 ? ' am' : ' pm');
+    }
     /** 125 -> "2 h 5 min", 40 -> "40 min". */
     function fmtMins(m) {
         var h = Math.floor(m / 60), r = m % 60;
@@ -96,15 +103,19 @@
         requestAnimationFrame(frame);
     }
 
-    window.rdClock = function (action, sessionId, date) {
-        var verb = action === 'out' ? 'Check out' : 'Check in';
-        var past = action === 'out' ? 'Checked out' : 'Checked in';
+    window.rdClock = function (action, sessionId, date, extra) {
+        // action 'set' = a teacher editing their times: same sheet, but the
+        // location is recorded, not enforced (allowed from anywhere).
+        var isEdit = action === 'set';
+        var verb = isEdit ? 'Save change' : action === 'out' ? 'Check out' : 'Check in';
+        var past = isEdit ? 'Change saved' : action === 'out' ? 'Checked out' : 'Checked in';
         var base = { class_session_id: sessionId, date: date };
+        var fields = extra || {}; // check_in / check_out (HH:MM) for an edit
 
         return rdPost(CLOCK, Object.assign({ action: 'context' }, base)).then(function (ctx) {
             if (!ctx.ok) { rdToast(ctx.error || 'Could not start.'); return null; }
-            if (!ctx.needs_location) {
-                return rdPost(CLOCK, Object.assign({ action: action }, base)).then(function (r) {
+            if (!(isEdit ? ctx.needs_location_edit : ctx.needs_location)) {
+                return rdPost(CLOCK, Object.assign({ action: action }, base, fields)).then(function (r) {
                     if (!r.ok) { rdToast(r.error || 'Could not save.'); return null; }
                     return r;
                 });
@@ -128,7 +139,10 @@
                             '<li data-step="2"><span class="n">2</span>Your location</li>' +
                             '<li data-step="3"><span class="n">3</span>' + esc(verb) + '</li>' +
                         '</ol>' +
-                        (action === 'out' && ctx.checked_in_at
+                        (isEdit
+                            ? '<div class="rd-geo-shift"><span class="rd-geo-shift-dot" aria-hidden="true"></span>New times: <strong>' +
+                              esc(to12h(fields.check_in) || '—') + ' – ' + esc(to12h(fields.check_out) || '—') + '</strong></div>'
+                            : action === 'out' && ctx.checked_in_at
                             ? '<div class="rd-geo-shift"><span class="rd-geo-shift-dot" aria-hidden="true"></span>Checked in ' + esc(ctx.checked_in_at) +
                               (ctx.minutes_so_far > 0 ? ' · <strong>' + esc(fmtMins(ctx.minutes_so_far)) + ' so far</strong>' : '') + '</div>'
                             : '') +
@@ -150,7 +164,9 @@
                             '<button type="button" class="rd-btn rd-btn-green js-geo-go" disabled>' + esc(verb) + '</button>' +
                             '<button type="button" class="rd-btn rd-btn-ghost js-geo-retry" hidden>Try again</button>' +
                         '</div>' +
-                        '<div class="rd-muted rd-small" style="margin-top:10px;">Your location is checked only when you check in or out, and saved with that record for the office.</div>' +
+                        '<div class="rd-muted rd-small" style="margin-top:10px;">' + (isEdit
+                            ? 'Your current location is saved with this change for the office. You can save it from anywhere.'
+                            : 'Your location is checked only when you check in or out, and saved with that record for the office.') + '</div>' +
                     '</div>';
                 document.body.appendChild(wrap);
                 requestAnimationFrame(function () { wrap.classList.add('is-open'); });
@@ -288,6 +304,22 @@
 
                 /* ── Step 3: decide, then allow the check in ───────────────── */
                 function judge(lat, lng, acc) {
+                    if (isEdit) {
+                        // Record only: show where they are, never block.
+                        setStep(3);
+                        if (b.has_geo) {
+                            var de = distanceM(lat, lng, b.lat, b.lng);
+                            distBox.hidden = false;
+                            distBox.classList.toggle('is-far', de > b.radius);
+                            countUp(distEl, de);
+                            setStatus(de <= b.radius ? 'ok' : 'warn', (de <= b.radius ? '✓ You are at ' + b.name + '. ' : 'You are ' + fmtDist(de) + ' from ' + b.name + '. ')
+                                + 'This location will be saved with your change.');
+                        } else {
+                            setStatus('warn', 'Location found (±' + Math.round(acc) + ' m). It will be saved with your change.');
+                        }
+                        ready();
+                        return;
+                    }
                     if (acc > ctx.max_accuracy) {
                         setStatus('warn', 'Your location is only accurate to ±' + Math.round(acc) + ' m. Turn on precise location / GPS, move near a window, and press Try again.');
                         return;
@@ -316,16 +348,10 @@
                     goBtn.focus({ preventScroll: true });
                 }
 
-                function to12h(hhmm) {
-                    var m = /^(\d{1,2}):(\d{2})/.exec(hhmm || '');
-                    if (!m) { return ''; }
-                    var h = +m[1];
-                    return (h % 12 || 12) + ':' + m[2] + (h < 12 ? ' am' : ' pm');
-                }
                 function celebrate(r) {
-                    var at = to12h(action === 'out' ? r.check_out : r.check_in);
+                    var at = isEdit ? '' : to12h(action === 'out' ? r.check_out : r.check_in);
                     doneEl.querySelector('.rd-geo-done-title').textContent = past + (at ? ' at ' + at : '');
-                    doneEl.querySelector('.rd-geo-done-sub').textContent = action === 'out' && r.hours ? r.hours + ' recorded' : ctx.class_name;
+                    doneEl.querySelector('.rd-geo-done-sub').textContent = (action === 'out' || isEdit) && r.hours ? r.hours + ' recorded' : ctx.class_name;
                     doneEl.hidden = false;
                     wrap.querySelectorAll('.rd-geo-steps li').forEach(function (li) { li.classList.add('is-done'); li.classList.remove('is-active'); });
                     setStatus('ok', r.message);
@@ -340,7 +366,7 @@
                     goBtn.disabled = true;
                     goBtn.classList.remove('is-ready');
                     goBtn.textContent = 'Saving…';
-                    rdPost(CLOCK, Object.assign({ action: action }, base, fix)).then(function (r) {
+                    rdPost(CLOCK, Object.assign({ action: action }, base, fields, fix)).then(function (r) {
                         if (r.ok) { celebrate(r); return; }
                         goBtn.textContent = verb;
                         setStatus('bad', r.error || 'Could not save.');

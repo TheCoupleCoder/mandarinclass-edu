@@ -21,11 +21,13 @@
  * check. A branch with no coordinates yet is allowed through but marked
  * UNVERIFIED, so the office can see which clock-ins were not checked.
  *
- * TEACHERS RECORD ONCE, THE OFFICE CORRECTS. A teacher can check in once and
- * check out once per class; they cannot type times (action=set), re-stamp a
- * time already recorded, or hand a class they have checked in to over to
- * another teacher. Corrections are admin-only (action=set, marked ADMIN), and
- * every change is in the history.
+ * TEACHER EDITS RECORD THE LOCATION. A teacher checks in once and out once per
+ * class through the geofence. They may then change those times (action=set)
+ * from anywhere, but only with the device location attached: it is saved with
+ * the change (tagged MANUAL, with distance from the branch) for the office.
+ * They cannot re-stamp a check in / out, or hand a class they have checked in
+ * to over to another teacher. Admin corrections (action=set) need no location
+ * and are marked ADMIN. Every change is in the history.
  *
  * Teachers act on their own record; an admin may pass teacher_id to correct a
  * teacher's record. A teacher checking in to an occurrence nobody holds yet is
@@ -116,6 +118,7 @@ if ($action === 'context') {
         'minutes_so_far' => $ctxIn && empty($ctxClock['check_out']) ? max(0, minutes_between($ctxIn, date('Y-m-d H:i:s', app_now()))) : 0,
         'ok'             => true,
         'needs_location' => $needsGeo,
+        'needs_location_edit' => $isTeacher, // a teacher's time edit always records where they were
         'branch'         => [
             'name'    => (string)($session['branch_name'] ?? ''),
             'lat'     => $branchHasGeo ? (float)$session['latitude'] : null,
@@ -149,23 +152,38 @@ if ($isTeacher) {
 $current = teacher_clock_get($pdo, $classSessionId, $date, $teacherId);
 $meta    = ['action' => $action, 'branch_id' => (int)$session['branch_id']];
 
-/* ---------------------------------- teachers record once, office corrects -- */
-// A teacher's times come only from the location-checked check in / out, once
-// each. Typing times, re-stamping a time already recorded, or wiping recorded
-// times by marking the class "covered" is office-only (admin, action=set).
+/* ------------------------------------------- teacher edits: location recorded -- */
+// Check in / out happen once each, through the geofence. To change a time
+// afterwards a teacher uses action=set, which is allowed from anywhere but
+// must carry the device's location: the coordinates (and distance from the
+// branch) are saved with the change in the history, tagged MANUAL.
 if ($isTeacher) {
-    $askOffice = ' If it needs correcting, ask the office.';
-    if ($action === 'set') {
-        clock_fail(403, 'Only the office can change check-in and check-out times.' . $askOffice, ['code' => 'ADMIN_ONLY']);
-    }
     if ($action === 'in' && $current && $current['check_in']) {
-        clock_fail(409, 'You already checked in at ' . fmt_time12($current['check_in']) . '.' . $askOffice, ['code' => 'ALREADY_IN']);
+        clock_fail(409, 'You already checked in at ' . fmt_time12($current['check_in']) . '. To change it, use Edit times.', ['code' => 'ALREADY_IN']);
     }
     if ($action === 'out' && $current && $current['check_out']) {
-        clock_fail(409, 'You already checked out at ' . fmt_time12($current['check_out']) . '.' . $askOffice, ['code' => 'ALREADY_OUT']);
+        clock_fail(409, 'You already checked out at ' . fmt_time12($current['check_out']) . '. To change it, use Edit times.', ['code' => 'ALREADY_OUT']);
     }
     if ($action === 'covered' && $current && ($current['check_in'] || $current['check_out'])) {
-        clock_fail(409, 'You have already checked in to this class, so it can\'t be handed to another teacher from here.' . $askOffice, ['code' => 'ALREADY_IN']);
+        clock_fail(409, 'You have already checked in to this class, so it can\'t be handed to another teacher from here. Ask the office.', ['code' => 'ALREADY_IN']);
+    }
+    if ($action === 'set') {
+        $lat = filter_var($_POST['latitude'] ?? null, FILTER_VALIDATE_FLOAT);
+        $lng = filter_var($_POST['longitude'] ?? null, FILTER_VALIDATE_FLOAT);
+        $acc = filter_var($_POST['accuracy'] ?? null, FILTER_VALIDATE_FLOAT);
+        if ($lat === false || $lng === false || $lat < -90 || $lat > 90 || $lng < -180 || $lng > 180) {
+            clock_fail(422, 'We need your location to save a time change. Allow location access for this site and try again.', ['code' => 'NO_LOCATION']);
+        }
+        $meta += [
+            'source'     => 'MANUAL',
+            'latitude'   => $lat,
+            'longitude'  => $lng,
+            'accuracy_m' => ($acc === false || $acc < 0) ? null : $acc,
+            'note'       => 'Edited by teacher',
+        ];
+        if ($branchHasGeo) {
+            $meta['distance_m'] = geo_distance_m($lat, $lng, (float)$session['latitude'], (float)$session['longitude']);
+        }
     }
 }
 
@@ -268,8 +286,9 @@ switch ($action) {
         $message = ($in && $out) ? fmt_hours(minutes_between($in, $out)) . ' recorded.' : 'Times saved.';
         if ($editedLate) {
             $message .= ' Marked "Edited" for the office.';
-        } elseif ($isTeacher) {
-            $message .= ' Typed-in times show as "Typed in" for the office.';
+        }
+        if ($isTeacher) {
+            $message .= ' Your location was saved with the change.';
         }
         break;
 
