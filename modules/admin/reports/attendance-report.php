@@ -265,7 +265,32 @@ $records = $keptRecords;
 // or never — the list to call. Active accounts only; follows the branch,
 // group and student-search filters (not the date range or status: it is
 // always "as of today").
-$naParams = ['na_since' => $attendSince, 'na_today' => $attendToday];
+//
+// The list has its own filters too (na_* in the query string, so they don't
+// touch the marks above): class, the class's teacher, and how long away —
+// 14+ / 30+ (default) / 45+ / 60+ / 90+ days (each including never came), or
+// only those who never came.
+$naAwayLabels = ['14' => '14+ days', '30' => '30+ days', '45' => '45+ days', '60' => '60+ days', '90' => '90+ days', 'never' => 'Never came'];
+$naClass   = (int)($_GET['na_class'] ?? 0);
+$naTeacher = (int)($_GET['na_teacher'] ?? 0);
+$naAway    = (string)($_GET['na_away'] ?? '30');
+if (!isset($naAwayLabels[$naAway])) {
+    $naAway = '30';
+}
+$naDays  = $naAway === 'never' ? $attendWindowDays : (int)$naAway;
+$naSince = date('Y-m-d', strtotime($attendToday . ' -' . $naDays . ' days'));
+$naTitle = $naAway === 'never' ? 'Never Came' : $naDays . '+ Days';
+$naClassParams = [];
+$naClassSql = "SELECT c.id, c.class_name, b.branch_name FROM classes c LEFT JOIN branches b ON b.id = c.branch_id WHERE c.status = 'ACTIVE'";
+if ($branchId !== '') {
+    $naClassSql .= " AND c.branch_id = :b";
+    $naClassParams['b'] = $branchId;
+}
+$naClassStmt = $pdo->prepare($naClassSql . " ORDER BY c.class_name");
+$naClassStmt->execute($naClassParams);
+$naClassOptions = $naClassStmt->fetchAll();
+
+$naParams = ['na_since' => $naSince, 'na_today' => $attendToday];
 $naSql = "
     SELECT s.id, s.student_code, s.learner_type, u.full_name, u.mobile_number,
            GROUP_CONCAT(DISTINCT b.branch_name ORDER BY b.branch_name SEPARATOR ', ') AS branches,
@@ -297,6 +322,15 @@ if ($studentQ !== '') {
     $naParams['na_q1'] = '%' . $studentQ . '%';
     $naParams['na_q2'] = '%' . $studentQ . '%';
 }
+if ($naClass) {
+    $naSql .= " AND s.id IN (SELECT student_id FROM student_classes WHERE class_id = :na_class) ";
+    $naParams['na_class'] = $naClass;
+}
+if ($naTeacher) {
+    $naSql .= " AND s.id IN (SELECT sc3.student_id FROM student_classes sc3 INNER JOIN classes c3 ON c3.id = sc3.class_id
+                             WHERE c3.status = 'ACTIVE' AND c3.teacher_id = :na_teacher) ";
+    $naParams['na_teacher'] = $naTeacher;
+}
 $naSql .= " GROUP BY s.id, s.student_code, s.learner_type, u.full_name, u.mobile_number
             HAVING last_attended IS NULL OR last_attended < :na_since
             ORDER BY last_attended IS NULL, last_attended ASC, u.full_name";
@@ -316,6 +350,9 @@ foreach ($naStmt->fetchAll() as $n) {
         'days_since'    => $last ? (int)((strtotime($attendToday) - strtotime($last)) / 86400) : null,
         'student_id'    => (int)$n['id'],
     ];
+}
+if ($naAway === 'never') {
+    $notAttending = array_values(array_filter($notAttending, fn($n) => $n['last_attended'] === null));
 }
 $notAttendingCount = count($notAttending);
 
@@ -609,6 +646,18 @@ foreach ($teacherOptions as $t) {
     }
 }
 $studentLabel = $studentQ !== '' ? 'Matching "' . $studentQ . '"' : 'All Students';
+$naClassLabel = '';
+foreach ($naClassOptions as $c) {
+    if ($naClass === (int)$c['id']) {
+        $naClassLabel = $c['class_name'];
+    }
+}
+$naTeacherLabel = '';
+foreach ($teacherOptions as $t) {
+    if ($naTeacher === (int)$t['id']) {
+        $naTeacherLabel = $t['full_name'];
+    }
+}
 
 $reportFilters = [
     'Date Range'      => date('d M Y', strtotime($startDate)) . ' – ' . date('d M Y', strtotime($endDate)),
@@ -685,9 +734,12 @@ if (($_GET['export'] ?? '') === 'excel') {
     }
 
     if (($_GET['dataset'] ?? '') === 'absent') {
-        report_send_excel('not-attending-30-days_' . $attendToday, [
-            'title'   => 'Students Not Attending (30+ days)',
-            'filters' => array_intersect_key($reportFilters, array_flip(['Group', 'Branch', 'Student'])) + ['As of' => date('d M Y', strtotime($attendToday))],
+        report_send_excel('not-attending-' . ($naAway === 'never' ? 'never-came' : $naDays . '-days') . '_' . $attendToday, [
+            'title'   => 'Students Not Attending (' . $naTitle . ')',
+            'filters' => array_intersect_key($reportFilters, array_flip(['Group', 'Branch', 'Student'])) + array_filter([
+                'Class'    => $naClass ? $naClassLabel : '',
+                'Teacher'  => $naTeacher ? $naTeacherLabel : '',
+            ]) + ['Away for' => $naAwayLabels[$naAway], 'As of' => date('d M Y', strtotime($attendToday))],
             'columns' => [
                 ['label' => 'Student',         'key' => 'student_name',  'type' => 'text', 'width' => 26],
                 ['label' => 'Student ID',      'key' => 'student_code',  'type' => 'text', 'width' => 14],
@@ -785,9 +837,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <div class="dashboard-card<?php echo $notAttendingCount > 0 ? ' rep-card-warn' : ''; ?>">
-                <h3><a href="#not-attending" style="color:inherit;text-decoration:none;">Not Attending 30+ Days</a></h3>
+                <h3><a href="#not-attending" style="color:inherit;text-decoration:none;">Not Attending <?php echo e($naTitle); ?></a></h3>
                 <div class="number"><?php echo number_format($notAttendingCount); ?></div>
-                <p class="muted-text">In a class, no visit since <?php echo e(date('j M', strtotime($attendSince))); ?></p>
+                <p class="muted-text"><?php echo $naAway === 'never' ? 'In a class, never came' : 'In a class, no visit since ' . e(date('j M', strtotime($naSince))); ?></p>
             </div>
 
             <div class="dashboard-card" style="<?php echo $missingCount > 0 ? 'border-color:#f87171;background:#fef2f2;' : ''; ?>">
@@ -1265,14 +1317,52 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             $naPage = max(1, min($naPages, (int)($_GET['apage'] ?? 1)));
             $naRows = $isPrint ? $notAttending : array_slice($notAttending, ($naPage - 1) * $naPerPage, $naPerPage);
             $naQ = $_GET; unset($naQ['export'], $naQ['print'], $naQ['dataset']);
+            $naKeep = $naQ; unset($naKeep['na_class'], $naKeep['na_teacher'], $naKeep['na_away'], $naKeep['apage']);
+            $naFiltered = $naClass || $naTeacher || $naAway !== '30';
             ?>
             <div class="page-title-row">
                 <div>
-                    <h2>Not Attending (30+ Days)</h2>
-                    <p class="muted-text">Students in a class who haven't come since <?php echo e(date('j M Y', strtotime($attendSince))); ?>, longest away first. As of today; follows the student, group and branch filters above.</p>
+                    <h2>Not Attending (<?php echo e($naTitle); ?>)</h2>
+                    <p class="muted-text"><?php if ($naAway === 'never'): ?>Students in a class who have never come.<?php else: ?>Students in a class who haven't come since <?php echo e(date('j M Y', strtotime($naSince))); ?> (or never), longest away first.<?php endif; ?> As of today; follows the student, group and branch filters above.</p>
                 </div>
                 <?php echo report_toolbar('absent', false); ?>
             </div>
+            <?php if (!$isPrint): ?>
+            <form method="get" action="#not-attending" class="filter-form no-print" style="margin-bottom:14px;">
+                <?php foreach ($naKeep as $k => $v): if (is_array($v)) { continue; } ?>
+                    <input type="hidden" name="<?php echo e($k); ?>" value="<?php echo e($v); ?>">
+                <?php endforeach; ?>
+                <div>
+                    <label>Away for</label>
+                    <select name="na_away" class="filter-input" onchange="this.form.submit()">
+                        <?php foreach ($naAwayLabels as $k => $l): ?>
+                            <option value="<?php echo e($k); ?>" <?php echo $naAway === (string)$k ? 'selected' : ''; ?>><?php echo e($l); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
+                    <label>Class</label>
+                    <select name="na_class" class="filter-input" onchange="this.form.submit()">
+                        <option value="">All classes</option>
+                        <?php foreach ($naClassOptions as $c): ?>
+                            <option value="<?php echo (int)$c['id']; ?>" <?php echo $naClass === (int)$c['id'] ? 'selected' : ''; ?>><?php echo e($c['class_name']); ?><?php echo $branchId === '' && $c['branch_name'] ? ' — ' . e($c['branch_name']) : ''; ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <div>
+                    <label>Teacher</label>
+                    <select name="na_teacher" class="filter-input" onchange="this.form.submit()">
+                        <option value="">All teachers</option>
+                        <?php foreach ($teacherOptions as $t): ?>
+                            <option value="<?php echo (int)$t['id']; ?>" <?php echo $naTeacher === (int)$t['id'] ? 'selected' : ''; ?>><?php echo e($t['full_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </div>
+                <?php if ($naFiltered): ?>
+                <div style="align-self:flex-end;"><a href="?<?php echo e(http_build_query($naKeep)); ?>#not-attending">Clear</a></div>
+                <?php endif; ?>
+            </form>
+            <?php endif; ?>
             <div class="table-scroll">
                 <table>
                     <thead>
@@ -1280,7 +1370,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </thead>
                     <tbody>
                     <?php if (!$notAttending): ?>
-                        <tr><td colspan="7">Everyone in a class has come in the last 30 days.</td></tr>
+                        <tr><td colspan="7"><?php echo $naFiltered ? 'No students match these filters.' : 'Everyone in a class has come in the last 30 days.'; ?></td></tr>
                     <?php endif; ?>
                     <?php foreach ($naRows as $n): ?>
                         <tr>
