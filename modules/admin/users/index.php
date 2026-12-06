@@ -33,6 +33,26 @@ if ($search !== '') {
     $params['s1'] = $like; $params['s2'] = $like; $params['s3'] = $like; $params['s4'] = $like;
 }
 
+// Role filter: one pill per role, each with how many accounts match the
+// search (and the viewer's scope) — so "Teacher (13)" is clickable at a glance.
+$roleCounts = [];
+$rcStmt = $pdo->prepare("SELECT role, COUNT(*) FROM (" . $sql . ") AS u GROUP BY role");
+$rcStmt->execute($params);
+foreach ($rcStmt->fetchAll(PDO::FETCH_NUM) as [$r, $n]) {
+    $roleCounts[$r] = (int)$n;
+}
+$roleOrder = [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_BRANCH_ADMIN, ROLE_TEACHER, ROLE_STUDENT, ROLE_PARENT];
+$roleTabs  = array_values(array_filter($roleOrder, fn($r) => isset($roleCounts[$r])
+    || in_array($r, [ROLE_ADMIN, ROLE_BRANCH_ADMIN, ROLE_TEACHER, ROLE_STUDENT], true) && current_user_role() !== ROLE_BRANCH_ADMIN));
+$roleFilter = strtoupper(trim($_GET['role'] ?? ''));
+if (!in_array($roleFilter, $roleOrder, true)) {
+    $roleFilter = '';
+}
+if ($roleFilter !== '') {
+    $sql .= " AND role = :role_filter";
+    $params['role_filter'] = $roleFilter;
+}
+
 $page    = max(1, (int)($_GET['page'] ?? 1));
 $perPage = 25;
 $pag = paginate($pdo, $sql, $params, $page, $perPage, 'ORDER BY id DESC');
@@ -65,14 +85,23 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <form method="get">
+                <input type="hidden" name="role" value="<?php echo e($roleFilter); ?>">
                 <div class="search-bar" style="margin-bottom:10px;">
                     <input type="text" name="search" placeholder="Search by name, username, email, mobile..." value="<?php echo e($search); ?>">
                     <button type="submit">Search</button>
-                    <?php if ($search !== ''): ?>
+                    <?php if ($search !== '' || $roleFilter !== ''): ?>
                         <a href="<?php echo BASE_URL; ?>/modules/admin/users/index.php" class="btn-link">Clear ✕</a>
                     <?php endif; ?>
                 </div>
             </form>
+
+            <div class="rd-pills" role="group" aria-label="Show accounts of one role" style="margin:4px 0 14px;">
+                <?php $rq = $search !== '' ? ['search' => $search] : []; ?>
+                <a class="rd-pill" href="?<?php echo e(http_build_query($rq)); ?>" aria-pressed="<?php echo $roleFilter === '' ? 'true' : 'false'; ?>">All <span class="rd-pill-sub">(<?php echo array_sum($roleCounts); ?>)</span></a>
+                <?php foreach ($roleTabs as $rt): ?>
+                    <a class="rd-pill" href="?<?php echo e(http_build_query($rq + ['role' => $rt])); ?>" aria-pressed="<?php echo $roleFilter === $rt ? 'true' : 'false'; ?>"><?php echo e(role_label($rt)); ?> <span class="rd-pill-sub">(<?php echo $roleCounts[$rt] ?? 0; ?>)</span></a>
+                <?php endforeach; ?>
+            </div>
 
             <div class="table-scroll">
                 <table>
@@ -101,7 +130,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td data-label="Name"><?php echo e($user['full_name']); ?></td>
                             <td data-label="Username"><?php echo e($user['username']); ?></td>
                             <td data-label="Email"><?php echo e($user['email']); ?></td>
-                            <td data-label="Role"><?php echo e($user['role']); ?></td>
+                            <td data-label="Role"><?php echo e(role_label((string)$user['role'])); ?></td>
                             <td data-label="Status"><?php echo e($user['status']); ?></td>
                             <td data-label="Last Login"><?php echo e($user['last_login']); ?></td>
                             <td data-label="">

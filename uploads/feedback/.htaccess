@@ -1,0 +1,4 @@
+# Feedback screenshots can show student details: never served directly.
+# They are opened only through modules/account/feedback-file.php, which checks
+# that the viewer is the sender or an admin.
+Require all denied

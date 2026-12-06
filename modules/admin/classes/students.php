@@ -144,6 +144,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
         }
     }
+
+    // Sent from the Classes page: show the outcome there and go back to it.
+    $returnTo = (string)($_POST['return_to'] ?? '');
+    if (preg_match('/^index\.php(\?[A-Za-z0-9_=&%.+\-]*)?$/', $returnTo)) {
+        if ($success !== '') {
+            flash_set('success', $success);
+        }
+        if ($error !== '') {
+            flash_set('error', $error);
+        }
+        redirect('modules/admin/classes/' . $returnTo);
+    }
 }
 
 // Currently enrolled students (with the open period start date)
@@ -468,7 +480,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 '<td data-label="Name">' + esc(s.name) + '</td>' +
                 '<td data-label="Level">' + levelText(s.level) + '</td>' +
                 '<td data-label="Credits">' + badge(s.credits) + '</td>' +
-                '<td><button type="button" class="btn-link add-btn" data-id="' + s.id + '">Add &rarr;</button></td>' +
+                '<td><button type="button" class="btn-link add-btn" data-id="' + s.id + '">Enrol</button></td>' +
             '</tr>';
         }).join('');
 
@@ -505,7 +517,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         var b = e.target.closest('.add-btn'); if (!b) return;
         var id = b.getAttribute('data-id');
         var s = DATA.find(function (x) { return String(x.id) === id; });
-        if (s) { selected[id] = s; renderSelected(); renderResults(); }
+        // One click enrols (portal redesign) — no separate "Enroll selected" step.
+        if (s) {
+            selected = {}; selected[id] = s; renderSelected();
+            b.disabled = true; b.textContent = 'Enrolling…';
+            document.getElementById('enrollForm').submit();
+        }
     });
     selectedBody.addEventListener('click', function (e) {
         var b = e.target.closest('.remove-btn'); if (!b) return;

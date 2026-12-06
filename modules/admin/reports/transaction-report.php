@@ -522,21 +522,22 @@ $totalPages = max(1, (int)ceil($total / $perPage));
 $page = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
 $pagedReport = $isPrint ? $report : array_slice($report, ($page - 1) * $perPage, $perPage);
 
-$pageTitle = 'Transaction Report';
+$pageTitle = 'Money Report';
 require_once __DIR__ . '/../../../includes/header.php';
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 
 <main class="main-content">
     <div class="topbar">
-        <h1>Transaction Report</h1>
+        <h1>Money Report</h1>
         <div class="user-info">
             <a href="index.php">Back to Reports</a>
         </div>
     </div>
 
     <div class="page-content">
-        <?php echo report_print_head('Transaction Report', $reportFilters); ?>
+        <?php echo report_print_head('Money Report — Payments & billing', $reportFilters); ?>
+        <?php $reportTab = 'payments'; require __DIR__ . '/../../../includes/partials/money_report_tabs.php'; ?>
 
         <!-- Three cards, all covering the SAME period as everything else on the
              page. There used to be a six-card "this month / this year" row here

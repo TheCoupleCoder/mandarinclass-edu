@@ -75,22 +75,26 @@ function report_is_print_mode(): bool
  */
 function report_print_head(string $title, array $filters = []): string
 {
+    // Letterhead for the PDF (hidden on screen). Brand band, title, the filters
+    // as label/value chips, and who generated it when — a printed figure with no
+    // date range or author is not auditable.
     $html = '<div class="report-print-head">'
-        . '<div class="rph-brand">' . e(APP_NAME) . '</div>'
+        . '<div class="rph-band"><span class="rph-brand">EDU Mandarin (KL) 吉隆坡卓越汉语</span>'
+        . '<span class="rph-app">' . e(APP_NAME) . '</span></div>'
         . '<h1 class="rph-title">' . e($title) . '</h1>';
 
-    if ($filters) {
-        $html .= '<table class="rph-meta"><tbody>';
-        foreach ($filters as $label => $value) {
-            if ($value === '' || $value === null) {
-                continue;
-            }
-            $html .= '<tr><th>' . e($label) . '</th><td>' . e($value) . '</td></tr>';
+    $chips = '';
+    foreach ($filters as $label => $value) {
+        if ($value === '' || $value === null) {
+            continue;
         }
-        $html .= '</tbody></table>';
+        $chips .= '<div class="rph-chip"><span>' . e($label) . '</span><b>' . e($value) . '</b></div>';
+    }
+    if ($chips !== '') {
+        $html .= '<div class="rph-chips">' . $chips . '</div>';
     }
 
-    $html .= '<p class="rph-generated">Generated ' . e(date('d M Y, g:i a'))
+    $html .= '<p class="rph-generated">Generated ' . e(date('j M Y, g:i a', app_now()))
         . ' by ' . e($_SESSION['full_name'] ?? $_SESSION['username'] ?? 'System') . '</p>'
         . '</div>';
 

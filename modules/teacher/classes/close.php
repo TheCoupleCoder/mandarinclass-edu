@@ -36,11 +36,11 @@ if (!$teacher) {
 }
 $teacherId = $teacher['id'];
 
-// A teacher may only close a class at a branch they're assigned to.
+// A teacher may only close their own online class (in-person classes are the office's).
 $stmt = $pdo->prepare("
     SELECT id, class_code, class_name, status, end_date
     FROM classes
-    WHERE id = :id AND branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
+    WHERE id = :id AND teacher_id = :teacher_id AND is_online = 1
     LIMIT 1
 ");
 $stmt->execute(['id' => $id, 'teacher_id' => $teacherId]);
@@ -61,7 +61,7 @@ $endDate = (!empty($class['end_date']) && $class['end_date'] !== '0000-00-00')
 $pdo->prepare("
     UPDATE classes
     SET status = 'INACTIVE', end_date = :end_date
-    WHERE id = :id AND branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
+    WHERE id = :id AND teacher_id = :teacher_id AND is_online = 1
 ")->execute(['end_date' => $endDate, 'id' => $id, 'teacher_id' => $teacherId]);
 
 audit_log('CLOSE_CLASS', 'TEACHER_CLASSES',

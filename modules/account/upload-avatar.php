@@ -14,6 +14,22 @@ $error  = '';
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     enforce_csrf_protection();
 
+    // Remove photo: drop the row and the file, back to the initials avatar.
+    if (($_POST['action'] ?? '') === 'remove') {
+        ensure_avatar_table($pdo);
+        $oldFile = get_user_avatar($pdo, $userId);
+        if ($oldFile) {
+            $pdo->prepare("DELETE FROM user_avatars WHERE user_id = :uid")->execute(['uid' => $userId]);
+            $oldPath = avatar_fs_dir() . '/' . basename($oldFile);
+            if (is_file($oldPath)) {
+                @unlink($oldPath);
+            }
+            audit_log('REMOVE_AVATAR', 'ACCOUNT', 'User removed their profile picture.');
+            flash_set('success', 'Profile picture removed.');
+        }
+        redirect('modules/account/profile.php');
+    }
+
     $dataUrl = $_POST['cropped_image'] ?? '';
 
     if (!preg_match('#^data:image/(jpeg|png|webp);base64,#', $dataUrl)) {
@@ -161,11 +177,21 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <button type="button" class="btn-dark" id="resetCrop">Reset</button>
                 </div>
 
-                <div style="display:flex;gap:10px;margin-top:8px;">
+                <div style="display:flex;gap:10px;margin-top:8px;flex-wrap:wrap;">
                     <button type="submit" class="primary-btn" id="saveBtn" disabled>Save Photo</button>
                     <a href="<?php echo BASE_URL; ?>/modules/account/profile.php" class="btn-dark">Cancel</a>
+                    <?php if ($currentAvatar): ?>
+                        <button type="submit" form="removeAvatarForm" class="btn-dark">Remove Photo</button>
+                    <?php endif; ?>
                 </div>
             </form>
+
+            <?php if ($currentAvatar): ?>
+                <form method="post" id="removeAvatarForm" onsubmit="return confirm('Remove your profile picture? Your initials will show instead.');">
+                    <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
+                    <input type="hidden" name="action" value="remove">
+                </form>
+            <?php endif; ?>
         </div>
     </div>
 

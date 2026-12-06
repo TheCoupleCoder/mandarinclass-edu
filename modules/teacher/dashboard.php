@@ -1,5 +1,23 @@
 <?php
-$pageTitle = 'Teacher Dashboard';
+/**
+ * Teacher dashboard (portal redesign).
+ *
+ *   Today        — the teacher's own classes today: check in / check out (their
+ *                  own hours, kept apart from student attendance), take attendance,
+ *                  open the meeting link for online classes.
+ *   Coming up    — classes they are down to teach in the next 2 weeks, with
+ *                  "Can't make it" (release-teacher.php).
+ *   Open classes — occurrences at their branches with no teacher yet, filtered by
+ *                  week and branch: "I'll teach" (set-teacher.php) for one date or
+ *                  "Every <day>" for all shown weeks. Signing up for a class
+ *                  today reloads the page so it moves straight under Today,
+ *                  ready to check in.
+ *
+ * A teacher is down to teach an occurrence once it is claimed/assigned in
+ * class_session_teacher_assignments — the same rule as before; the class's
+ * usual (default) teacher is shown as a hint only.
+ */
+$pageTitle = 'Dashboard';
 
 require_once __DIR__ . '/../../includes/header.php';
 
@@ -10,613 +28,440 @@ require_feature('portal_teacher');
 
 require_once __DIR__ . '/../../config/database.php';
 
-$db = new Database();
-$pdo = $db->connect();
-
+$pdo = (new Database())->connect();
 ensure_class_session_teacher_assignments_table($pdo);
-
-$today = date('Y-m-d');
-$todayDay = strtoupper(date('l'));
+ensure_class_session_teacher_log_table($pdo);
+ensure_class_session_bookings_table($pdo);
+ensure_teacher_clock_table($pdo);
 
 $teacherStmt = $pdo->prepare("
-    SELECT 
-        t.id AS teacher_id,
-        t.employee_code,
-        t.specialization,
-        u.full_name,
-        u.email
-    FROM teachers t
+    SELECT t.id, u.full_name FROM teachers t
     INNER JOIN users u ON t.user_id = u.id
-    WHERE t.user_id = :user_id
-    LIMIT 1
+    WHERE t.user_id = :u LIMIT 1
 ");
-
-$teacherStmt->execute([
-    'user_id' => $_SESSION['user_id']
-]);
-
-$teacher = $teacherStmt->fetch();
-
-if (!$teacher) {
+$teacherStmt->execute(['u' => $_SESSION['user_id']]);
+$me = $teacherStmt->fetch();
+if (!$me) {
     render_error_page('Teacher profile not found.', 404);
 }
+$teacherId = (int)$me['id'];
+$branchIds = teacher_branch_ids($pdo, $teacherId);
 
-$teacherId = $teacher['teacher_id'];
-
-$totalClassesStmt = $pdo->prepare("
-    SELECT COUNT(*) AS total
-    FROM classes c
-    WHERE c.status = 'ACTIVE'
-      AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
-");
-
-$totalClassesStmt->execute(['teacher_id' => $teacherId]);
-
-$totalClasses = $totalClassesStmt->fetch()['total'] ?? 0;
-
-$totalStudentsStmt = $pdo->prepare("
-    SELECT COUNT(DISTINCT sc.student_id) AS total
-    FROM student_classes sc
-    INNER JOIN classes c ON sc.class_id = c.id
-    WHERE c.status = 'ACTIVE'
-      AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
-");
-
-$totalStudentsStmt->execute(['teacher_id' => $teacherId]);
-
-$totalStudents = $totalStudentsStmt->fetch()['total'] ?? 0;
-
-$todaySessionsStmt = $pdo->prepare("
-    SELECT 
-        cs.id AS class_session_id,
-        cs.start_time,
-        cs.end_time,
-        c.id AS class_id,
-        c.class_name,
-        c.class_code,
-        b.branch_name,
-        COUNT(sc.student_id) AS student_count
-    FROM class_sessions cs
-    INNER JOIN classes c ON cs.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
-    LEFT JOIN student_classes sc ON c.id = sc.class_id
-    WHERE cs.day_of_week = :today_day
-      AND c.status = 'ACTIVE'
-      AND cs.status = 'ACTIVE'
-    GROUP BY
-        cs.id,
-        cs.start_time,
-        cs.end_time,
-        c.id,
-        c.class_name,
-        c.class_code,
-        b.branch_name
-    ORDER BY cs.start_time ASC
-");
-
-$todaySessionsStmt->execute([
-    'today_day' => $todayDay
-]);
-
-$todaySessions = $todaySessionsStmt->fetchAll();
-
-$showAttendance = is_feature_enabled('module_attendance');
-
-$pendingAttendance = 0;
-if ($showAttendance) {
-    $pendingAttendanceStmt = $pdo->prepare("
-        SELECT COUNT(*) AS total
-        FROM class_sessions cs
-        INNER JOIN classes c ON cs.class_id = c.id
-        WHERE cs.day_of_week = :today_day
-          AND c.status = 'ACTIVE'
-          AND cs.status = 'ACTIVE'
-          AND c.branch_id IN (SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id)
-          AND NOT EXISTS (
-              SELECT 1
-              FROM attendance a
-              WHERE a.class_session_id = cs.id
-                AND a.attendance_date = :today
-          )
-    ");
-
-    $pendingAttendanceStmt->execute([
-        'today_day'   => $todayDay,
-        'today'       => $today,
-        'teacher_id'  => $teacherId,
-    ]);
-
-    $pendingAttendance = $pendingAttendanceStmt->fetch()['total'] ?? 0;
-}
-
-$upcomingSessionsStmt = $pdo->prepare("
-    SELECT
-        cs.id AS class_session_id,
-        cs.day_of_week,
-        cs.start_time,
-        cs.end_time,
-        c.id AS class_id,
-        c.class_name,
-        c.class_code,
-        c.branch_id,
-        b.branch_name,
-        COUNT(sc.student_id) AS student_count
-    FROM class_sessions cs
-    INNER JOIN classes c ON cs.class_id = c.id
-    INNER JOIN branches b ON c.branch_id = b.id
-    LEFT JOIN student_classes sc ON c.id = sc.class_id
-    WHERE c.status = 'ACTIVE'
-      AND cs.status = 'ACTIVE'
-    GROUP BY
-        cs.id,
-        cs.day_of_week,
-        cs.start_time,
-        cs.end_time,
-        c.id,
-        c.class_name,
-        c.class_code,
-        c.branch_id,
-        b.branch_name
-    ORDER BY
-        FIELD(cs.day_of_week, 'MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'),
-        cs.start_time
-");
-
-$upcomingSessionsStmt->execute();
-
-$upcomingSessions = $upcomingSessionsStmt->fetchAll();
-
-// Grouped by branch first, then by weekday within each branch — same layout
-// as the admin dashboard's "This Week's Classes" board.
-$weekDays = ['MONDAY','TUESDAY','WEDNESDAY','THURSDAY','FRIDAY','SATURDAY','SUNDAY'];
-$weekByBranch = [];
-foreach ($upcomingSessions as $s) {
-    if ($s['day_of_week'] === $todayDay) {
-        continue; // today is already surfaced in the "Today's Sessions" table above
-    }
-    $bid = (int)$s['branch_id'];
-    if (!isset($weekByBranch[$bid])) {
-        $weekByBranch[$bid] = [
-            'branch_name' => $s['branch_name'],
-            'days'        => array_fill_keys($weekDays, []),
-            'count'       => 0,
-        ];
-    }
-    if (isset($weekByBranch[$bid]['days'][$s['day_of_week']])) {
-        $weekByBranch[$bid]['days'][$s['day_of_week']][] = $s;
-        $weekByBranch[$bid]['count']++;
-    }
-}
-uasort($weekByBranch, fn($a, $b) => strcasecmp($a['branch_name'], $b['branch_name']));
-
-// Default the branch-tab board to a branch the teacher is actually assigned to,
-// instead of whichever branch sorts first alphabetically.
-$teacherBranchIdsStmt = $pdo->prepare("SELECT branch_id FROM teacher_branches WHERE teacher_id = :teacher_id");
-$teacherBranchIdsStmt->execute(['teacher_id' => $teacherId]);
-$teacherBranchIds = array_map('intval', array_column($teacherBranchIdsStmt->fetchAll(), 'branch_id'));
-
-$defaultBranchId = null;
-foreach ($weekByBranch as $bid => $branchData) {
-    if (in_array($bid, $teacherBranchIds, true)) {
-        $defaultBranchId = $bid;
-        break;
-    }
-}
-if ($defaultBranchId === null && !empty($weekByBranch)) {
-    $defaultBranchId = array_key_first($weekByBranch);
-}
-
-// Who's currently assigned to teach each occurrence this week — batched into one
-// query rather than per-row, keyed "class_session_id|date" (see set-teacher.php /
-// release-teacher.php, the "Take Over" / "Release" endpoints these buttons call).
+$today     = app_today();
+$nowTs     = app_now();
+$nowTime   = date('H:i:s', $nowTs);
 $weekStart = getSessionDateForSelectedWeek($today, 'MONDAY');
-$weekEnd   = date('Y-m-d', strtotime($weekStart . ' +6 days'));
-$sessionIdsThisWeek = array_unique(array_merge(
-    array_column($todaySessions, 'class_session_id'),
-    array_column($upcomingSessions, 'class_session_id')
-));
-$sessionTeachers = get_session_teachers_for_range($pdo, $sessionIdsThisWeek, $weekStart, $weekEnd);
+$rangeEnd  = date('Y-m-d', strtotime($weekStart . ' +20 days'));   // this week + 2
+$comingEnd = date('Y-m-d', strtotime($today . ' +14 days'));
+
+$occ = teaching_occurrences($pdo, $weekStart, $rangeEnd, $branchIds);
+$counts = occurrence_student_counts($pdo, $occ);
+
+// Attendance marks per occurrence (for "Take attendance" vs "View attendance").
+$marked = [];
+if ($occ) {
+    $mStmt = $pdo->prepare("
+        SELECT class_session_id, DATE(attendance_date) AS d, COUNT(*) AS n
+        FROM attendance
+        WHERE attendance_date >= :s AND attendance_date < DATE_ADD(:e, INTERVAL 1 DAY)
+        GROUP BY class_session_id, DATE(attendance_date)
+    ");
+    $mStmt->execute(['s' => $weekStart, 'e' => $today]);
+    foreach ($mStmt->fetchAll() as $r) {
+        $marked[$r['class_session_id'] . '|' . $r['d']] = (int)$r['n'];
+    }
+}
+$clocks = teacher_clock_map($pdo, $teacherId, $weekStart, $today);
+
+$weekIndex = static function (string $date) use ($weekStart): int {
+    return (int)floor((strtotime($date) - strtotime($weekStart)) / (7 * 86400));
+};
+
+$todayMine = [];
+$coming    = [];
+$open      = [];
+$others    = [];
+$myThisWeek = 0;
+foreach ($occ as $o) {
+    $k = $o['class_session_id'] . '|' . $o['date'];
+    $o['key']      = $k;
+    $o['students'] = $counts[$k] ?? 0;
+    $o['marked']   = $marked[$k] ?? 0;
+    $o['week']     = $weekIndex($o['date']);
+    $o['mine']     = $o['teacher_id'] === $teacherId;
+    if ($o['mine'] && $o['week'] === 0) {
+        $myThisWeek++;
+    }
+    if ($o['mine'] && $o['date'] === $today) {
+        $todayMine[] = $o;
+    } elseif ($o['mine'] && $o['date'] > $today && $o['date'] <= $comingEnd) {
+        $coming[] = $o;
+    } elseif ($o['teacher_id'] === null && ($o['date'] > $today || ($o['date'] === $today && $o['end_time'] > $nowTime))) {
+        $open[] = $o;
+    } elseif ($o['teacher_id'] !== null && !$o['mine'] && $o['date'] >= $today) {
+        $others[] = $o;
+    }
+}
+
+// Attendance still to finish: my classes in the last 7 days (up to now) with
+// booked students not all marked.
+$toFinish = [];
+$finishFrom = date('Y-m-d', strtotime($today . ' -6 days'));
+$recent = teaching_occurrences($pdo, $finishFrom, $today, null);
+$recentCounts = occurrence_student_counts($pdo, array_filter($recent, fn($o) => $o['teacher_id'] === $teacherId));
+foreach ($recent as $o) {
+    if ($o['teacher_id'] !== $teacherId) {
+        continue;
+    }
+    if ($o['date'] === $today && $o['start_time'] > $nowTime) {
+        continue;
+    }
+    $k = $o['class_session_id'] . '|' . $o['date'];
+    $booked = $recentCounts[$k] ?? 0;
+    $m = $marked[$k] ?? null;
+    if ($m === null) {
+        $mq = $pdo->prepare("SELECT COUNT(*) FROM attendance WHERE class_session_id = :s AND DATE(attendance_date) = :d");
+        $mq->execute(['s' => $o['class_session_id'], 'd' => $o['date']]);
+        $m = (int)$mq->fetchColumn();
+    }
+    if ($booked > 0 && $m < $booked) {
+        $o['booked'] = $booked;
+        $o['marked'] = $m;
+        $toFinish[] = $o;
+    }
+}
+
+// Hours taught this month (from the teacher's own check-in / check-out).
+$monthMinutes = 0;
+foreach (teacher_hours_log($pdo, $teacherId, date('Y-m-01', $nowTs), $today) as $h) {
+    $monthMinutes += $h['minutes'];
+}
+$openThisWeek = count(array_filter($open, fn($o) => $o['week'] === 0));
+
+$branchNames = [];
+foreach ($occ as $o) {
+    $branchNames[(int)$o['branch_id']] = !empty($o['is_online']) ? 'Online' : $o['branch_name'];
+}
+asort($branchNames);
+
+$hour = (int)date('G', $nowTs);
+$greeting = $hour < 12 ? 'Good morning' : ($hour < 18 ? 'Good afternoon' : 'Good evening');
+$firstName = trim(explode(' ', (string)$me['full_name'])[0] ?? '');
+
+$viewUrl = static fn(array $o): string => BASE_URL . '/modules/admin/attendance/view.php?class_session_id='
+    . (int)$o['class_session_id'] . '&date=' . urlencode($o['date']);
+$where = static fn(array $o): string => !empty($o['is_online']) ? 'Online' : $o['branch_name'] . ' branch';
+$modeTag = static fn(array $o): string => !empty($o['is_online'])
+    ? '<span class="rd-tag rd-tag-online">Online</span>'
+    : '<span class="rd-tag rd-tag-inperson">In-person</span>';
+$dayFull = static fn(string $d): string => date('l', strtotime($d));
 
 require_once __DIR__ . '/../../includes/sidebar.php';
 ?>
-
-<style>
-    /* "Take Over" needs to stand out from the plain Take Attendance / View / Release
-       text links next to it — it's the action a teacher is most likely scanning for
-       on an unassigned session, so it gets its own button, styled like .primary-btn
-       (soft vertical gradient + colored shadow) but in green instead of brand brown. */
-    .take-over-btn {
-        display:inline-flex; align-items:center; gap:6px;
-        background:linear-gradient(180deg, #37a373 0%, #1f7a52 100%);
-        color:#fff; border:none;
-        padding:10px 20px; border-radius:10px; font-weight:700; font-size:13px;
-        letter-spacing:.2px; cursor:pointer; white-space:nowrap;
-        box-shadow:0 3px 10px rgba(31,122,82,.32);
-        transition:all .18s ease;
-    }
-    .take-over-btn:hover {
-        background:linear-gradient(180deg, #2c8b63 0%, #14563a 100%);
-        transform:translateY(-1px);
-        box-shadow:0 5px 14px rgba(20,86,58,.4);
-    }
-    .take-over-btn:active { transform:translateY(0); box-shadow:0 2px 6px rgba(20,86,58,.35); }
-    .take-over-btn:disabled { opacity:.6; cursor:default; transform:none; box-shadow:none; }
-    .unassigned-flag {
-        display:inline-block; font-size:11px; font-weight:700; color:#9a6700;
-        background:#fdf0d8; padding:2px 8px; border-radius:999px; margin-bottom:6px;
-        text-transform:uppercase; letter-spacing:.3px;
-    }
-
-    /* Branch tabs for "My Weekly Sessions" — segmented pill control, one board shown at a time. */
-    .branch-tabs {
-        display: flex; gap: 4px; flex-wrap: wrap;
-        background: var(--card-bg, #fffaf5);
-        border: 1px solid var(--border-light, #e8ddd3);
-        border-radius: 14px;
-        padding: 5px;
-        margin-bottom: 18px;
-    }
-    .branch-tab {
-        display: inline-flex; align-items: center; gap: 8px;
-        background: transparent; border: none; border-radius: 10px;
-        padding: 9px 16px; cursor: pointer; white-space: nowrap;
-        font-family: 'Inter', Arial, sans-serif; font-size: 13.5px; font-weight: 600;
-        color: var(--text-muted, #6d584a);
-        transition: background .18s ease, color .18s ease, box-shadow .18s ease;
-    }
-    .branch-tab:hover { background: rgba(139, 69, 30, .08); color: var(--primary-dark, #6e3415); }
-    .branch-tab.active {
-        background: linear-gradient(180deg, #9c5226 0%, var(--primary-dark) 100%);
-        color: #fff;
-        box-shadow: 0 3px 10px rgba(139, 69, 30, .3);
-    }
-    .branch-tab-count {
-        font-family: 'Inter', Arial, sans-serif;
-        font-size: 11px; font-weight: 700; min-width: 20px; text-align: center;
-        background: rgba(139, 69, 30, .12); color: var(--primary-dark, #6e3415);
-        padding: 2px 8px; border-radius: 999px;
-    }
-    .branch-tab.active .branch-tab-count { background: rgba(255, 255, 255, .25); color: #fff; }
-    .branch-tab-panel { display: none; }
-    .branch-tab-panel.active { display: block; animation: branchTabFade .18s ease; }
-    @keyframes branchTabFade {
-        from { opacity: 0; transform: translateY(3px); }
-        to   { opacity: 1; transform: none; }
-    }
-
-    /* Pending Attendance card doubles as a link now — give it a persistent
-       (not just hover) accent bar when there's actually something pending. */
-    .dashboard-card-alert::after {
-        opacity: 1;
-        background: linear-gradient(90deg, #d9534f 0%, #a83229 100%);
-    }
-
-    /* "Now" / "Next" badges on the Today's Sessions table, so a teacher can spot
-       the current or upcoming class without reading every start time. */
-    .pill-live, .pill-next {
-        display: inline-flex; align-items: center; gap: 4px;
-        font-size: 10px; font-weight: 800; text-transform: uppercase;
-        letter-spacing: .4px; padding: 2px 8px; border-radius: 999px;
-        margin-left: 8px; vertical-align: middle;
-    }
-    .pill-live { background: #fdeaea; color: #c0392b; }
-    .pill-live::before {
-        content: ''; width: 6px; height: 6px; border-radius: 50%; background: #c0392b;
-        animation: pillLivePulse 1.4s ease-in-out infinite;
-    }
-    @keyframes pillLivePulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
-    .pill-next { background: var(--border-light); color: var(--text-muted); }
-    tr.session-row-live { background: rgba(192, 57, 43, .06); }
-    tr.session-row-next { background: rgba(109, 88, 74, .05); }
-
-    /* Slim welcome line instead of a full content-card — the greeting itself
-       carries little day-to-day value, so it shouldn't push the actionable
-       cards further down the page. */
-    .teacher-welcome-bar {
-        display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;
-        margin-bottom: 18px;
-    }
-    .teacher-welcome-name {
-        font-family: 'Playfair Display', serif; font-size: 19px; font-weight: 700;
-        color: var(--text-main);
-    }
-    .teacher-welcome-meta { font-size: 13px; color: var(--text-muted); }
-
-    /* Offset for the sticky topbar when the "Today's Sessions" stat card
-       jumps down to this section via #today-sessions. */
-    #today-sessions { scroll-margin-top: 90px; }
-
-    /* Take Attendance / View, greyed out until the teacher has taken over an
-       unassigned (or someone else's) session — nudges "claim it first". */
-    .disabled-link {
-        color: var(--text-muted); opacity: .55; cursor: not-allowed;
-        text-decoration: none;
-    }
-</style>
-
 <main class="main-content">
     <div class="topbar">
-        <h1>Teacher Dashboard</h1>
+        <h1><?php echo e($greeting . ($firstName !== '' ? ', ' . $firstName : '')); ?></h1>
+        <div class="user-info"><a class="user-info-me" href="<?php echo BASE_URL; ?>/modules/account/profile.php" title="My profile">Welcome, <?php echo e($me['full_name']); ?></a></div>
     </div>
 
-    <div class="page-content">
-        <div class="teacher-welcome-bar">
-            <span class="teacher-welcome-name">Welcome, <?php echo e($teacher['full_name']); ?></span>
-            <span class="teacher-welcome-meta">
-                <?php echo e($teacher['employee_code']); ?>
-                <?php if (!empty($teacher['specialization'])): ?>
-                    &middot; <?php echo e($teacher['specialization']); ?>
-                <?php endif; ?>
-            </span>
+    <div class="page-content rd-stack">
+        <?php flash_render(); ?>
+        <div class="rd-muted"><?php echo e(date('l, j F', $nowTs)); ?> · <?php echo e(fmt_time12($nowTime)); ?></div>
+
+        <div class="rd-tiles">
+            <a href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php" class="rd-tile">
+                <div class="rd-muted">My classes this week</div>
+                <div class="rd-tile-v"><?php echo (int)$myThisWeek; ?></div>
+            </a>
+            <a href="<?php echo BASE_URL; ?>/modules/teacher/hours.php" class="rd-tile">
+                <div class="rd-muted">Hours taught in <?php echo e(date('F', $nowTs)); ?></div>
+                <div class="rd-tile-v"><?php echo e(fmt_hours($monthMinutes)); ?></div>
+            </a>
+            <a href="#finish" class="rd-tile <?php echo $toFinish ? 'rd-tile-warn' : ''; ?>">
+                <div class="rd-muted">Attendance to finish</div>
+                <div class="rd-tile-v"><?php echo count($toFinish); ?> <span class="rd-small"><?php echo count($toFinish) === 1 ? 'class' : 'classes'; ?></span></div>
+            </a>
+            <a href="#open" class="rd-tile">
+                <div class="rd-muted">Open classes this week</div>
+                <div class="rd-tile-v"><?php echo (int)$openThisWeek; ?> <span class="rd-small" style="color:var(--primary);">need a teacher →</span></div>
+            </a>
         </div>
 
-        <div class="dashboard-grid">
-            <div class="dashboard-card">
-                <h3>Branch Classes</h3>
-                <div class="number"><?php echo e($totalClasses); ?></div>
-            </div>
-
-            <div class="dashboard-card">
-                <h3>My Students</h3>
-                <div class="number"><?php echo e($totalStudents); ?></div>
-            </div>
-
-            <a href="#today-sessions" class="dashboard-card">
-                <h3>Today’s Sessions</h3>
-                <div class="number"><?php echo count($todaySessions); ?></div>
-            </a>
-
-            <?php if ($showAttendance): ?>
-            <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="dashboard-card<?php echo $pendingAttendance > 0 ? ' dashboard-card-alert' : ''; ?>">
-                <h3>Pending Attendance</h3>
-                <div class="number"><?php echo e($pendingAttendance); ?></div>
-            </a>
+        <!-- TODAY -->
+        <section class="rd-card" aria-labelledby="todayT">
+            <h2 class="rd-h2" id="todayT">Today</h2>
+            <div class="rd-sub">Check in when you start teaching and check out when you finish. Your hours are recorded separately from student attendance.</div>
+            <?php if (!$todayMine): ?>
+                <div class="rd-muted" style="padding:16px 0 4px;">You're not teaching any classes today. Pick one from <a href="#open">Open classes</a> below.</div>
             <?php endif; ?>
-        </div>
-
-        <div class="content-card" id="today-sessions">
-            <div class="page-title-row">
-                <div>
-                    <h2><?php echo e($today); ?> <span class="muted-text" style="font-weight:400;">(<?php echo e($todayDay); ?>)</span></h2>
-                </div>
-
-                <?php if ($showAttendance): ?>
-                <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php" class="primary-btn">
-                    Attendance Board
-                </a>
-                <?php endif; ?>
-            </div>
-
-            <div class="table-scroll">
-                <table>
-                    <thead>
-                    <tr>
-                        <th>Time</th>
-                        <th>Class</th>
-                        <th>Branch</th>
-                        <th>Students</th>
-                        <th>Attendance</th>
-                        <th>Teacher</th>
-                    </tr>
-                    </thead>
-
-                    <tbody>
-                    <?php if (empty($todaySessions)): ?>
-                        <tr>
-                            <td data-label="" colspan="6">No sessions scheduled today.</td>
-                        </tr>
-                    <?php endif; ?>
-
-                    <?php $nowTime = date('H:i:s'); $nextMarked = false; ?>
-                    <?php foreach ($todaySessions as $session):
-                        $occTeacher = $sessionTeachers[$session['class_session_id'] . '|' . $today] ?? null;
-                        $isMine     = $occTeacher && $occTeacher['teacher_id'] === (int)$teacherId;
-                        $isLive     = $nowTime >= $session['start_time'] && $nowTime < $session['end_time'];
-                        $isNext     = !$isLive && !$nextMarked && $session['start_time'] > $nowTime;
-                        if ($isNext) { $nextMarked = true; }
-                    ?>
-                        <tr class="<?php echo $isLive ? 'session-row-live' : ($isNext ? 'session-row-next' : ''); ?>">
-                            <td data-label="Time">
-                                <?php echo e(substr($session['start_time'], 0, 5)); ?>
-                                -
-                                <?php echo e(substr($session['end_time'], 0, 5)); ?>
-                                <?php if ($isLive): ?>
-                                    <span class="pill pill-live">Now</span>
-                                <?php elseif ($isNext): ?>
-                                    <span class="pill pill-next">Next</span>
-                                <?php endif; ?>
-                            </td>
-
-                            <td data-label="Class">
-                                <?php echo e($session['class_name']); ?><br>
-                                <small><?php echo e($session['class_code']); ?></small>
-                            </td>
-
-                            <td data-label="Branch"><?php echo e($session['branch_name']); ?></td>
-
-                            <td data-label="Students"><?php echo e($session['student_count']); ?></td>
-
-                            <td data-label="Attendance">
-                                <?php if ($showAttendance && $isMine): ?>
-                                <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/take.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">
-                                    Take Attendance
-                                </a>
-                                <br>
-                                <a href="<?php echo BASE_URL; ?>/modules/admin/attendance/view.php?class_session_id=<?php echo e($session['class_session_id']); ?>&date=<?php echo e($today); ?>">
-                                    View
-                                </a>
-                                <?php elseif ($showAttendance): ?>
-                                <span class="disabled-link" title="Take over this session to manage its attendance">Take Attendance</span>
-                                <br>
-                                <span class="disabled-link" title="Take over this session to manage its attendance">View</span>
+            <?php foreach ($todayMine as $o):
+                $c = $clocks[$o['key']] ?? null;
+                $hasIn = $c && $c['check_in'];
+                $hasOut = $c && $c['check_out'];
+                $mins = teacher_clock_minutes($c);
+                $done = $o['students'] > 0 && $o['marked'] >= $o['students'];
+            ?>
+                <div class="rd-list-row" style="align-items:flex-start;">
+                    <div class="rd-time"><b><?php echo e(fmt_time12($o['start_time'])); ?></b><span class="rd-muted rd-small">to <?php echo e(fmt_time12($o['end_time'])); ?></span></div>
+                    <div class="rd-grow">
+                        <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?></div>
+                        <div class="rd-muted" style="margin-top:3px;"><?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?> · Attendance <?php echo (int)$o['marked']; ?> of <?php echo (int)$o['students']; ?> done</div>
+                        <div class="rd-clock">
+                            <span class="rd-dot <?php echo $hasIn && !$hasOut ? 'rd-dot-on' : ''; ?>" aria-hidden="true"></span>
+                            <strong>
+                                <?php if (!$c || $c['status'] === 'TAUGHT'): ?>
+                                    <?php echo !$hasIn ? 'Not checked in yet' : ($hasOut ? 'Checked in ' . e(fmt_time12($c['check_in'])) . ' · out ' . e(fmt_time12($c['check_out'])) : 'Teaching now · checked in ' . e(fmt_time12($c['check_in']))); ?>
                                 <?php else: ?>
-                                <span class="muted-text">&mdash;</span>
+                                    <?php echo $c['status'] === 'COVERED' ? 'Another teacher covered' : 'Class not held'; ?>
                                 <?php endif; ?>
-                            </td>
-
-                            <td data-label="Teacher">
-                                <span class="session-teacher-control" data-session="<?php echo (int)$session['class_session_id']; ?>" data-date="<?php echo e($today); ?>">
-                                    <?php if ($isMine): ?>
-                                        <span class="pill pill-success">You're teaching</span>
-                                        <button type="button" class="btn-link action-danger sessReleaseBtn">Release</button>
-                                    <?php elseif ($occTeacher): ?>
-                                        <small class="muted-text">Taken over by <?php echo e($occTeacher['full_name']); ?></small>
-                                    <?php else: ?>
-                                        <span class="unassigned-flag" style="display:block;width:fit-content;">Unassigned</span>
-                                        <button type="button" class="take-over-btn sessTakeOverBtn">Take Over</button>
-                                    <?php endif; ?>
-                                    <small class="control-status muted-text"></small>
-                                </span>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-        <div class="content-card">
-            <div class="page-title-row">
-                <div>
-                    <h2>My Weekly Sessions</h2>
-                    <p class="muted-text">All active weekly sessions across every branch — any teacher can take over any session.</p>
-                </div>
-                <a href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php" class="primary-btn">Manage My Classes</a>
-            </div>
-
-            <?php if (empty($upcomingSessions)): ?>
-                <div class="kanban-empty">No active sessions assigned.</div>
-            <?php else: ?>
-                <?php $cardColors = ['#8b451e','#b36633','#c47253','#7a3a12','#a05228','#d4814a','#6e3415']; ?>
-
-                <div class="branch-tabs" role="tablist">
-                    <?php $branchTabIndex = 0; ?>
-                    <?php foreach ($weekByBranch as $bid => $branchData): ?>
-                    <button type="button" role="tab" class="branch-tab<?php echo $bid === $defaultBranchId ? ' active' : ''; ?>" data-branch-tab="<?php echo $branchTabIndex; ?>">
-                        <?php echo e($branchData['branch_name']); ?>
-                        <span class="branch-tab-count"><?php echo $branchData['count']; ?></span>
-                    </button>
-                    <?php $branchTabIndex++; ?>
-                    <?php endforeach; ?>
-                </div>
-
-                <div class="branch-tab-panels">
-                    <?php $branchTabIndex = 0; ?>
-                    <?php foreach ($weekByBranch as $bid => $branchData): ?>
-                    <div class="branch-tab-panel<?php echo $bid === $defaultBranchId ? ' active' : ''; ?>" data-branch-panel="<?php echo $branchTabIndex; ?>">
-                        <?php $activeDays = array_filter($branchData['days'], fn($s) => !empty($s)); ?>
-                        <div class="kanban-board">
-                            <?php foreach ($activeDays as $day => $sessions): ?>
-                            <div class="kanban-col">
-                                <div class="kanban-col-header">
-                                    <span class="kanban-col-title"><?php echo ucfirst(strtolower($day)); ?></span>
-                                    <span class="kanban-col-count"><?php echo count($sessions); ?></span>
-                                </div>
-
-                                <?php foreach ($sessions as $s):
-                                    $accentColor = $cardColors[$s['class_id'] % count($cardColors)];
-                                    $occDate     = getSessionDateForSelectedWeek($today, $day);
-                                    $occTeacher  = $sessionTeachers[$s['class_session_id'] . '|' . $occDate] ?? null;
-                                    $isMine      = $occTeacher && $occTeacher['teacher_id'] === (int)$teacherId;
-                                ?>
-                                <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">
-                                    <div class="kanban-card-title"><?php echo e($s['class_name']); ?></div>
-                                    <div class="kanban-card-code"><?php echo e($s['class_code']); ?></div>
-                                    <div class="kanban-card-footer">
-                                        <span class="kanban-card-time">
-                                            <?php echo e(substr($s['start_time'], 0, 5)); ?> – <?php echo e(substr($s['end_time'], 0, 5)); ?>
-                                        </span>
-                                        <span class="kanban-card-students">
-                                            <?php echo e($s['student_count']); ?> student<?php echo (int)$s['student_count'] !== 1 ? 's' : ''; ?>
-                                        </span>
-                                    </div>
-                                    <div class="kanban-card-footer" style="border-top:1px dashed var(--border-light);margin-top:8px;padding-top:8px;">
-                                        <span class="session-teacher-control" data-session="<?php echo (int)$s['class_session_id']; ?>" data-date="<?php echo e($occDate); ?>">
-                                            <?php if ($isMine): ?>
-                                                <span class="pill pill-success">You're teaching <?php echo e(date('j M', strtotime($occDate))); ?></span>
-                                                <button type="button" class="btn-link action-danger sessReleaseBtn">Release</button>
-                                            <?php elseif ($occTeacher): ?>
-                                                <small class="muted-text">Taken over by <?php echo e($occTeacher['full_name']); ?> (<?php echo e(date('j M', strtotime($occDate))); ?>)</small>
-                                            <?php else: ?>
-                                                <span class="unassigned-flag" style="display:block;width:fit-content;">Unassigned</span>
-                                                <button type="button" class="take-over-btn sessTakeOverBtn">Take Over <?php echo e(date('j M', strtotime($occDate))); ?></button>
-                                            <?php endif; ?>
-                                            <small class="control-status muted-text"></small>
-                                        </span>
-                                    </div>
-                                </div>
-                                <?php endforeach; ?>
-                            </div>
-                            <?php endforeach; ?>
+                            </strong>
+                            <span class="rd-muted"><?php echo $hasOut ? e(fmt_hours($mins)) . ' recorded' : 'Scheduled ' . e(fmt_time12($o['start_time'])) . '–' . e(fmt_time12($o['end_time'])); ?></span>
                         </div>
                     </div>
-                    <?php $branchTabIndex++; ?>
-                    <?php endforeach; ?>
+                    <div class="rd-acts">
+                        <?php if (!$c || $c['status'] === 'TAUGHT'): ?>
+                            <?php if (!$hasIn): ?>
+                                <button type="button" class="rd-btn rd-btn-green js-clock" data-action="in" data-session="<?php echo (int)$o['class_session_id']; ?>" data-date="<?php echo e($o['date']); ?>">Check in</button>
+                            <?php elseif (!$hasOut): ?>
+                                <button type="button" class="rd-btn rd-btn-green js-clock" data-action="out" data-session="<?php echo (int)$o['class_session_id']; ?>" data-date="<?php echo e($o['date']); ?>">Check out</button>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                        <?php if (!empty($o['is_online']) && !empty($o['meeting_link'])): ?>
+                            <a class="rd-btn rd-btn-ghost" href="<?php echo e($o['meeting_link']); ?>" target="_blank" rel="noopener">Open meeting link</a>
+                        <?php endif; ?>
+                        <a class="rd-btn <?php echo $done ? 'rd-btn-ghost' : 'rd-btn-primary'; ?>" href="<?php echo e($viewUrl($o)); ?>"><?php echo $done ? 'View attendance' : 'Take attendance'; ?></a>
+                    </div>
                 </div>
+            <?php endforeach; ?>
+        </section>
+
+        <?php if ($toFinish): ?>
+        <section class="rd-card rd-card-alert" id="finish" aria-labelledby="finT">
+            <h2 class="rd-h2" id="finT">Attendance to finish</h2>
+            <div class="rd-sub">Your classes in the last 7 days where some students aren't marked yet. No credit is used until they're marked.</div>
+            <?php foreach ($toFinish as $o): ?>
+                <div class="rd-list-row">
+                    <div class="rd-dblock"><div class="d1"><?php echo e(date('D', strtotime($o['date']))); ?></div><div class="d2"><?php echo e(date('j', strtotime($o['date']))); ?></div><div class="d3"><?php echo e(date('M', strtotime($o['date']))); ?></div></div>
+                    <div class="rd-grow">
+                        <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?></div>
+                        <div class="rd-muted"><?php echo e(fmt_time12($o['start_time'])); ?> · <?php echo e($where($o)); ?> · <?php echo (int)$o['marked']; ?> of <?php echo (int)$o['booked']; ?> marked</div>
+                    </div>
+                    <a class="rd-btn rd-btn-primary" href="<?php echo e($viewUrl($o)); ?>">Finish attendance</a>
+                </div>
+            <?php endforeach; ?>
+        </section>
+        <?php endif; ?>
+
+        <!-- COMING UP -->
+        <section class="rd-card" aria-labelledby="comT">
+            <h2 class="rd-h2" id="comT">Coming up</h2>
+            <div class="rd-sub">Classes you're teaching in the next 2 weeks, in-person and online.</div>
+            <?php if (!$coming): ?>
+                <div class="rd-muted" style="padding:16px 0 4px;">Nothing coming up. Pick a class from Open classes below.</div>
             <?php endif; ?>
-        </div>
+            <?php $lastDate = null; foreach ($coming as $o): ?>
+                <?php if ($o['date'] !== $lastDate): $lastDate = $o['date']; ?>
+                    <div class="rd-group-label"><?php echo e(date('l, j M', strtotime($o['date']))); ?></div>
+                <?php endif; ?>
+                <div class="rd-list-row js-occ" data-session="<?php echo (int)$o['class_session_id']; ?>" data-date="<?php echo e($o['date']); ?>">
+                    <div class="rd-time"><b><?php echo e(fmt_time12($o['start_time'])); ?></b><span class="rd-muted rd-small">to <?php echo e(fmt_time12($o['end_time'])); ?></span></div>
+                    <div class="rd-grow">
+                        <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?>
+                            <?php if ((int)$o['usual_teacher_id'] === $teacherId): ?><span class="rd-tag rd-tag-ok">Your regular class</span><?php endif; ?>
+                        </div>
+                        <div class="rd-muted" style="margin-top:3px;"><?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?></div>
+                    </div>
+                    <div class="rd-acts js-acts">
+                        <?php if (!empty($o['is_online']) && (int)$o['usual_teacher_id'] === $teacherId): ?>
+                            <?php // Their own online class: nothing to release (no sign-up row) — it's theirs every week. ?>
+                            <a class="rd-btn rd-btn-quiet" href="<?php echo BASE_URL; ?>/modules/teacher/classes/index.php?type=online">Manage</a>
+                        <?php else: ?>
+                            <button type="button" class="rd-btn rd-btn-quiet js-drop" data-label="<?php echo e($o['class_name'] . ' on ' . date('D j M', strtotime($o['date']))); ?>">Can't make it</button>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+        </section>
+
+        <!-- OPEN CLASSES -->
+        <section class="rd-card" id="open" aria-labelledby="openT">
+            <h2 class="rd-h2" id="openT">Open classes — need a teacher</h2>
+            <div class="rd-sub">First come, first served. Sign up for one date, or every week.</div>
+
+            <div class="rd-pills" style="margin-top:16px;" role="group" aria-label="Week">
+                <?php for ($w = 0; $w < 3; $w++):
+                    $ws = date('Y-m-d', strtotime($weekStart . " +" . ($w * 7) . " days"));
+                    $we = date('Y-m-d', strtotime($ws . ' +6 days'));
+                    $lab = ['This week', 'Next week', 'Week after'][$w];
+                ?>
+                    <button type="button" class="rd-pill js-week" data-week="<?php echo $w; ?>" aria-pressed="<?php echo $w === 0 ? 'true' : 'false'; ?>"><?php echo $lab; ?> <span class="rd-pill-sub">· <?php echo e(date(date('M', strtotime($ws)) === date('M', strtotime($we)) ? 'j' : 'j M', strtotime($ws)) . '–' . date('j M', strtotime($we))); ?></span></button>
+                <?php endfor; ?>
+            </div>
+            <div class="rd-pills" style="margin-top:10px;" role="group" aria-label="Branch">
+                <button type="button" class="rd-pill js-branch" data-branch="" aria-pressed="true">All</button>
+                <?php foreach (array_unique($branchNames) as $bName): ?>
+                    <button type="button" class="rd-pill js-branch" data-branch="<?php echo e($bName); ?>" aria-pressed="false"><?php echo e($bName); ?></button>
+                <?php endforeach; ?>
+            </div>
+
+            <div style="margin-top:12px;" id="openList">
+                <?php foreach ($open as $o): ?>
+                    <div class="rd-list-row js-occ js-open" data-week="<?php echo (int)$o['week']; ?>" data-branch="<?php echo e(!empty($o['is_online']) ? 'Online' : $o['branch_name']); ?>"
+                         data-session="<?php echo (int)$o['class_session_id']; ?>" data-date="<?php echo e($o['date']); ?>" data-day="<?php echo e($dayFull($o['date'])); ?>">
+                        <div class="rd-dblock"><div class="d1"><?php echo e(date('D', strtotime($o['date']))); ?></div><div class="d2"><?php echo e(date('j', strtotime($o['date']))); ?></div><div class="d3"><?php echo e(date('M', strtotime($o['date']))); ?></div></div>
+                        <div class="rd-grow">
+                            <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?>
+                                <?php if ($o['date'] === $today): ?><span class="rd-tag rd-tag-now">Today</span><?php endif; ?>
+                            </div>
+                            <div class="rd-muted" style="margin-top:3px;"><?php echo e(fmt_time12($o['start_time'])); ?>–<?php echo e(fmt_time12($o['end_time'])); ?> · <?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?><?php if ($o['usual_teacher_name']): ?> · usually <?php echo e($o['usual_teacher_name']); ?><?php endif; ?></div>
+                        </div>
+                        <div class="rd-acts js-acts">
+                            <button type="button" class="rd-btn rd-btn-primary js-claim" data-label="<?php echo e($o['class_name'] . ' on ' . date('D j M', strtotime($o['date']))); ?>">I'll teach</button>
+                            <button type="button" class="rd-btn rd-btn-ghost js-weekly">Every <?php echo e($dayFull($o['date'])); ?></button>
+                        </div>
+                    </div>
+                <?php endforeach; ?>
+                <div class="rd-list-row rd-muted js-empty" hidden>Every class in this view has a teacher. Nothing to pick up.</div>
+            </div>
+
+            <?php if ($others): ?>
+            <details style="margin-top:14px;border-top:1px solid var(--border-light);padding-top:12px;">
+                <summary class="rd-btn rd-btn-ghost" style="list-style:none;">Show classes other teachers are teaching (<?php echo count($others); ?>)</summary>
+                <?php foreach ($others as $o): ?>
+                    <div class="rd-list-row js-other" data-week="<?php echo (int)$o['week']; ?>">
+                        <div class="rd-dblock"><div class="d1"><?php echo e(date('D', strtotime($o['date']))); ?></div><div class="d2"><?php echo e(date('j', strtotime($o['date']))); ?></div><div class="d3"><?php echo e(date('M', strtotime($o['date']))); ?></div></div>
+                        <div class="rd-grow">
+                            <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?></div>
+                            <div class="rd-muted"><?php echo e(fmt_time12($o['start_time'])); ?>–<?php echo e(fmt_time12($o['end_time'])); ?> · <?php echo e($where($o)); ?></div>
+                        </div>
+                        <div class="rd-muted" style="font-weight:600;"><?php echo e($o['teacher_name']); ?> is teaching</div>
+                    </div>
+                <?php endforeach; ?>
+            </details>
+            <?php endif; ?>
+        </section>
     </div>
 
 <script>
 (function () {
-    var tabs = document.querySelectorAll('.branch-tabs .branch-tab');
-    tabs.forEach(function (tab) {
-        tab.addEventListener('click', function () {
-            tabs.forEach(function (t) { t.classList.remove('active'); });
-            document.querySelectorAll('.branch-tab-panels .branch-tab-panel').forEach(function (p) { p.classList.remove('active'); });
-            tab.classList.add('active');
-            var panel = document.querySelector('.branch-tab-panels .branch-tab-panel[data-branch-panel="' + tab.getAttribute('data-branch-tab') + '"]');
-            if (panel) { panel.classList.add('active'); }
+    var TID = <?php echo (int)$teacherId; ?>;
+    var SET = '<?php echo BASE_URL; ?>/modules/admin/attendance/set-teacher.php';
+    var REL = '<?php echo BASE_URL; ?>/modules/admin/attendance/release-teacher.php';
+    var CLOCK = '<?php echo BASE_URL; ?>/modules/teacher/clock.php';
+    var TODAY = '<?php echo e($today); ?>';
+
+    function claim(s, d) { return rdPost(SET, { class_session_id: s, date: d, teacher_id: TID }); }
+    function release(s, d) { return rdPost(REL, { class_session_id: s, date: d }); }
+    // Reload onto the Today card (where the new class now sits with Check in), with msg as a toast.
+    function toToday(msg) {
+        var u = new URL(window.location.href);
+        u.searchParams.set('rd_msg', msg);
+        u.hash = 'todayT';
+        window.location.href = u.href;
+    }
+
+    // Week / branch filters for Open classes.
+    var week = '0', branch = '';
+    function applyFilters() {
+        var shown = 0;
+        document.querySelectorAll('.js-open').forEach(function (row) {
+            var ok = row.getAttribute('data-week') === week && (!branch || row.getAttribute('data-branch') === branch) && !row.classList.contains('is-taken');
+            row.hidden = !ok;
+            if (ok) { shown++; }
+        });
+        document.querySelector('.js-empty').hidden = shown > 0;
+    }
+    document.querySelectorAll('.js-week').forEach(function (b) {
+        b.addEventListener('click', function () {
+            document.querySelectorAll('.js-week').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+            b.setAttribute('aria-pressed', 'true'); week = b.getAttribute('data-week'); applyFilters();
         });
     });
-})();
-</script>
+    document.querySelectorAll('.js-branch').forEach(function (b) {
+        b.addEventListener('click', function () {
+            document.querySelectorAll('.js-branch').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+            b.setAttribute('aria-pressed', 'true'); branch = b.getAttribute('data-branch'); applyFilters();
+        });
+    });
+    applyFilters();
 
-<script>
-(function () {
-    var CSRF       = '<?php echo e(csrf_token()); ?>';
-    var TEACHER_ID = '<?php echo (int)$teacherId; ?>';
-    var TAKE_URL   = '<?php echo BASE_URL; ?>/modules/admin/attendance/set-teacher.php';
-    var RELEASE_URL = '<?php echo BASE_URL; ?>/modules/admin/attendance/release-teacher.php';
+    function markTaken(row, text) {
+        row.classList.add('is-taken');
+        row.querySelector('.js-acts').innerHTML = '<span class="rd-tag rd-tag-ok">' + text + '</span>';
+    }
+    function restore(row, html) {
+        row.classList.remove('is-taken');
+        row.querySelector('.js-acts').innerHTML = html;
+        applyFilters();
+    }
 
     document.addEventListener('click', function (e) {
-        var takeBtn    = e.target.closest('.sessTakeOverBtn');
-        var releaseBtn = e.target.closest('.sessReleaseBtn');
-        var btn        = takeBtn || releaseBtn;
+        var btn = e.target.closest('.js-claim, .js-weekly, .js-drop, .js-clock');
         if (!btn) { return; }
+        var row = btn.closest('.js-occ');
 
-        var confirmMsg = takeBtn
-            ? 'Take over this session? You will be marked as the teacher for this occurrence.'
-            : 'Release this session? It will become unassigned again.';
-        if (!confirm(confirmMsg)) { return; }
-
-        var wrap   = btn.closest('.session-teacher-control');
-        var status = wrap.querySelector('.control-status');
-        var body   = new FormData();
-        body.append('csrf_token', CSRF);
-        body.append('class_session_id', wrap.getAttribute('data-session'));
-        body.append('date', wrap.getAttribute('data-date'));
-        if (takeBtn) { body.append('teacher_id', TEACHER_ID); }
-
-        btn.disabled = true;
-        fetch(takeBtn ? TAKE_URL : RELEASE_URL, {
-            method: 'POST', body: body, headers: { 'X-Requested-With': 'fetch' }, credentials: 'same-origin'
-        })
-            .then(function (r) { return r.json().catch(function () { return { ok: false, error: 'Unexpected server response.' }; }); })
-            .then(function (d) {
-                if (d && d.ok) {
-                    window.location.reload();
-                } else {
+        if (btn.classList.contains('js-clock')) {
+            // Location-checked: opens the map sheet, then clocks in / out.
+            btn.disabled = true;
+            rdClock(btn.getAttribute('data-action'), btn.getAttribute('data-session'), btn.getAttribute('data-date'))
+                .then(function (d) {
                     btn.disabled = false;
-                    if (status) { status.textContent = (d && d.error) ? d.error : 'Could not update.'; }
-                }
-            })
-            .catch(function () {
-                btn.disabled = false;
-                if (status) { status.textContent = 'Network error.'; }
+                    if (d && d.ok) { rdReloadWithMsg(d.message); }
+                });
+            return;
+        }
+
+        var s = row.getAttribute('data-session'), d = row.getAttribute('data-date');
+        var actsHtml = row.querySelector('.js-acts').innerHTML;
+
+        if (btn.classList.contains('js-claim')) {
+            btn.disabled = true;
+            claim(s, d).then(function (r) {
+                if (!r.ok) { btn.disabled = false; rdToast(r.error || 'Could not sign up.'); return; }
+                // A class today belongs under Today with its Check in button.
+                if (d === TODAY) { toToday('You’re teaching ' + btn.getAttribute('data-label') + '. It’s under Today — check in when you start.'); return; }
+                markTaken(row, '✓ You’re teaching');
+                rdToast('You’re teaching ' + btn.getAttribute('data-label') + '.', function () {
+                    release(s, d).then(function (u) { if (u.ok) { restore(row, actsHtml); } else { rdToast(u.error || 'Could not undo.'); } });
+                });
             });
+        } else if (btn.classList.contains('js-weekly')) {
+            var day = row.getAttribute('data-day');
+            var rows = Array.prototype.filter.call(document.querySelectorAll('.js-open'), function (r) {
+                return r.getAttribute('data-session') === s && !r.classList.contains('is-taken') && r.getAttribute('data-date') >= d;
+            });
+            btn.disabled = true;
+            var done = [], htmls = rows.map(function (r) { return r.querySelector('.js-acts').innerHTML; });
+            rows.reduce(function (p, r) {
+                return p.then(function () {
+                    return claim(s, r.getAttribute('data-date')).then(function (res) { if (res.ok) { done.push(r); markTaken(r, '✓ You’re teaching'); } });
+                });
+            }, Promise.resolve()).then(function () {
+                if (!done.length) { btn.disabled = false; rdToast('Those dates were already taken.'); return; }
+                var msg = 'You’re teaching every ' + day + ' — ' + done.length + ' date' + (done.length > 1 ? 's' : '') + ' added.';
+                if (done.some(function (r) { return r.getAttribute('data-date') === TODAY; })) {
+                    toToday(msg + ' Today’s class is under Today — check in when you start.');
+                    return;
+                }
+                rdToast(msg, function () {
+                    done.forEach(function (r) {
+                        release(s, r.getAttribute('data-date')).then(function () { restore(r, htmls[rows.indexOf(r)]); });
+                    });
+                });
+            });
+        } else if (btn.classList.contains('js-drop')) {
+            if (!confirm('Give up ' + btn.getAttribute('data-label') + '? It goes back to Open classes for another teacher.')) { return; }
+            btn.disabled = true;
+            release(s, d).then(function (r) {
+                if (!r.ok) { btn.disabled = false; rdToast(r.error || 'Could not release.'); return; }
+                row.style.opacity = '.5';
+                row.querySelector('.js-acts').innerHTML = '<span class="rd-tag rd-tag-neutral">Released</span>';
+                rdToast('Released ' + btn.getAttribute('data-label') + '. It’s now in Open classes.', function () {
+                    claim(s, d).then(function (u) { if (u.ok) { row.style.opacity = ''; row.querySelector('.js-acts').innerHTML = actsHtml; } else { rdToast(u.error || 'Someone else took it.'); } });
+                });
+            });
+        }
     });
 })();
 </script>
-
 <?php require_once __DIR__ . '/../../includes/footer.php'; ?>

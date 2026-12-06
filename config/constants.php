@@ -13,3 +13,7 @@ define('ROLE_PARENT', 'PARENT');
 define('STATUS_ACTIVE', 'ACTIVE');
 define('STATUS_INACTIVE', 'INACTIVE');
 define('STATUS_SUSPENDED', 'SUSPENDED');
+
+// Where Feedback (menu › Feedback) is emailed. Every message is also saved in
+// the portal_feedback table, so nothing is lost if mail is down.
+define('FEEDBACK_EMAIL', 'henryying6001@gmail.com');

@@ -10,44 +10,29 @@ require_feature('module_reports');
 require_permission('view', 'module_reports');
 
 require_once __DIR__ . '/../../../includes/sidebar.php';
-?>
 
+$reports = [
+    ['transaction-report.php', 'Money', 'Payments, billing & deposits', 'One report in two tabs. Payments & billing: invoiced, collected, outstanding and overdue, the trend graph, every payment by fee type. Deposits: held, ageing bands and returned. Excel and PDF.'],
+    ['attendance-report.php', 'Student Attendance', 'Marks, attending & not attending', 'Every attendance mark, filtered by attending, student, group (kids / adults), branch, teacher and status, plus the students who haven’t come for 30+ days and unmarked attendance. Excel and PDF.'],
+    ['teacher-hours.php', 'Teacher Attendance', 'Check-in, hours & classes taught', 'One report in two tabs. Check-in & hours: each teacher’s own check-in and check-out, late starts and missing check-outs. Classes taught: sessions per teacher, month by month, and idle teachers.'],
+    ['student-report.php', 'New Enrolment', 'New students by month', 'Who enrolled this month (or any dates you pick), by branch, class, level and kids / adults, the 12-month intake graph, and the full roster with All students. Excel and PDF.'],
+];
+?>
 <main class="main-content">
     <div class="topbar">
         <h1>Reports</h1>
+        <div class="user-info"><a class="user-info-me" href="<?php echo BASE_URL; ?>/modules/account/profile.php" title="My profile"><?php echo e($_SESSION['full_name'] ?? ''); ?></a></div>
     </div>
-
-    <div class="page-content">
-        <div class="content-card">
-            <h2>Report Center</h2>
-            <p class="muted-text">Four reports, one per subject area. Each exports to Excel and PDF.</p>
-
-            <div class="dashboard-grid mt-20">
-                <a href="transaction-report.php" class="dashboard-card">
-                    <h3>Billing &amp; Transactions</h3>
-                    <div class="number number-md">Money</div>
-                    <p class="muted-text">Invoiced, collected, outstanding and overdue — plus every payment received, split by fee category.</p>
+    <div class="page-content rd-stack">
+        <div class="rd-muted">Pick a report. Every report has its own filters and downloads.</div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;">
+            <?php foreach ($reports as $r): ?>
+                <a class="rd-card rd-stack" href="<?php echo e($r[0]); ?>" style="gap:10px;text-decoration:none;color:var(--text-body);">
+                    <h2 class="rd-h2"><?php echo e($r[1]); ?> <?php if ($r[2] === 'New'): ?><span class="rd-tag rd-tag-info" style="font-family:'Inter',Arial,sans-serif;vertical-align:middle;">New</span><?php else: ?><span class="rd-muted" style="font-family:'Inter',Arial,sans-serif;font-size:13px;font-weight:500;"><?php echo e($r[2]); ?></span><?php endif; ?></h2>
+                    <div class="rd-small" style="color:var(--rd-neutral-fg);line-height:1.55;"><?php echo e($r[3]); ?></div>
+                    <span style="font-weight:700;color:var(--primary);font-size:14px;">Open report →</span>
                 </a>
-
-                <a href="deposit-report.php" class="dashboard-card">
-                    <h3>Deposit Report</h3>
-                    <div class="number number-md">Deposits</div>
-                    <p class="muted-text">Deposits still held, how long they've been held, and what's been returned.</p>
-                </a>
-
-                <a href="attendance-report.php" class="dashboard-card">
-                    <h3>Attendance &amp; Teachers</h3>
-                    <div class="number number-md">Attendance</div>
-                    <p class="muted-text">Attendance by date, class and status, with a per-teacher summary that flags idle teachers.</p>
-                </a>
-
-                <a href="student-report.php" class="dashboard-card">
-                    <h3>Students &amp; Intake</h3>
-                    <div class="number number-md">Students</div>
-                    <p class="muted-text">Roster by branch, class, level and status — set an enrolment date range for new-student intake.</p>
-                </a>
-            </div>
+            <?php endforeach; ?>
         </div>
     </div>
-
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

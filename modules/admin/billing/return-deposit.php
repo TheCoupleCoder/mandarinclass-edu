@@ -66,7 +66,7 @@ if ($id > 0) {
                     'Returned deposit RM' . number_format($returnedAmount, 2) . ' to ' . $deposit['student_name']
                     . ' (' . $deposit['student_code'] . '), originally RM' . number_format((float)$deposit['amount'], 2));
                 flash_set('success', 'Deposit marked as returned.');
-                redirect('modules/admin/billing/return-deposit.php');
+                redirect(rd_return_or('modules/admin/billing/return-deposit.php'));
             } else {
                 $error = 'Could not return this deposit — it may have already been processed.';
             }

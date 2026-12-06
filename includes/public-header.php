@@ -133,6 +133,10 @@ $waUrl          = 'https://wa.me/60166228057';
         <div class="pub-nav-item pub-has-dropdown">
             <button type="button" class="pub-nav-main">We're Hiring</button>
             <div class="pub-nav-submenu">
+                <?php require_once __DIR__ . '/teacher-applications.php'; ?>
+                <?php if (teacher_applications_enabled()): ?>
+                    <a href="<?php echo BASE_URL; ?>/modules/public/teach-with-us.php">✍️ Apply to Teach (online form)</a>
+                <?php endif; ?>
                 <a href="https://mandarinclass.my/v2/job/" target="_blank">💼 Job With Us</a>
                 <a href="https://mandarinclass.my/v2/partnership/" target="_blank">🤝 Partner / Private Tutor Application</a>
             </div>

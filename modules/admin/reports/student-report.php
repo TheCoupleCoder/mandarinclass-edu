@@ -44,12 +44,23 @@ if (is_branch_scoped()) {
 }
 
 $classId   = $_GET['class_id'] ?? '';
+// Kids / adults filter (students.learner_type).
+ensure_student_learner_type_column($pdo);
+$learnerType = strtoupper(trim($_GET['learner_type'] ?? ''));
+if ($learnerType !== 'UNSET' && learner_type_from_input($learnerType) === null) {
+    $learnerType = '';
+}
 $joinedFrom = trim($_GET['joined_from'] ?? '');
 $joinedTo   = trim($_GET['joined_to'] ?? '');
 
-// "New students only" is the intake view of this page: it preselects the current
-// month so the most common question ("who joined this month?") is one click away.
+// New Enrolment report: opens on this month's new students ("who joined this
+// month?"). "All students" (?all=1) drops the date range for the full roster.
 $newOnly = ($_GET['new_only'] ?? '') === '1';
+$showAll = ($_GET['all'] ?? '') === '1';
+$anyFilter = array_intersect_key($_GET, array_flip(['joined_from', 'joined_to', 'status', 'branch_id', 'class_id', 'learner_type', 'page']));
+if (!$showAll && !$anyFilter) {
+    $newOnly = true;
+}
 if ($newOnly && $joinedFrom === '' && $joinedTo === '') {
     $joinedFrom = date('Y-m-01');
     $joinedTo   = date('Y-m-t');
@@ -111,6 +122,13 @@ if ($classId !== '') {
     $params['class_id'] = $classId;
 }
 
+if ($learnerType === 'UNSET') {
+    $sql .= " AND s.learner_type IS NULL ";
+} elseif ($learnerType !== '') {
+    $sql .= " AND s.learner_type = :learner_type ";
+    $params['learner_type'] = $learnerType;
+}
+
 if ($joinedFrom !== '') {
     $sql .= " AND s.enrollment_date >= :joined_from ";
     $params['joined_from'] = $joinedFrom;
@@ -133,12 +151,19 @@ $students = $stmt->fetchAll();
 
 $activeCount   = 0;
 $inactiveCount = 0;
+$kidCount      = 0;
+$adultCount    = 0;
 $noLevelCount  = 0;
 $unclassedCount = 0;
 
 $report = [];
 
 foreach ($students as $st) {
+    if (($st['learner_type'] ?? '') === 'KID') {
+        $kidCount++;
+    } elseif (($st['learner_type'] ?? '') === 'ADULT') {
+        $adultCount++;
+    }
     if ($st['status'] === 'ACTIVE') {
         $activeCount++;
     } else {
@@ -156,6 +181,7 @@ foreach ($students as $st) {
     $report[] = [
         'student_code'    => $st['student_code'],
         'full_name'       => $st['full_name'],
+        'learner_type'    => learner_type_label($st['learner_type'] ?? null, ''),
         'email'           => $st['email'] ?: '',
         'mobile_number'   => $st['mobile_number'] ?: '',
         'branches'        => $st['branches'] ?: '',
@@ -214,6 +240,7 @@ $momChange = $lastMonth > 0 ? (($thisMonth - $lastMonth) / $lastMonth) * 100 : n
 $exportColumns = [
     ['label' => 'Student ID',   'key' => 'student_code',    'type' => 'text', 'width' => 14],
     ['label' => 'Name',         'key' => 'full_name',       'type' => 'text', 'width' => 26],
+    ['label' => 'Kid / Adult',  'key' => 'learner_type',    'type' => 'text', 'width' => 12],
     ['label' => 'Enrolled On',  'key' => 'enrollment_date', 'type' => 'datetime', 'width' => 20],
     ['label' => 'Status',       'key' => 'status',          'type' => 'text', 'width' => 11],
     ['label' => 'Level',        'key' => 'level',           'type' => 'text', 'width' => 24],
@@ -246,12 +273,13 @@ $reportFilters = [
     'Status'           => $status !== '' ? $status : 'All',
     'Branch'           => $branchLabel,
     'Class'            => $classLabel,
+    'Kids / adults'    => $learnerType === '' ? 'Both' : ($learnerType === 'UNSET' ? 'Not set' : learner_type_label($learnerType)),
     'Students'         => number_format(count($report)),
 ];
 
 if (($_GET['export'] ?? '') === 'excel') {
-    report_send_excel('student-report_' . date('Y-m-d'), [
-        'title'   => ($joinedFrom !== '' || $joinedTo !== '') ? 'New Student Report' : 'Student Report',
+    report_send_excel('new-enrolment-report_' . date('Y-m-d'), [
+        'title'   => 'New Enrolment Report',
         'filters' => $reportFilters,
         'columns' => $exportColumns,
         'rows'    => $report,
@@ -274,7 +302,7 @@ $totalPages  = max(1, (int)ceil($total / $perPage));
 $page        = max(1, min($totalPages, (int)($_GET['page'] ?? 1)));
 $pagedReport = $isPrint ? $report : array_slice($report, ($page - 1) * $perPage, $perPage);
 
-$pageTitle = $isIntakeView ? 'New Student Report' : 'Student Report';
+$pageTitle = 'New Enrolment Report';
 require_once __DIR__ . '/../../../includes/header.php';
 require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
@@ -298,9 +326,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             </div>
 
             <div class="dashboard-card">
-                <h3>Active</h3>
-                <div class="number"><?php echo number_format($activeCount); ?></div>
-                <p class="muted-text"><?php echo number_format($inactiveCount); ?> inactive</p>
+                <h3>Kids / Adults</h3>
+                <div class="number"><?php echo number_format($kidCount); ?> / <?php echo number_format($adultCount); ?></div>
+                <p class="muted-text"><?php echo number_format(count($report) - $kidCount - $adultCount); ?> not set · <?php echo number_format($activeCount); ?> active, <?php echo number_format($inactiveCount); ?> inactive</p>
             </div>
 
             <div class="dashboard-card">
@@ -341,13 +369,14 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="content-card">
             <div class="page-title-row">
                 <div>
-                    <h2>Students</h2>
-                    <p class="muted-text">Set an enrolment date range to turn this into a new-student intake list.</p>
+                    <h2><?php echo $isIntakeView ? 'New Students' : 'All Students'; ?></h2>
+                    <p class="muted-text"><?php echo $isIntakeView ? 'Students who enrolled in the selected dates. Change the dates to look at another month.' : 'Every student, whenever they enrolled.'; ?></p>
                 </div>
                 <?php echo report_toolbar(); ?>
             </div>
 
             <form method="get" class="filter-form">
+                <?php if ($showAll): ?><input type="hidden" name="all" value="1"><?php endif; ?>
                 <div>
                     <label>Enrolled From</label>
                     <input type="date" name="joined_from" value="<?php echo e($joinedFrom); ?>" class="filter-input">
@@ -393,15 +422,30 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </select>
                 </div>
 
+                <div>
+                    <label>Kids / adults</label>
+                    <select name="learner_type" class="filter-input" onchange="this.form.submit()">
+                        <option value="">Both</option>
+                        <?php foreach (learner_type_options() as $ltv => $ltl): ?>
+                            <option value="<?php echo e($ltv); ?>" <?php echo $learnerType === $ltv ? 'selected' : ''; ?>><?php echo e($ltl); ?>s</option>
+                        <?php endforeach; ?>
+                        <option value="UNSET" <?php echo $learnerType === 'UNSET' ? 'selected' : ''; ?>>Not set</option>
+                    </select>
+                </div>
+
                 <div class="self-end">
                     <button type="submit" class="primary-btn">Filter</button>
                 </div>
 
                 <div class="self-end">
-                    <a class="report-export-btn" href="?new_only=1">New This Month</a>
+                    <a class="report-export-btn" href="?new_only=1">This Month</a>
                 </div>
 
-                <?php if ($isIntakeView || $status !== '' || $branchId !== '' || $classId !== ''): ?>
+                <div class="self-end">
+                    <a class="report-export-btn" href="?all=1">All Students</a>
+                </div>
+
+                <?php if ($status !== '' || $branchId !== '' || $classId !== '' || $learnerType !== ''): ?>
                 <div class="self-end">
                     <a class="report-export-btn" href="?">Reset</a>
                 </div>
@@ -418,6 +462,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tr>
                         <th>Student Code</th>
                         <th>Name</th>
+                        <th>Kid / Adult</th>
                         <th>Enrolled On</th>
                         <th>Level</th>
                         <th>Email</th>
@@ -430,7 +475,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($report)): ?>
                         <tr>
-                            <td data-label="" colspan="9">No students found.</td>
+                            <td data-label="" colspan="10">No students found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -438,6 +483,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr>
                             <td data-label="Student Code"><?php echo e($r['student_code']); ?></td>
                             <td data-label="Name"><?php echo e($r['full_name']); ?></td>
+                            <td data-label="Kid / Adult"><?php echo $r['learner_type'] !== '' ? e($r['learner_type']) : '—'; ?></td>
                             <td data-label="Enrolled On" style="white-space:nowrap;"><?php echo $r['enrollment_date'] ? e(format_datetime_smart($r['enrollment_date'])) : '—'; ?></td>
                             <td data-label="Level"><?php echo $r['level'] !== '' ? e($r['level']) : '—'; ?></td>
                             <td data-label="Email"><?php echo $r['email'] !== '' ? e($r['email']) : '—'; ?></td>

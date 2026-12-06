@@ -13,6 +13,7 @@ require_once __DIR__ . '/../../../config/database.php';
 
 $db = new Database();
 $pdo = $db->connect();
+ensure_branch_short_codes($pdo);
 
 $search = trim($_GET['search'] ?? '');
 
@@ -78,6 +79,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tr>
                         <th>ID</th>
                         <th>Code</th>
+                        <th>Short form</th>
                         <th>Branch Name</th>
                         <th>Contact</th>
                         <th>Email</th>
@@ -89,7 +91,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($branches)): ?>
                         <tr>
-                            <td data-label="" colspan="8">No branches found.</td>
+                            <td data-label="" colspan="9">No branches found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -97,6 +99,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr>
                             <td data-label="ID"><?php echo e($branch['id']); ?></td>
                             <td data-label="Code"><?php echo e($branch['branch_code']); ?></td>
+                            <td data-label="Short form"><?php echo e($branch['short_code'] ?? ''); ?></td>
                             <td data-label="Branch Name"><?php echo e($branch['branch_name']); ?></td>
                             <td data-label="Contact"><?php echo e($branch['contact_number']); ?></td>
                             <td data-label="Email"><?php echo e($branch['email']); ?></td>

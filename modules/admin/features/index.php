@@ -81,6 +81,15 @@ $pdo->prepare("
             'Public Site', 0)
 ")->execute();
 
+// Public teacher applications ship OFF — another unauthenticated form on the
+// open internet. Applications only become accounts once an Admin approves them.
+$pdo->prepare("
+    INSERT IGNORE INTO feature_flags (flag_key, label, description, category, is_enabled)
+    VALUES ('feature_teacher_applications', 'Public Teacher Applications',
+            'Show the public \"Teach with us\" application form. Applications wait for an Admin to approve them before any teacher account is created.',
+            'Public Site', 0)
+")->execute();
+
 // Database Backup is a SUPER_ADMIN-only tool gated by role (not this flag), so its
 // flag is meaningless here — remove it from release control. Safe and idempotent.
 $pdo->prepare("DELETE FROM feature_flags WHERE flag_key = 'module_backup'")->execute();
@@ -270,7 +279,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
         <!-- ── Role permissions matrix ────────────────────────────────────── -->
         <div class="content-card" style="margin-bottom:24px;">
-            <h2 style="margin-bottom:4px;">Role Permissions</h2>
+            <h2 style="margin-bottom:4px;" id="permissions">Role Permissions</h2>
             <p class="muted-text" style="margin-bottom:16px;">
                 Fine-tune what each role can do inside every module: <strong>View</strong>,
                 <strong>Create</strong>, <strong>Edit</strong> and <strong>Delete</strong>.
