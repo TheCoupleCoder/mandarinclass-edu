@@ -135,9 +135,10 @@ if ($currentRole === ROLE_STUDENT) {
         '<li><a href="' . BASE_URL . '/logout.php">Logout</a></li>',
     ]];
 } else {
-    $profActive = nav_active('/modules/account/');
+    $profActive = nav_active('/modules/account/feedback.php') ? '' : nav_active('/modules/account/');
     $groups[] = ['label' => '', 'items' => [
         '<li class="rd-nav-sep"></li>',
+        nav_li('Feedback', '/modules/account/feedback.php'),
         '<li><a href="' . BASE_URL . '/modules/account/profile.php" class="' . $profActive . '">My profile</a></li>',
         '<li><a href="' . BASE_URL . '/logout.php">Log out</a></li>',
     ]];

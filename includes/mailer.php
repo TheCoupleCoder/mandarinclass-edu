@@ -125,7 +125,9 @@ function send_email(string $toEmail, string $toName, string $subject, string $ht
     // Release control: automated email is OFF until a super admin enables the
     // "Email Notifications" flag (default off). The Email Test tool bypasses this
     // (it calls SmtpMailer directly).
-    if (!email_notifications_enabled()) {
+    // 'force' => true is for mail to the team itself (e.g. portal feedback),
+    // which should arrive even while user-facing notifications are off.
+    if (empty($opts['force']) && !email_notifications_enabled()) {
         email_log_record($toEmail, $subject, 'SKIPPED', 'Email notifications are turned off (Feature Flags).', $relType, $relId);
         return false;
     }
@@ -144,7 +146,8 @@ function send_email(string $toEmail, string $toName, string $subject, string $ht
         $subject,
         $htmlBody,
         $opts['text'] ?? '',
-        $cfg['reply_to'] ?? ''
+        $opts['reply_to'] ?? ($cfg['reply_to'] ?? ''),
+        $opts['attachments'] ?? []   // list of ['path' => file, 'name' => shown name, 'mime' => type]
     );
 
     email_log_record($toEmail, $subject, $ok ? 'SENT' : 'FAILED', $ok ? '' : $mailer->error, $relType, $relId);
@@ -181,7 +184,7 @@ class SmtpMailer
         $this->allowSelfSigned = (bool)($cfg['allow_self_signed'] ?? !$this->verifyPeer);
     }
 
-    public function send(string $fromEmail, string $fromName, string $toEmail, string $toName, string $subject, string $htmlBody, string $textBody = '', string $replyTo = ''): bool
+    public function send(string $fromEmail, string $fromName, string $toEmail, string $toName, string $subject, string $htmlBody, string $textBody = '', string $replyTo = '', array $attachments = []): bool
     {
         $transport = ($this->secure === 'ssl') ? 'ssl://' : 'tcp://';
         $ctx = stream_context_create(['ssl' => [
@@ -239,7 +242,7 @@ class SmtpMailer
             $this->put($conn, 'DATA');
             if (!$this->expect($conn, '354')) return false;
 
-            $message = $this->buildMessage($fromEmail, $fromName, $toEmail, $toName, $subject, $htmlBody, $textBody, $replyTo, $ehlo);
+            $message = $this->buildMessage($fromEmail, $fromName, $toEmail, $toName, $subject, $htmlBody, $textBody, $replyTo, $ehlo, $attachments);
             fwrite($conn, $message . "\r\n.\r\n");
             if (!$this->expect($conn, '250')) return false;
 
@@ -298,7 +301,7 @@ class SmtpMailer
         return $name === '' ? '<' . $email . '>' : $this->encodeHeader($name) . ' <' . $email . '>';
     }
 
-    private function buildMessage(string $fromEmail, string $fromName, string $toEmail, string $toName, string $subject, string $htmlBody, string $textBody, string $replyTo, string $ehlo): string
+    private function buildMessage(string $fromEmail, string $fromName, string $toEmail, string $toName, string $subject, string $htmlBody, string $textBody, string $replyTo, string $ehlo, array $attachments = []): string
     {
         if ($textBody === '') {
             $textBody = trim(preg_replace('/[ \t]+/', ' ',
@@ -318,7 +321,17 @@ class SmtpMailer
         $headers[] = 'Message-ID: <' . bin2hex(random_bytes(16)) . '@' . $ehlo . '>';
         $headers[] = 'Subject: ' . $this->encodeHeader($subject);
         $headers[] = 'MIME-Version: 1.0';
-        $headers[] = 'Content-Type: multipart/alternative; boundary="' . $boundary . '"';
+        // Readable attachments only; a missing file is skipped, never fatal.
+        $files = [];
+        foreach ($attachments as $a) {
+            if (!empty($a['path']) && is_file($a['path']) && is_readable($a['path'])) {
+                $files[] = $a;
+            }
+        }
+        $mixed = 'm_' . bin2hex(random_bytes(12));
+        $headers[] = $files
+            ? 'Content-Type: multipart/mixed; boundary="' . $mixed . '"'
+            : 'Content-Type: multipart/alternative; boundary="' . $boundary . '"';
 
         $body  = '--' . $boundary . "\r\n";
         $body .= "Content-Type: text/plain; charset=UTF-8\r\n";
@@ -329,6 +342,24 @@ class SmtpMailer
         $body .= "Content-Transfer-Encoding: base64\r\n\r\n";
         $body .= chunk_split(base64_encode($htmlBody)) . "\r\n";
         $body .= '--' . $boundary . "--\r\n";
+
+        // With attachments: text+HTML become the first part of a multipart/mixed.
+        if ($files) {
+            $wrapped  = '--' . $mixed . "\r\n";
+            $wrapped .= 'Content-Type: multipart/alternative; boundary="' . $boundary . '"' . "\r\n\r\n";
+            $wrapped .= $body . "\r\n";
+            foreach ($files as $a) {
+                $name = preg_replace('/[^A-Za-z0-9._-]/', '_', (string)($a['name'] ?? basename($a['path'])));
+                $mime = preg_match('#^[a-z]+/[a-z0-9.+-]+$#i', (string)($a['mime'] ?? '')) ? $a['mime'] : 'application/octet-stream';
+                $wrapped .= '--' . $mixed . "\r\n";
+                $wrapped .= 'Content-Type: ' . $mime . '; name="' . $name . '"' . "\r\n";
+                $wrapped .= "Content-Transfer-Encoding: base64\r\n";
+                $wrapped .= 'Content-Disposition: attachment; filename="' . $name . '"' . "\r\n\r\n";
+                $wrapped .= chunk_split(base64_encode((string)file_get_contents($a['path']))) . "\r\n";
+            }
+            $wrapped .= '--' . $mixed . "--\r\n";
+            $body = $wrapped;
+        }
 
         $message = implode("\r\n", $headers) . "\r\n\r\n" . $body;
         return preg_replace('/\r\n|\r|\n/', "\r\n", $message);
