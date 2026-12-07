@@ -160,7 +160,7 @@ $formats    = enrolment_class_format_options();
 $experience = enrolment_experience_options();
 $referrals  = enrolment_referral_options();
 $hskLevels  = enrolment_hsk_options();
-$fee        = enrolment_registration_fee();
+$fee        = enrolment_registration_fee($pdo);
 
 /* -------------------------------------------------------- POST handler --- */
 

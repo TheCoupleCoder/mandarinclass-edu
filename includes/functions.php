@@ -3155,6 +3155,14 @@ function get_missing_attendance(PDO $pdo, string $startDate, string $endDate, ?i
 
 function ensure_class_session_teacher_assignments_table(PDO $pdo): void
 {
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $done = true;
+
+    // Co-teaching: one row per (occurrence, teacher). Several teachers may teach
+    // the same class date, up to max_teachers_per_class().
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS class_session_teacher_assignments (
             id               INT AUTO_INCREMENT PRIMARY KEY,
@@ -3163,11 +3171,97 @@ function ensure_class_session_teacher_assignments_table(PDO $pdo): void
             teacher_id       INT      NOT NULL,
             created_by       INT      NULL,
             created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            UNIQUE KEY uniq_session_teacher_date (class_session_id, session_date),
+            UNIQUE KEY uniq_session_date_teacher (class_session_id, session_date, teacher_id),
             INDEX idx_csta_teacher (teacher_id),
             INDEX idx_csta_date (session_date)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
     ");
+
+    // Older installs: the unique key allowed only ONE teacher per occurrence.
+    // Add the new key first so (class_session_id, ...) stays indexed, then drop
+    // the old one. Mirrors database/migrations/2026-12-07_co_teaching.sql.
+    $keys = $pdo->query("
+        SELECT DISTINCT INDEX_NAME FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'class_session_teacher_assignments'
+    ")->fetchAll(PDO::FETCH_COLUMN);
+    if (!in_array('uniq_session_date_teacher', $keys, true)) {
+        $pdo->exec("ALTER TABLE class_session_teacher_assignments ADD UNIQUE KEY uniq_session_date_teacher (class_session_id, session_date, teacher_id)");
+    }
+    if (in_array('uniq_session_teacher_date', $keys, true)) {
+        $pdo->exec("ALTER TABLE class_session_teacher_assignments DROP INDEX uniq_session_teacher_date");
+    }
+}
+
+/* =========================
+   App settings (key → value)
+   Small values set by the office on Settings → Teaching rules. Not on/off
+   switches — those live in feature_flags.
+========================= */
+
+function ensure_app_settings_table(PDO $pdo): void
+{
+    static $done = false;
+    if ($done) {
+        return;
+    }
+    $done = true;
+    $pdo->exec("
+        CREATE TABLE IF NOT EXISTS app_settings (
+            setting_key   VARCHAR(100) NOT NULL PRIMARY KEY,
+            setting_value VARCHAR(500) NOT NULL DEFAULT '',
+            updated_by    INT          NULL,
+            updated_at    TIMESTAMP    DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+    ");
+}
+
+/** A setting's value, or $default when it was never saved. Cached per request. */
+function get_app_setting(PDO $pdo, string $key, ?string $default = null): ?string
+{
+    static $cache = null;
+    if ($key === '__reset__') {
+        $cache = null;
+        return null;
+    }
+    if ($cache === null) {
+        ensure_app_settings_table($pdo);
+        $cache = [];
+        foreach ($pdo->query("SELECT setting_key, setting_value FROM app_settings")->fetchAll() as $r) {
+            $cache[$r['setting_key']] = (string)$r['setting_value'];
+        }
+    }
+    return $cache[$key] ?? $default;
+}
+
+function set_app_setting(PDO $pdo, string $key, string $value): void
+{
+    ensure_app_settings_table($pdo);
+    $pdo->prepare("
+        INSERT INTO app_settings (setting_key, setting_value, updated_by) VALUES (:k, :v, :u)
+        ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_by = VALUES(updated_by)
+    ")->execute(['k' => $key, 'v' => $value, 'u' => $_SESSION['user_id'] ?? null]);
+    get_app_setting($pdo, '__reset__');
+}
+
+/** Most teachers who may teach one in-person class date together (1–10, default 5). */
+function max_teachers_per_class(PDO $pdo): int
+{
+    $n = (int)get_app_setting($pdo, 'max_teachers_per_class', '5');
+    return max(1, min(10, $n));
+}
+
+/**
+ * How many teachers one occurrence of this class session may have. Online
+ * classes are run by the one teacher who owns them, so their limit is 1.
+ */
+function session_teacher_limit(PDO $pdo, int $classSessionId): int
+{
+    $stmt = $pdo->prepare("
+        SELECT COALESCE(c.is_online, 0) FROM class_sessions cs
+        INNER JOIN classes c ON c.id = cs.class_id WHERE cs.id = :s LIMIT 1
+    ");
+    $stmt->execute(['s' => $classSessionId]);
+    return (int)$stmt->fetchColumn() === 1 ? 1 : max_teachers_per_class($pdo);
 }
 
 /**
@@ -3232,8 +3326,12 @@ function teaching_log_for_teacher(PDO $pdo, int $teacherId, string $startDate, s
     return $stmt->fetchAll();
 }
 
-/** The teacher assigned to a session occurrence, or null if not yet set. */
-function get_session_teacher(PDO $pdo, int $classSessionId, string $date): ?array
+/**
+ * Every teacher down to teach a session occurrence, in the order they joined
+ * (co-teaching: a class date may have several). [] when nobody is set yet.
+ * Each row: teacher_id (int), full_name.
+ */
+function get_session_teachers(PDO $pdo, int $classSessionId, string $date): array
 {
     $stmt = $pdo->prepare("
         SELECT csta.teacher_id, u.full_name
@@ -3241,27 +3339,68 @@ function get_session_teacher(PDO $pdo, int $classSessionId, string $date): ?arra
         INNER JOIN teachers t ON csta.teacher_id = t.id
         INNER JOIN users    u ON t.user_id = u.id
         WHERE csta.class_session_id = :sid AND csta.session_date = :d
-        LIMIT 1
+        ORDER BY csta.created_at, csta.id
     ");
     $stmt->execute(['sid' => $classSessionId, 'd' => $date]);
-    $row = $stmt->fetch();
-    return $row ?: null;
+    return array_map(static fn($r) => ['teacher_id' => (int)$r['teacher_id'], 'full_name' => $r['full_name']], $stmt->fetchAll());
 }
 
-/** Assigns (or reassigns) the teacher who taught a session occurrence, and logs the takeover for reporting. */
-function set_session_teacher(PDO $pdo, int $classSessionId, string $date, int $teacherId, ?int $createdBy = null): void
+/** True when $teacherId is one of the teachers of this occurrence. */
+function session_has_teacher(array $teachers, int $teacherId): bool
 {
-    $pdo->prepare("
-        INSERT INTO class_session_teacher_assignments (class_session_id, session_date, teacher_id, created_by)
+    foreach ($teachers as $t) {
+        if ((int)$t['teacher_id'] === $teacherId) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** "Amy, Ben and Chen" from a get_session_teachers() list. */
+function session_teacher_names(array $teachers): string
+{
+    $names = array_map(static fn($t) => (string)$t['full_name'], $teachers);
+    if (count($names) <= 1) {
+        return $names[0] ?? '';
+    }
+    $last = array_pop($names);
+    return implode(', ', $names) . ' and ' . $last;
+}
+
+/**
+ * Adds a teacher to a session occurrence (co-teaching) and logs it for
+ * reporting. Already on it → nothing changes. Does NOT check the per-class
+ * limit: callers check session_teacher_limit() first, so the office can still
+ * decide. Returns true when a teacher was added.
+ */
+function add_session_teacher(PDO $pdo, int $classSessionId, string $date, int $teacherId, ?int $createdBy = null): bool
+{
+    $stmt = $pdo->prepare("
+        INSERT IGNORE INTO class_session_teacher_assignments (class_session_id, session_date, teacher_id, created_by)
         VALUES (:sid, :d, :tid, :cb)
-        ON DUPLICATE KEY UPDATE teacher_id = VALUES(teacher_id)
-    ")->execute([
+    ");
+    $stmt->execute([
         'sid' => $classSessionId,
         'd'   => $date,
         'tid' => $teacherId,
         'cb'  => $createdBy ?? ($_SESSION['user_id'] ?? null),
     ]);
-    log_session_teacher_change($pdo, $classSessionId, $date, $teacherId, 'ASSIGNED', $createdBy);
+    if ($stmt->rowCount() > 0) {
+        log_session_teacher_change($pdo, $classSessionId, $date, $teacherId, 'ASSIGNED', $createdBy);
+        return true;
+    }
+    return false;
+}
+
+/**
+ * Swaps one teacher of an occurrence for another ("another teacher covered"):
+ * only $fromTeacherId leaves; any co-teachers stay. If $toTeacherId is already
+ * teaching it, $fromTeacherId just leaves.
+ */
+function replace_session_teacher(PDO $pdo, int $classSessionId, string $date, int $fromTeacherId, int $toTeacherId): void
+{
+    clear_session_teacher($pdo, $classSessionId, $date, $fromTeacherId);
+    add_session_teacher($pdo, $classSessionId, $date, $toTeacherId);
 }
 
 /**
@@ -3300,7 +3439,8 @@ function teacher_can_teach_branch(PDO $pdo, int $teacherId, int $branchId): bool
 /**
  * Teacher assignments for a set of session ids within a date range, batched into
  * one query — keyed "class_session_id|session_date" so a caller rendering many
- * rows (e.g. a dashboard) doesn't run one query per row.
+ * rows (e.g. a dashboard) doesn't run one query per row. Each key holds a LIST
+ * of teachers (co-teaching), in the order they joined.
  */
 function get_session_teachers_for_range(PDO $pdo, array $sessionIds, string $startDate, string $endDate): array
 {
@@ -3317,11 +3457,12 @@ function get_session_teachers_for_range(PDO $pdo, array $sessionIds, string $sta
         LEFT JOIN user_avatars ua ON ua.user_id = u.id
         WHERE csta.class_session_id IN ($ph)
           AND csta.session_date BETWEEN ? AND ?
+        ORDER BY csta.created_at, csta.id
     ");
     $stmt->execute(array_merge($sessionIds, [$startDate, $endDate]));
     $map = [];
     foreach ($stmt->fetchAll() as $r) {
-        $map[$r['class_session_id'] . '|' . $r['session_date']] = [
+        $map[$r['class_session_id'] . '|' . $r['session_date']][] = [
             'teacher_id'  => (int)$r['teacher_id'],
             'full_name'   => $r['full_name'],
             'is_public'   => (bool)$r['is_public'],

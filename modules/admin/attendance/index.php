@@ -80,6 +80,9 @@ foreach ($cStmt->fetchAll() as $r) {
     $r['date'] = $date;
     $r['teacher_id'] = null;
     $r['teacher_name'] = null;
+    $r['teachers'] = [];
+    $r['teacher_ids'] = [];
+    $r['teacher_room'] = 0;
     $cards[] = $r;
 }
 $rStmt = $pdo->prepare("
@@ -93,9 +96,12 @@ $rStmt->execute(['d' => $date]);
 foreach ($rStmt->fetchAll() as $r) {
     $r['kind'] = 'makeup';
     $r['date'] = $date;
-    $t = get_session_teacher($pdo, (int)$r['class_session_id'], $date);
-    $r['teacher_id'] = $t ? (int)$t['teacher_id'] : null;
-    $r['teacher_name'] = $t['full_name'] ?? null;
+    $ts = get_session_teachers($pdo, (int)$r['class_session_id'], $date);
+    $r['teachers'] = $ts;
+    $r['teacher_ids'] = array_map(fn($t) => (int)$t['teacher_id'], $ts);
+    $r['teacher_id'] = $ts ? (int)$ts[0]['teacher_id'] : null;
+    $r['teacher_name'] = $ts ? session_teacher_names($ts) : null;
+    $r['teacher_room'] = max(0, session_teacher_limit($pdo, (int)$r['class_session_id']) - count($ts));
     $cards[] = $r;
 }
 usort($cards, fn($a, $b) => strcmp($a['start_time'] . $a['class_name'], $b['start_time'] . $b['class_name']));
@@ -213,23 +219,25 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <span class="rd-tag <?php echo $c['st'][1]; ?>"><?php echo e($c['st'][0]); ?></span>
                 </div>
                 <?php if ($c['kind'] !== 'notheld'): ?>
+                    <?php $amOn = $isTeacher && in_array((int)$myTid, $c['teacher_ids'], true); ?>
                     <?php if ($c['teacher_id']): ?>
-                        <div style="font-size:14px;">Teacher: <strong><?php echo e($c['teacher_name']); ?></strong></div>
-                    <?php elseif ($canAssign && !$isTeacher): ?>
+                        <div style="font-size:14px;"><?php echo count($c['teachers']) > 1 ? 'Teachers' : 'Teacher'; ?>: <strong><?php echo e($c['teacher_name']); ?></strong></div>
+                    <?php endif; ?>
+                    <?php if ($canAssign && !$isTeacher && $c['teacher_room'] > 0): ?>
                         <div class="rd-row js-assign" data-session="<?php echo (int)$c['class_session_id']; ?>" data-date="<?php echo e($date); ?>" style="gap:8px;">
                             <label class="rd-sr" for="as<?php echo (int)$c['class_session_id']; ?>">Teacher for <?php echo e($c['class_name']); ?></label>
                             <select id="as<?php echo (int)$c['class_session_id']; ?>" class="rd-input js-asel" style="flex:1 1 150px;width:auto;">
-                                <option value="">No teacher — choose…</option>
-                                <?php foreach ($branchTeachers[(int)$c['branch_id']] ?? [] as $t): ?><option value="<?php echo (int)$t['id']; ?>"><?php echo e($t['full_name']); ?></option><?php endforeach; ?>
+                                <option value=""><?php echo $c['teacher_id'] ? 'Add a co-teacher…' : 'No teacher — choose…'; ?></option>
+                                <?php foreach ($branchTeachers[(int)$c['branch_id']] ?? [] as $t): if (in_array((int)$t['id'], $c['teacher_ids'], true)) continue; ?><option value="<?php echo (int)$t['id']; ?>"><?php echo e($t['full_name']); ?></option><?php endforeach; ?>
                             </select>
-                            <button type="button" class="rd-btn rd-btn-primary js-ago" disabled>Assign</button>
+                            <button type="button" class="rd-btn rd-btn-primary js-ago" disabled><?php echo $c['teacher_id'] ? 'Add' : 'Assign'; ?></button>
                         </div>
-                    <?php elseif ($isTeacher && $canAssign): ?>
+                    <?php elseif ($isTeacher && $canAssign && !$amOn && $c['teacher_room'] > 0): ?>
                         <div class="rd-row js-assign" data-session="<?php echo (int)$c['class_session_id']; ?>" data-date="<?php echo e($date); ?>">
-                            <span class="rd-tag rd-tag-warn">No teacher yet</span>
-                            <button type="button" class="rd-btn rd-btn-ghost rd-btn-sm js-self" data-teacher="<?php echo (int)$myTid; ?>">I'll teach</button>
+                            <?php if (!$c['teacher_id']): ?><span class="rd-tag rd-tag-warn">No teacher yet</span><?php endif; ?>
+                            <button type="button" class="rd-btn rd-btn-ghost rd-btn-sm js-self" data-teacher="<?php echo (int)$myTid; ?>"><?php echo $c['teacher_id'] ? 'Co-teach' : "I'll teach"; ?></button>
                         </div>
-                    <?php else: ?>
+                    <?php elseif (!$c['teacher_id']): ?>
                         <div><span class="rd-tag rd-tag-warn">No teacher yet</span></div>
                     <?php endif; ?>
                 <?php endif; ?>
@@ -279,8 +287,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             btn.disabled = true;
             rdPost(SET, { class_session_id: row.getAttribute('data-session'), date: row.getAttribute('data-date'), teacher_id: tid }).then(function (r) {
                 if (!r.ok) { btn.disabled = false; rdToast(r.error || 'Could not assign.'); return; }
-                row.outerHTML = '<div style="font-size:14px;">Teacher: <strong>' + r.teacher_name.replace(/</g, '&lt;') + '</strong></div>';
                 rdToast(r.teacher_name + ' will teach this class.');
+                rdReloadSoon(800);
             });
         }
         if (go) { go.addEventListener('click', function () { assign(sel.value, go); }); }

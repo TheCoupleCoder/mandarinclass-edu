@@ -774,7 +774,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             $occTeacherName = null;
                             if ($studentProfile) {
                                 $occDate = getSessionDateForSelectedWeek($today, $day);
-                                $occTeacherName = $studentOccTeachers[$s['session_id'] . '|' . $occDate]['full_name'] ?? null;
+                                $occTeacherName = session_teacher_names($studentOccTeachers[$s['session_id'] . '|' . $occDate] ?? []) ?: null;
                             }
                         ?>
                         <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;">

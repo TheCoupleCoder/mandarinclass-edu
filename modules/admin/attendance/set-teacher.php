@@ -1,13 +1,12 @@
 <?php
 /**
- * AJAX endpoint: assign (or reassign) the teacher who taught one session
- * occurrence (class_session_id + date). Any teacher may only assign themself,
- * and only a "Take Over" of an UNCLAIMED occurrence (or their own) — once
- * another teacher already has it, it's locked to them until they release it
- * (release-teacher.php). An admin/super admin may still reassign to any
- * teacher eligible for the class's branch regardless of who currently holds
- * it. Existing attendance rows for the occurrence pick up the new teacher_id
- * on their next save (save_attendance_cell() re-stamps it every write).
+ * AJAX endpoint: add a teacher to one session occurrence (class_session_id +
+ * date). Co-teaching: a class date may have several teachers, up to the limit
+ * on Settings → Teaching rules (max_teachers_per_class(); online classes: 1).
+ * A teacher may only add themself; an admin/super admin may add any teacher
+ * eligible for the class's branch. Neither may go over the limit — someone
+ * must be released first (release-teacher.php). Attendance already recorded
+ * with no teacher picks up this one; rows that already name a teacher keep it.
  */
 
 require_once __DIR__ . '/../../../includes/auth.php';
@@ -82,34 +81,43 @@ if ($isTeacher) {
     if ($teacherId !== (int)$self['id']) {
         teacher_fail(403, 'Teachers may only assign themselves.');
     }
-
-    $existing = get_session_teacher($pdo, $classSessionId, $date);
-    if ($existing && (int)$existing['teacher_id'] !== (int)$self['id']) {
-        teacher_fail(409, 'This session has already been taken over by ' . $existing['full_name'] . '.');
-    }
 } else {
     if (!teacher_can_teach_branch($pdo, $teacherId, $branchId)) {
-        teacher_fail(422, 'That teacher is not assigned to this class\'s branch.');
+        teacher_fail(422, "That teacher is not assigned to this class's branch.");
     }
 }
 
-set_session_teacher($pdo, $classSessionId, $date, $teacherId);
+$current = get_session_teachers($pdo, $classSessionId, $date);
+if (!session_has_teacher($current, $teacherId)) {
+    $limit = session_teacher_limit($pdo, $classSessionId);
+    if (count($current) >= $limit) {
+        teacher_fail(409, $limit === 1
+            ? session_teacher_names($current) . ' is already teaching this class.'
+            : 'This class already has ' . $limit . ' teachers (' . session_teacher_names($current) . '). Remove one first.');
+    }
+    add_session_teacher($pdo, $classSessionId, $date, $teacherId);
 
-// Reassignment should apply retroactively to attendance already recorded for this
-// occurrence (the denormalized cache) — matches save_attendance_cell()'s own
-// re-stamp-on-every-write behavior for future saves.
-$pdo->prepare("
-    UPDATE attendance SET teacher_id = :tid
-    WHERE class_session_id = :sid AND attendance_date = :d
-")->execute(['tid' => $teacherId, 'sid' => $classSessionId, 'd' => $date]);
+    $pdo->prepare("
+        UPDATE attendance SET teacher_id = :tid
+        WHERE class_session_id = :sid AND attendance_date = :d AND teacher_id IS NULL
+    ")->execute(['tid' => $teacherId, 'sid' => $classSessionId, 'd' => $date]);
 
-audit_log(
-    'SET_SESSION_TEACHER',
-    'ATTENDANCE',
-    'Assigned teacher ' . $teacherId . ' to class session ' . $classSessionId . ' on ' . $date
-);
+    audit_log(
+        'SET_SESSION_TEACHER',
+        'ATTENDANCE',
+        'Added teacher ' . $teacherId . ' to class session ' . $classSessionId . ' on ' . $date
+    );
+}
 
+$teachers = get_session_teachers($pdo, $classSessionId, $date);
 $nameStmt = $pdo->prepare("SELECT u.full_name FROM teachers t INNER JOIN users u ON t.user_id = u.id WHERE t.id = :id LIMIT 1");
 $nameStmt->execute(['id' => $teacherId]);
 
-echo json_encode(['ok' => true, 'teacher_id' => $teacherId, 'teacher_name' => $nameStmt->fetchColumn() ?: '']);
+echo json_encode([
+    'ok'            => true,
+    'teacher_id'    => $teacherId,
+    'teacher_name'  => $nameStmt->fetchColumn() ?: '',
+    'teachers'      => $teachers,
+    'teacher_names' => session_teacher_names($teachers),
+    'room'          => max(0, session_teacher_limit($pdo, $classSessionId) - count($teachers)),
+]);

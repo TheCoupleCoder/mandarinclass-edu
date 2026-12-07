@@ -214,7 +214,9 @@ if ($regSelectedDate !== null) {
 
 // Who taught (or is scheduled to teach) the currently opened occurrence, plus the
 // pool of teachers eligible to be picked (any teacher assigned to this branch).
-$occTeacher      = $regSelectedDate !== null ? get_session_teacher($pdo, $classSessionId, $regSelectedDate) : null;
+// Co-teaching: a list, up to $occTeacherLimit teachers.
+$occTeachers     = $regSelectedDate !== null ? get_session_teachers($pdo, $classSessionId, $regSelectedDate) : [];
+$occTeacherLimit = session_teacher_limit($pdo, $classSessionId);
 $branchTeachers  = teachers_for_branch($pdo, (int)$session['branch_id']);
 
 $statusColors = [
@@ -328,13 +330,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
             <?php if ($canTakeAttendance && $classActive && $regSelectedDate !== null && !$dayMode): ?>
                 <details class="att-more" style="margin:0 0 12px;">
                     <summary style="cursor:pointer;font-weight:600;font-size:14px;color:var(--text-body);padding:8px 0;">
-                        Set teacher for <?php echo e(date('D, j M Y', strtotime($regSelectedDate))); ?>
+                        Add a teacher for <?php echo e(date('D, j M Y', strtotime($regSelectedDate))); ?>
                     </summary>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:6px;padding-bottom:4px;">
                         <select id="occTeacherSel" class="filter-input">
                             <option value="">— Not set —</option>
                             <?php foreach ($branchTeachers as $bt): ?>
-                                <option value="<?php echo (int)$bt['id']; ?>" <?php echo (!empty($occTeacher) && (int)$occTeacher['teacher_id'] === (int)$bt['id']) ? 'selected' : ''; ?>>
+                                <option value="<?php echo (int)$bt['id']; ?>" <?php echo session_has_teacher($occTeachers, (int)$bt['id']) ? 'selected' : ''; ?>>
                                     <?php echo e($bt['full_name']); ?>
                                 </option>
                             <?php endforeach; ?>

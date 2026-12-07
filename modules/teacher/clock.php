@@ -73,7 +73,7 @@ if ($classSessionId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || strto
 
 $sStmt = $pdo->prepare("
     SELECT cs.id, cs.start_time, cs.end_time, c.branch_id, c.class_name, c.is_online,
-           b.branch_name, b.latitude, b.longitude, b.geofence_m
+           b.branch_name, b.latitude, b.longitude, b.geofence_m, COALESCE(b.location_check, 1) AS location_check
     FROM class_sessions cs INNER JOIN classes c ON cs.class_id = c.id
     LEFT JOIN branches b ON b.id = c.branch_id
     WHERE cs.id = :s LIMIT 1
@@ -95,9 +95,9 @@ if ($isTeacher) {
     }
 } else {
     $teacherId = (int)($_POST['teacher_id'] ?? 0);
-    $holder = get_session_teacher($pdo, $classSessionId, $date);
-    if ($teacherId <= 0 && $holder) {
-        $teacherId = (int)$holder['teacher_id'];
+    $holders = get_session_teachers($pdo, $classSessionId, $date);
+    if ($teacherId <= 0 && count($holders) === 1) {
+        $teacherId = (int)$holders[0]['teacher_id'];
     }
     if ($teacherId <= 0) {
         clock_fail(422, 'Choose who taught this class first.');
@@ -107,7 +107,9 @@ if ($isTeacher) {
 $isOnline     = !empty($session['is_online']);
 $branchHasGeo = $session['latitude'] !== null && $session['longitude'] !== null;
 $radius       = max(20, (int)($session['geofence_m'] ?? 150));
-$needsGeo     = $isTeacher && !$isOnline; // applies to action in / out
+$locCheckOn   = (int)$session['location_check'] === 1; // Branch → "Check teachers' location"
+$needsGeo     = $isTeacher && !$isOnline && $locCheckOn; // applies to action in / out
+$needsGeoEdit = $isTeacher && ($isOnline || $locCheckOn); // a teacher's time edit records where they were
 
 if ($action === 'context') {
     // For the check-out sheet: when they checked in, and how long so far.
@@ -118,7 +120,7 @@ if ($action === 'context') {
         'minutes_so_far' => $ctxIn && empty($ctxClock['check_out']) ? max(0, minutes_between($ctxIn, date('Y-m-d H:i:s', app_now()))) : 0,
         'ok'             => true,
         'needs_location' => $needsGeo,
-        'needs_location_edit' => $isTeacher, // a teacher's time edit always records where they were
+        'needs_location_edit' => $needsGeoEdit,
         'branch'         => [
             'name'    => (string)($session['branch_name'] ?? ''),
             'lat'     => $branchHasGeo ? (float)$session['latitude'] : null,
@@ -141,12 +143,18 @@ if ($isTeacher && $date !== $today && in_array($action, ['in', 'out'], true)) {
 }
 $editedLate = $date < $today;
 
-// Who holds the occurrence? A teacher may only record their own class.
-$holder = get_session_teacher($pdo, $classSessionId, $date);
-if ($isTeacher) {
-    if ($holder && (int)$holder['teacher_id'] !== $teacherId && $action !== 'taught') {
-        clock_fail(409, $holder['full_name'] . ' is teaching this class.');
-    }
+// Who holds the occurrence? Co-teaching: up to session_teacher_limit()
+// teachers. A teacher may record a class they are down for, or one that still
+// has a free place (checking in then adds them).
+$holders  = get_session_teachers($pdo, $classSessionId, $date);
+$limit    = session_teacher_limit($pdo, $classSessionId);
+$isHolder = session_has_teacher($holders, $teacherId);
+$hasRoom  = count($holders) < $limit;
+$fullMsg  = $limit === 1
+    ? session_teacher_names($holders) . ' is teaching this class.'
+    : 'This class already has ' . $limit . ' teachers (' . session_teacher_names($holders) . ').';
+if ($isTeacher && !$isHolder && !$hasRoom && $action !== 'taught') {
+    clock_fail(409, $fullMsg);
 }
 
 $current = teacher_clock_get($pdo, $classSessionId, $date, $teacherId);
@@ -167,7 +175,9 @@ if ($isTeacher) {
     if ($action === 'covered' && $current && ($current['check_in'] || $current['check_out'])) {
         clock_fail(409, 'You have already checked in to this class, so it can\'t be handed to another teacher from here. Ask the office.', ['code' => 'ALREADY_IN']);
     }
-    if ($action === 'set') {
+    if ($action === 'set' && !$needsGeoEdit) {
+        $meta += ['source' => 'MANUAL', 'note' => 'Edited by teacher (location check off for this branch)'];
+    } elseif ($action === 'set') {
         $lat = filter_var($_POST['latitude'] ?? null, FILTER_VALIDATE_FLOAT);
         $lng = filter_var($_POST['longitude'] ?? null, FILTER_VALIDATE_FLOAT);
         $acc = filter_var($_POST['accuracy'] ?? null, FILTER_VALIDATE_FLOAT);
@@ -194,8 +204,11 @@ if (in_array($action, ['in', 'out'], true) && $isTeacher) {
         clock_fail(409, 'Check in first.');
     }
 
-    if (!$needsGeo) {
+    if ($isOnline) {
         $meta['source'] = 'ONLINE';
+    } elseif (!$needsGeo) {
+        $meta['source'] = 'NO_CHECK';
+        $meta['note']   = 'Location check off for this branch';
     } else {
         $lat = filter_var($_POST['latitude'] ?? null, FILTER_VALIDATE_FLOAT);
         $lng = filter_var($_POST['longitude'] ?? null, FILTER_VALIDATE_FLOAT);
@@ -232,8 +245,9 @@ if (in_array($action, ['in', 'out'], true) && $isTeacher) {
 }
 
 // Only after the location check passes may checking in sign them up.
-if ($isTeacher && !$holder && in_array($action, ['in', 'set'], true)) {
-    set_session_teacher($pdo, $classSessionId, $date, $teacherId);
+if ($isTeacher && !$isHolder && in_array($action, ['in', 'set'], true)) {
+    add_session_teacher($pdo, $classSessionId, $date, $teacherId);
+    $isHolder = true;
 }
 
 $toDateTime = static function (string $hhmm) use ($date): ?string {
@@ -287,7 +301,7 @@ switch ($action) {
         if ($editedLate) {
             $message .= ' Marked "Edited" for the office.';
         }
-        if ($isTeacher) {
+        if ($needsGeoEdit) {
             $message .= ' Your location was saved with the change.';
         }
         break;
@@ -300,18 +314,25 @@ switch ($action) {
         if (!teacher_can_teach_branch($pdo, $coverId, (int)$session['branch_id'])) {
             clock_fail(422, 'That teacher is not assigned to this branch.');
         }
-        set_session_teacher($pdo, $classSessionId, $date, $coverId);
+        // Only this teacher hands over; co-teachers stay on the class.
+        if (!session_has_teacher($holders, $coverId) && count($holders) - ($isHolder ? 1 : 0) >= $limit) {
+            clock_fail(409, $fullMsg);
+        }
+        replace_session_teacher($pdo, $classSessionId, $date, $teacherId, $coverId);
         teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['status' => 'COVERED', 'covered_by' => $coverId, 'check_in' => null, 'check_out' => null], $editedLate, $meta);
         $n = $pdo->prepare("SELECT u.full_name FROM teachers t JOIN users u ON u.id = t.user_id WHERE t.id = :t");
         $n->execute(['t' => $coverId]);
-        $message = 'Saved — ' . ($n->fetchColumn() ?: 'the other teacher') . ' is now down as teaching this class.';
+        $message = 'Saved — ' . ($n->fetchColumn() ?: 'the other teacher') . ' is now down as teaching this class instead.';
         break;
 
     case 'taught':
-        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['status' => 'TAUGHT', 'covered_by' => null], $editedLate, $meta);
-        if ($isTeacher) {
-            set_session_teacher($pdo, $classSessionId, $date, $teacherId);
+        if (!$isHolder) {
+            if (!$hasRoom) {
+                clock_fail(409, $fullMsg . ' Remove one first.');
+            }
+            add_session_teacher($pdo, $classSessionId, $date, $teacherId);
         }
+        teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['status' => 'TAUGHT', 'covered_by' => null], $editedLate, $meta);
         $message = 'Back to: you taught this class.';
         break;
 

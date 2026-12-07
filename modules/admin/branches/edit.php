@@ -41,6 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $lat = $latIn === '' ? null : filter_var($latIn, FILTER_VALIDATE_FLOAT);
     $lng = $lngIn === '' ? null : filter_var($lngIn, FILTER_VALIDATE_FLOAT);
     $geofence = (int)($_POST['geofence_m'] ?? 150);
+    $locationCheck = !empty($_POST['location_check']) ? 1 : 0;
 
     if ($branchCode === '' || $branchName === '') {
         $error = 'Please fill in branch code and branch name.';
@@ -73,7 +74,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     status = :status,
                     latitude = :latitude,
                     longitude = :longitude,
-                    geofence_m = :geofence_m
+                    geofence_m = :geofence_m,
+                    location_check = :location_check
                 WHERE id = :id
             ");
 
@@ -95,6 +97,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'latitude' => $lat,
                 'longitude' => $lng,
                 'geofence_m' => $geofence,
+                'location_check' => $locationCheck,
                 'id' => $id
             ]);
 
@@ -174,8 +177,17 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <input name="country" value="<?php echo e($branch['country']); ?>" class="form-control">
 
                 <h3>Location for teacher check-in</h3>
+                <?php $formLocCheck = $_SERVER['REQUEST_METHOD'] === 'POST' ? !empty($_POST['location_check']) : ((int)($branch['location_check'] ?? 1) === 1); ?>
+                <label style="display:flex;align-items:center;gap:8px;font-weight:600;margin-bottom:4px;">
+                    <input type="checkbox" name="location_check" value="1" <?php echo $formLocCheck ? 'checked' : ''; ?> style="width:auto;margin:0;">
+                    Check teachers' location when they check in and out at this branch
+                </label>
+                <p class="muted-text" style="margin:0 0 12px;">
+                    Untick to let teachers check in and out here without sharing their location (times are marked
+                    "Location check off" for the office).
+                </p>
                 <p class="muted-text" style="margin:-6px 0 12px;">
-                    Teachers must be within the radius below to check in or out of an in-person class here.
+                    When the check is on, teachers must be within the radius below to check in or out of an in-person class here.
                     Click the map to place the branch, use your current location while at the branch, or paste
                     coordinates from Google Maps (right-click the spot → click the numbers to copy them).
                 </p>

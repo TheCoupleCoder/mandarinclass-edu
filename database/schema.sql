@@ -904,7 +904,7 @@ CREATE TABLE IF NOT EXISTS class_session_teacher_assignments (
     teacher_id       INT      NOT NULL,
     created_by       INT      NULL,
     created_at       TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE KEY uniq_session_teacher_date (class_session_id, session_date),
+    UNIQUE KEY uniq_session_date_teacher (class_session_id, session_date, teacher_id), -- co-teaching: one row per teacher
     INDEX idx_csta_teacher (teacher_id),
     INDEX idx_csta_date (session_date)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

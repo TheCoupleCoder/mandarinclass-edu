@@ -177,7 +177,7 @@ if ($view === '') {
     $weekOcc = array_values(array_filter(
         teaching_occurrences($pdo, $weekStart, $weekEnd),
         function ($o) use ($teacherId, $type) {
-            if ((int)$o['teacher_id'] !== $teacherId) {
+            if (!in_array($teacherId, $o['teacher_ids'], true)) {
                 return false;
             }
             $isOnline = (int)$o['is_online'] === 1;

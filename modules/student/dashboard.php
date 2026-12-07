@@ -228,8 +228,8 @@ foreach ($weeklySessions as $s) {
     }
     $inProg = ($nowTs >= $start && $nowTs <= $end);
 
-    if (isset($occTeachers[$sid . '|' . $dayStr])) {
-        $s['teacher_name'] = $occTeachers[$sid . '|' . $dayStr]['full_name'];
+    if (!empty($occTeachers[$sid . '|' . $dayStr])) {
+        $s['teacher_name'] = session_teacher_names($occTeachers[$sid . '|' . $dayStr]);
     }
 
     $effective = $inProg ? $nowTs : $start;
@@ -260,8 +260,8 @@ foreach ($makeups as $r) {
         $s['start_time']   = $r['start_time']; // card shows the makeup's times
         $s['end_time']     = $r['end_time'];
         $occKey = (int)$r['original_class_session_id'] . '|' . $r['replacement_date'];
-        if (isset($occTeachers[$occKey])) {
-            $s['teacher_name'] = $occTeachers[$occKey]['full_name'];
+        if (!empty($occTeachers[$occKey])) {
+            $s['teacher_name'] = session_teacher_names($occTeachers[$occKey]);
         }
         $nextBestTs        = $effective;
         $nextClass         = $s;
@@ -504,7 +504,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         // may differ from the class's default teacher_name.
                         $occLookupDate = $isMakeup ? $s['makeup_date'] : $occDate;
                         $occTeacherName = $occLookupDate
-                            ? ($occTeachers[$s['class_session_id'] . '|' . $occLookupDate]['full_name'] ?? null)
+                            ? (session_teacher_names($occTeachers[$s['class_session_id'] . '|' . $occLookupDate] ?? []) ?: null)
                             : null;
                         ?>
                         <div class="kanban-card" style="border-left-color:<?php echo $accentColor; ?>;<?php echo $occCancelled ? 'opacity:.78;' : ''; ?>">

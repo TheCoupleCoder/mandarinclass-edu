@@ -74,10 +74,12 @@ if (!empty($branchIds)) {
         if (!isset($byBranch[$branchId])) continue;
         $s['session_date'] = getSessionDateForSelectedWeek($monday, $s['day_of_week']);
         $takeoverKey = $s['class_session_id'] . '|' . $s['session_date'];
-        if (isset($takeovers[$takeoverKey])) {
-            $s['teacher_name']      = $takeovers[$takeoverKey]['full_name'];
-            $s['teacher_is_public'] = $takeovers[$takeoverKey]['is_public'];
-            $s['avatar_file']       = $takeovers[$takeoverKey]['avatar_file'];
+        if (!empty($takeovers[$takeoverKey])) {
+            // Co-teaching: every teacher's name; the photo is the first one's.
+            $occList = $takeovers[$takeoverKey];
+            $s['teacher_name']      = session_teacher_names($occList);
+            $s['teacher_is_public'] = $occList[0]['is_public'];
+            $s['avatar_file']       = $occList[0]['avatar_file'];
         }
         // A teacher's photo is only shown where they've consented to public exposure
         // (the same `is_public` flag that gates the public teacher directory) — the

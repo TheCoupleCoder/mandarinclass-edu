@@ -7,8 +7,10 @@
  *                  open the meeting link for online classes.
  *   Coming up    — classes they are down to teach in the next 2 weeks, with
  *                  "Can't make it" (release-teacher.php).
- *   Open classes — occurrences at their branches with no teacher yet, filtered by
- *                  week and branch: "I'll teach" (set-teacher.php) for one date or
+ *   Open classes — occurrences at their branches with no teacher yet, or with a
+ *                  co-teacher place still free (Settings → Teaching rules),
+ *                  filtered by week and branch: "I'll teach" / "Co-teach"
+ *                  (set-teacher.php) for one date or
  *                  "Every <day>" for all shown weeks. Signing up for a class
  *                  today reloads the page so it moves straight under Today,
  *                  ready to check in.
@@ -88,7 +90,7 @@ foreach ($occ as $o) {
     $o['students'] = $counts[$k] ?? 0;
     $o['marked']   = $marked[$k] ?? 0;
     $o['week']     = $weekIndex($o['date']);
-    $o['mine']     = $o['teacher_id'] === $teacherId;
+    $o['mine']     = in_array($teacherId, $o['teacher_ids'], true);
     if ($o['mine'] && $o['week'] === 0) {
         $myThisWeek++;
     }
@@ -96,8 +98,8 @@ foreach ($occ as $o) {
         $todayMine[] = $o;
     } elseif ($o['mine'] && $o['date'] > $today && $o['date'] <= $comingEnd) {
         $coming[] = $o;
-    } elseif ($o['teacher_id'] === null && ($o['date'] > $today || ($o['date'] === $today && $o['end_time'] > $nowTime))) {
-        $open[] = $o;
+    } elseif (!$o['mine'] && $o['teacher_room'] > 0 && ($o['date'] > $today || ($o['date'] === $today && $o['end_time'] > $nowTime))) {
+        $open[] = $o;   // nobody yet, or a co-teacher place still free
     } elseif ($o['teacher_id'] !== null && !$o['mine'] && $o['date'] >= $today) {
         $others[] = $o;
     }
@@ -108,9 +110,9 @@ foreach ($occ as $o) {
 $toFinish = [];
 $finishFrom = date('Y-m-d', strtotime($today . ' -6 days'));
 $recent = teaching_occurrences($pdo, $finishFrom, $today, null);
-$recentCounts = occurrence_student_counts($pdo, array_filter($recent, fn($o) => $o['teacher_id'] === $teacherId));
+$recentCounts = occurrence_student_counts($pdo, array_filter($recent, fn($o) => in_array($teacherId, $o['teacher_ids'], true)));
 foreach ($recent as $o) {
-    if ($o['teacher_id'] !== $teacherId) {
+    if (!in_array($teacherId, $o['teacher_ids'], true)) {
         continue;
     }
     if ($o['date'] === $today && $o['start_time'] > $nowTime) {
@@ -286,7 +288,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         <!-- OPEN CLASSES -->
         <section class="rd-card" id="open" aria-labelledby="openT">
             <h2 class="rd-h2" id="openT">Open classes — need a teacher</h2>
-            <div class="rd-sub">First come, first served. Sign up for one date, or every week.</div>
+            <div class="rd-sub">First come, first served. Sign up for one date, or every week. Classes that already have a teacher show here while a co-teacher place is free.</div>
 
             <div class="rd-pills" style="margin-top:16px;" role="group" aria-label="Week">
                 <?php for ($w = 0; $w < 3; $w++):
@@ -313,10 +315,11 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?>
                                 <?php if ($o['date'] === $today): ?><span class="rd-tag rd-tag-now">Today</span><?php endif; ?>
                             </div>
-                            <div class="rd-muted" style="margin-top:3px;"><?php echo e(fmt_time12($o['start_time'])); ?>–<?php echo e(fmt_time12($o['end_time'])); ?> · <?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?><?php if ($o['usual_teacher_name']): ?> · usually <?php echo e($o['usual_teacher_name']); ?><?php endif; ?></div>
+                            <div class="rd-muted" style="margin-top:3px;"><?php echo e(fmt_time12($o['start_time'])); ?>–<?php echo e(fmt_time12($o['end_time'])); ?> · <?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?><?php if ($o['teacher_name']): ?> · <?php echo e($o['teacher_name']); ?> <?php echo count($o['teachers']) === 1 ? 'is' : 'are'; ?> teaching<?php elseif ($o['usual_teacher_name']): ?> · usually <?php echo e($o['usual_teacher_name']); ?><?php endif; ?></div>
                         </div>
                         <div class="rd-acts js-acts">
-                            <button type="button" class="rd-btn rd-btn-primary js-claim" data-label="<?php echo e($o['class_name'] . ' on ' . date('D j M', strtotime($o['date']))); ?>">I'll teach</button>
+                            <?php if ($o['teacher_id'] !== null): ?><span class="rd-tag rd-tag-info"><?php echo (int)$o['teacher_room']; ?> co-teacher place<?php echo $o['teacher_room'] === 1 ? '' : 's'; ?> left</span><?php endif; ?>
+                            <button type="button" class="rd-btn rd-btn-primary js-claim" data-label="<?php echo e($o['class_name'] . ' on ' . date('D j M', strtotime($o['date']))); ?>"><?php echo $o['teacher_id'] !== null ? 'Co-teach' : "I'll teach"; ?></button>
                             <button type="button" class="rd-btn rd-btn-ghost js-weekly">Every <?php echo e($dayFull($o['date'])); ?></button>
                         </div>
                     </div>
@@ -334,7 +337,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?></div>
                             <div class="rd-muted"><?php echo e(fmt_time12($o['start_time'])); ?>–<?php echo e(fmt_time12($o['end_time'])); ?> · <?php echo e($where($o)); ?></div>
                         </div>
-                        <div class="rd-muted" style="font-weight:600;"><?php echo e($o['teacher_name']); ?> is teaching</div>
+                        <div class="rd-muted" style="font-weight:600;"><?php echo e($o['teacher_name']); ?> <?php echo count($o['teachers']) === 1 ? 'is' : 'are'; ?> teaching</div>
                     </div>
                 <?php endforeach; ?>
             </details>

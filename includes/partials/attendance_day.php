@@ -15,7 +15,10 @@
  *
  * Expects view.php's scope: $pdo, $session, $classSessionId, $register,
  * $regSelectedDate, $isTeacher, $teacher, $canTakeAttendance, $classActive,
- * $occTeacher, $branchTeachers, $studentLevelName, $creditByStudent.
+ * $occTeachers, $occTeacherLimit, $branchTeachers, $studentLevelName, $creditByStudent.
+ *
+ * Co-teaching: a class date may have up to $occTeacherLimit teachers. Each one
+ * clocks their own time; an admin picks whose time to look at (?teacher=).
  */
 
 ensure_attendance_time_columns($pdo);
@@ -40,9 +43,13 @@ $dayEnd   = $dayCol['end_time'] ?? $session['end_time'];
 $dayNotHeld = !empty($dayCol['is_cancelled']);
 $dayIsMakeup = !empty($dayCol['is_replacement']);
 
-$onlineStmt = $pdo->prepare("SELECT COALESCE(is_online, 0) AS is_online, meeting_link FROM classes WHERE id = (SELECT class_id FROM class_sessions WHERE id = :s)");
+$onlineStmt = $pdo->prepare("
+    SELECT COALESCE(c.is_online, 0) AS is_online, c.meeting_link, COALESCE(b.location_check, 1) AS location_check
+    FROM classes c LEFT JOIN branches b ON b.id = c.branch_id
+    WHERE c.id = (SELECT class_id FROM class_sessions WHERE id = :s)
+");
 $onlineStmt->execute(['s' => $classSessionId]);
-$classExtra = $onlineStmt->fetch() ?: ['is_online' => 0, 'meeting_link' => null];
+$classExtra = $onlineStmt->fetch() ?: ['is_online' => 0, 'meeting_link' => null, 'location_check' => 1];
 $isOnlineClass = (int)$classExtra['is_online'] === 1;
 
 // Marks for this date, read by DATE() so a DATETIME column matches either way.
@@ -74,11 +81,19 @@ foreach ($dayStudents as $st) {
 }
 
 // Whose teaching time does this page show? A teacher sees their own; an admin
-// sees the teacher down for this class.
-$clockTid   = $isTeacher ? $myTid : (int)($occTeacher['teacher_id'] ?? 0);
+// sees the co-teacher picked with ?teacher= (default: the first one).
+$occRoom = max(0, $occTeacherLimit - count($occTeachers));
+if ($isTeacher) {
+    $clockTid = $myTid;
+} else {
+    $pickTid  = (int)($_GET['teacher'] ?? 0);
+    $clockTid = session_has_teacher($occTeachers, $pickTid) ? $pickTid : (int)($occTeachers[0]['teacher_id'] ?? 0);
+}
 $clock      = $clockTid > 0 ? teacher_clock_get($pdo, $classSessionId, $dayDate, $clockTid) : null;
 $clockState = $clock['status'] ?? 'TAUGHT';
-$heldByOther = $isTeacher && $occTeacher && (int)$occTeacher['teacher_id'] !== $myTid;
+$amHolder   = $isTeacher && session_has_teacher($occTeachers, $myTid);
+$coTeachers = array_values(array_filter($occTeachers, fn($t) => (int)$t['teacher_id'] !== $myTid));
+$heldByOther = $isTeacher && !$amHolder && $occTeachers;
 if ($dayNotHeld) {
     $clockState = 'NOT_HELD';
 }
@@ -139,17 +154,40 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
             It's separate from the students below: students who arrive late or leave early don't change the teacher's hours.</div>
 
         <?php if (!$isTeacher): ?>
-            <div class="rd-row" style="margin-top:14px;">
-                <label for="occTeacherSel" class="rd-label">Teacher</label>
-                <select id="occTeacherSel" class="rd-input" style="width:auto;min-width:220px;" <?php echo $canMark ? '' : 'disabled'; ?>>
-                    <option value="">— Not set —</option>
-                    <?php foreach ($branchTeachers as $bt): ?>
-                        <option value="<?php echo (int)$bt['id']; ?>" <?php echo ($occTeacher && (int)$occTeacher['teacher_id'] === (int)$bt['id']) ? 'selected' : ''; ?>><?php echo e($bt['full_name']); ?></option>
-                    <?php endforeach; ?>
-                </select>
+            <div class="rd-row" style="margin-top:14px;align-items:center;gap:8px;">
+                <span class="rd-label" style="margin:0;">Teachers <span class="rd-muted rd-small">(<?php echo count($occTeachers); ?> of <?php echo (int)$occTeacherLimit; ?>)</span></span>
+                <?php if (!$occTeachers): ?><span class="rd-tag rd-tag-warn">No teacher yet</span><?php endif; ?>
+                <?php foreach ($occTeachers as $ot): ?>
+                    <span class="rd-tag rd-tag-neutral" style="gap:6px;"><?php echo e($ot['full_name']); ?>
+                        <?php if ($canMark): ?><button type="button" class="rd-link rd-link-red js-trem" data-teacher="<?php echo (int)$ot['teacher_id']; ?>" data-name="<?php echo e($ot['full_name']); ?>" title="Remove from this date" aria-label="Remove <?php echo e($ot['full_name']); ?>">✕</button><?php endif; ?></span>
+                <?php endforeach; ?>
+                <?php if ($canMark && $occRoom > 0): ?>
+                    <select id="occTeacherSel" class="rd-input" style="width:auto;min-width:200px;" aria-label="Add a teacher">
+                        <option value=""><?php echo $occTeachers ? '+ Add a co-teacher…' : 'Choose teacher…'; ?></option>
+                        <?php foreach ($branchTeachers as $bt): if (session_has_teacher($occTeachers, (int)$bt['id'])) continue; ?>
+                            <option value="<?php echo (int)$bt['id']; ?>"><?php echo e($bt['full_name']); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                <?php endif; ?>
             </div>
+            <?php if (count($occTeachers) > 1): ?>
+                <div class="rd-pills" style="margin-top:10px;" role="group" aria-label="Whose teaching time">
+                    <?php foreach ($occTeachers as $ot): ?>
+                        <a class="rd-pill <?php echo (int)$ot['teacher_id'] === $clockTid ? 'is-on' : ''; ?>"
+                           href="<?php echo e($dayUrl($classSessionId, $dayDate) . '&teacher=' . (int)$ot['teacher_id']); ?>"><?php echo e($ot['full_name']); ?><span class="rd-pill-sub">· time</span></a>
+                    <?php endforeach; ?>
+                </div>
+            <?php endif; ?>
         <?php elseif ($heldByOther && $clockState !== 'COVERED'): ?>
-            <div class="rd-notice" style="margin-top:14px;"><?php echo e($occTeacher['full_name']); ?> is down as teaching this class. You can still mark students.</div>
+            <div class="rd-notice" style="margin-top:14px;">
+                <?php if ($occRoom > 0): ?>
+                    <?php echo e(session_teacher_names($occTeachers)); ?> <?php echo count($occTeachers) === 1 ? 'is' : 'are'; ?> teaching this class. Check in to co-teach with them (<?php echo (int)$occRoom; ?> place<?php echo $occRoom === 1 ? '' : 's'; ?> left).
+                <?php else: ?>
+                    This class already has <?php echo (int)$occTeacherLimit; ?> teacher<?php echo $occTeacherLimit === 1 ? '' : 's'; ?>: <?php echo e(session_teacher_names($occTeachers)); ?>. You can still mark students.
+                <?php endif; ?>
+            </div>
+        <?php elseif ($amHolder && $coTeachers): ?>
+            <div class="rd-muted" style="margin-top:14px;">Co-teaching with <?php echo e(session_teacher_names($coTeachers)); ?>. Each teacher checks in and out for their own hours.</div>
         <?php endif; ?>
 
         <?php if ($dayNotHeld): ?>
@@ -192,7 +230,7 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
                             <?php else: ?>
                                 <button type="button" class="rd-btn rd-btn-green js-geo-clock" data-action="out">📍 Check out</button>
                             <?php endif; ?>
-                            <span class="rd-muted rd-small" style="margin-left:8px;">Checks your location at the branch first.</span>
+                            <?php if (!$isOnlineClass && (int)$classExtra['location_check'] === 1): ?><span class="rd-muted rd-small" style="margin-left:8px;">Checks your location at the branch first.</span><?php endif; ?>
                         </div>
                     <?php endif; ?>
                     <?php if ($isTeacher): ?>
@@ -233,7 +271,7 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
                         <?php if ($lateStart): ?>Checked in more than 10 minutes after the start time.<?php endif; ?>
                         <?php if (!empty($clock['edited_late'])): ?><span class="rd-tag rd-tag-info">Edited after the day</span><?php endif; ?>
                         <?php if ($isTeacher): ?>
-                            Saving a time change records your current location for the office.
+                            <?php if ($isOnlineClass || (int)$classExtra['location_check'] === 1): ?>Saving a time change records your current location for the office.<?php endif; ?>
                         <?php elseif ($dayDate < $todayDate): ?>Changes made after the class day show as "Edited".<?php endif; ?></div>
                 <?php endif; ?>
             </div>
@@ -354,6 +392,7 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
     var DETAIL = '<?php echo BASE_URL; ?>/modules/admin/attendance/detail-save.php';
     var REMOVE = '<?php echo BASE_URL; ?>/modules/admin/attendance/cancel-booking.php';
     var SETT = '<?php echo BASE_URL; ?>/modules/admin/attendance/set-teacher.php';
+    var RELT = '<?php echo BASE_URL; ?>/modules/admin/attendance/release-teacher.php';
     var IS_TEACHER = <?php echo $isTeacher ? 'true' : 'false'; ?>;
     var CLOCK_TID = <?php echo (int)$clockTid; ?>;
     var LABELS = <?php echo json_encode($statusLabels); ?>;
@@ -442,11 +481,24 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
     if (ot) {
         ot.addEventListener('change', function () {
             if (!ot.value) { return; }
+            ot.disabled = true;
             rdPost(SETT, { class_session_id: SID, date: DAY, teacher_id: ot.value }).then(function (r) {
-                if (r.ok) { rdToast('Teacher saved.'); rdReloadSoon(800); } else { rdToast(r.error || 'Could not save.'); }
+                if (r.ok) { rdToast(r.teacher_name + ' added.'); rdReloadSoon(800); } else { ot.disabled = false; ot.value = ''; rdToast(r.error || 'Could not save.'); }
             });
         });
     }
+    document.querySelectorAll('.js-trem').forEach(function (b) {
+        b.addEventListener('click', function () {
+            var nm = b.getAttribute('data-name');
+            if (!confirm('Remove ' + nm + ' from this class on this date?
+
+Their check-in / check-out times stay on record.')) { return; }
+            b.disabled = true;
+            rdPost(RELT, { class_session_id: SID, date: DAY, teacher_id: b.getAttribute('data-teacher') }).then(function (r) {
+                if (r.ok) { rdToast(nm + ' removed.'); rdReloadSoon(800); } else { b.disabled = false; rdToast(r.error || 'Could not remove.'); }
+            });
+        });
+    });
 
     // Students.
     function refreshProgress() {

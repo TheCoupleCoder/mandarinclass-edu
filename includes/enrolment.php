@@ -247,15 +247,38 @@ function enrolment_goal_labels(?string $csv): array
 /**
  * The registration fee quoted on the payment page, in RM.
  *
+ * Set by the office on Settings → Online registration (app_settings key
+ * enrolment_registration_fee). Until it is saved there — or if the settings
+ * table can't be read — the config/app.php value is used, so a deploy changes
+ * nothing until someone edits it.
+ *
  * Every constant here is read through defined() so a deploy whose config/app.php
  * predates this feature degrades to a sane default instead of a fatal error —
  * config and code do not always land in the same push.
  */
-function enrolment_registration_fee(): float
+function enrolment_registration_fee_default(): float
 {
     return defined('ENROLMENT_REGISTRATION_FEE')
         ? (float)ENROLMENT_REGISTRATION_FEE
         : 100.00;
+}
+
+function enrolment_registration_fee(?PDO $pdo = null): float
+{
+    $default = enrolment_registration_fee_default();
+    if ($pdo === null) {
+        return $default;
+    }
+    try {
+        $saved = get_app_setting($pdo, 'enrolment_registration_fee');
+    } catch (Throwable $e) {
+        error_log('enrolment_registration_fee: ' . $e->getMessage());
+        return $default;
+    }
+    if ($saved === null || !is_numeric($saved) || (float)$saved < 0) {
+        return $default;
+    }
+    return round((float)$saved, 2);
 }
 
 /** Bank/payee details shown beside (or instead of) the QR. */

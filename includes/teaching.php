@@ -49,6 +49,9 @@ function ensure_teacher_clock_table(PDO $pdo): void
  *
  *   branches.latitude / longitude / geofence_m — where the branch is, and how
  *       close (metres) a teacher must be to clock in or out there.
+ *   branches.location_check — 1 (default): teachers' location is checked at
+ *       check-in / check-out and recorded on time edits; 0: no location is
+ *       asked for at that branch (times are tagged NO_CHECK / MANUAL).
  *   teacher_session_clock.check_in_source / check_out_source — how each time
  *       got there: LOCATION (verified on site), ONLINE (online class, no check),
  *       UNVERIFIED (branch has no coordinates yet), MANUAL (typed in by the
@@ -73,6 +76,7 @@ function ensure_teacher_clock_location_schema(PDO $pdo): void
     if (!in_array('latitude', $branchCols, true))   $add[] = "ADD COLUMN latitude DECIMAL(10,7) NULL";
     if (!in_array('longitude', $branchCols, true))  $add[] = "ADD COLUMN longitude DECIMAL(10,7) NULL";
     if (!in_array('geofence_m', $branchCols, true)) $add[] = "ADD COLUMN geofence_m INT NOT NULL DEFAULT 150";
+    if (!in_array('location_check', $branchCols, true)) $add[] = "ADD COLUMN location_check TINYINT(1) NOT NULL DEFAULT 1";
     if ($add) {
         $pdo->exec("ALTER TABLE branches " . implode(', ', $add));
     }
@@ -199,6 +203,7 @@ function teacher_clock_source_label(?string $source): string
         'UNVERIFIED' => 'Branch location not set',
         'MANUAL'     => 'Typed in',
         'ADMIN'      => 'Entered by office',
+        'NO_CHECK'   => 'Location check off',
     ][(string)$source] ?? '';
 }
 
@@ -277,14 +282,17 @@ function fmt_hours(int $minutes): string
  * Every scheduled occurrence (one weekly session on one date) between $start and
  * $end, for active classes/sessions, honouring each class's start/end dates and
  * skipping dates marked "not held". Optional $branchIds limits the branches
- * (null = all). Each row carries the effective teacher (an explicit claim or
- * assignment — class_session_teacher_assignments; for an online class with none,
- * its owner) and the class's usual teacher.
+ * (null = all). Each row carries the effective teachers (explicit claims or
+ * assignments — class_session_teacher_assignments, several when co-teaching;
+ * for an online class with none, its owner) and the class's usual teacher.
  *
  * Returns rows sorted by date then start time:
  *   class_session_id, date, day_of_week, start_time, end_time, class_id,
  *   class_name, class_code, branch_id, branch_name, is_online, meeting_link,
- *   capacity, usual_teacher_id, usual_teacher_name, teacher_id, teacher_name
+ *   capacity, usual_teacher_id, usual_teacher_name,
+ *   teachers (list of teacher_id + full_name), teacher_ids (int[]),
+ *   teacher_id (first teacher or null), teacher_name ("Amy and Ben" or null),
+ *   teacher_limit, teacher_room (co-teacher places still free)
  */
 function teaching_occurrences(PDO $pdo, string $start, string $end, ?array $branchIds = null): array
 {
@@ -362,17 +370,22 @@ function teaching_occurrences(PDO $pdo, string $start, string $end, ?array $bran
 
     $ids = array_values(array_unique(array_map(fn($r) => (int)$r['class_session_id'], $out)));
     $who = get_session_teachers_for_range($pdo, $ids, $start, $end);
+    $maxTeachers = max_teachers_per_class($pdo);
     foreach ($out as &$r) {
         $k = $r['class_session_id'] . '|' . $r['date'];
-        $r['teacher_id'] = isset($who[$k]) ? (int)$who[$k]['teacher_id'] : null;
-        $r['teacher_name'] = $who[$k]['full_name'] ?? null;
+        $list = array_map(fn($t) => ['teacher_id' => (int)$t['teacher_id'], 'full_name' => $t['full_name']], $who[$k] ?? []);
         // An online class is run by the teacher who created it — nobody "signs
         // up" for their own online class, so with no explicit assignment for the
         // date it falls to the owner. (In-person classes stay open until claimed.)
-        if ($r['teacher_id'] === null && (int)$r['is_online'] === 1 && !empty($r['usual_teacher_id'])) {
-            $r['teacher_id'] = (int)$r['usual_teacher_id'];
-            $r['teacher_name'] = $r['usual_teacher_name'];
+        if (!$list && (int)$r['is_online'] === 1 && !empty($r['usual_teacher_id'])) {
+            $list = [['teacher_id' => (int)$r['usual_teacher_id'], 'full_name' => $r['usual_teacher_name']]];
         }
+        $r['teachers']      = $list;
+        $r['teacher_ids']   = array_map(fn($t) => $t['teacher_id'], $list);
+        $r['teacher_id']    = $list ? $list[0]['teacher_id'] : null;   // first teacher; null = nobody yet
+        $r['teacher_name']  = $list ? session_teacher_names($list) : null;
+        $r['teacher_limit'] = (int)$r['is_online'] === 1 ? 1 : $maxTeachers;
+        $r['teacher_room']  = max(0, $r['teacher_limit'] - count($list)); // co-teacher places left
     }
     unset($r);
 

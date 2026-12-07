@@ -12,6 +12,10 @@ if (!is_admin_role()) {
     redirect('index.php');
 }
 
+require_once __DIR__ . '/../../../config/database.php';
+require_once __DIR__ . '/../../../includes/enrolment.php';
+$settingsPdo = (new Database())->connect();
+
 $isSuper = current_user_role() === ROLE_SUPER_ADMIN;
 $isBranchAdmin = current_user_role() === ROLE_BRANCH_ADMIN;
 $mailOk = function_exists('mail_is_configured') && mail_is_configured();
@@ -24,7 +28,9 @@ $settingGroups = [
         can('view', 'module_packages') ? ['Programmes & levels', 'Course families and the order of their levels.', $adminBase . 'packages/levels.php', null] : null,
         can('view', 'module_packages') ? ['One-time fees', 'Registration, materials, refundable deposit, HSK / HSKK exam fees.', $adminBase . 'packages/fees.php', null] : null,
         can('view', 'module_packages') ? ['Student credit balances', 'Every student\'s credits per level, and who owes classes.', $adminBase . 'packages/credits.php', null] : null,
-        can('view', 'module_branches') ? ['Branches', 'Add, edit or close a branch.', $adminBase . 'branches/index.php', null] : null,
+        can('view', 'module_branches') ? ['Branches', 'Add, edit or close a branch. Branch location and whether teachers\' check-in location is checked.', $adminBase . 'branches/index.php', null] : null,
+        !$isBranchAdmin ? ['Teaching rules', 'How many teachers can co-teach one class date (now: ' . max_teachers_per_class($settingsPdo) . ').', $adminBase . 'settings/teaching.php', null] : null,
+        !$isBranchAdmin ? ['Online registration', 'Registration fee for the public sign-up form on the website (now: RM ' . number_format(enrolment_registration_fee($settingsPdo), 2) . ').', $adminBase . 'settings/registration.php', null] : null,
     ],
     'People & access' => [
         can('view', 'module_users') ? ['All user accounts', 'Every login — admins, branch admins, teachers and students. Add, edit, reset password, deactivate.', $adminBase . 'users/index.php', null] : null,

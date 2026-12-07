@@ -149,13 +149,21 @@ if (!$hasSeat) {
     cell_fail(409, 'That student has not booked a seat for this date.');
 }
 
-// Who taught this occurrence? A teacher marking their own class self-assigns on
-// first save; an admin must use the "Teacher for this date" picker on the
-// register (set-teacher.php) — leaving it unset is not an error, just untracked.
-$occTeacher = get_session_teacher($pdo, $classSessionId, $date);
-if (!$occTeacher && $isTeacher) {
-    set_session_teacher($pdo, $classSessionId, $date, (int)$teacher['id']);
-    $occTeacher = ['teacher_id' => (int)$teacher['id']];
+// Who taught this occurrence? A teacher marking a class nobody is down for
+// self-assigns on first save; an admin uses the teacher picker on the register
+// (set-teacher.php) — leaving it unset is not an error, just untracked.
+// Co-teaching: attendance.teacher_id is one name only (students aren't split
+// between teachers) — the co-teacher who marked it, else the first teacher.
+$occTeachers = get_session_teachers($pdo, $classSessionId, $date);
+if (!$occTeachers && $isTeacher) {
+    add_session_teacher($pdo, $classSessionId, $date, (int)$teacher['id']);
+    $occTeachers = [['teacher_id' => (int)$teacher['id'], 'full_name' => '']];
+}
+$stampTeacherId = null;
+if ($isTeacher && session_has_teacher($occTeachers, (int)$teacher['id'])) {
+    $stampTeacherId = (int)$teacher['id'];
+} elseif ($occTeachers) {
+    $stampTeacherId = (int)$occTeachers[0]['teacher_id'];
 }
 
 // Level belongs to the STUDENT, not the class — it's a single global
@@ -170,7 +178,7 @@ try {
         'class_id'         => (int)$session['class_id'],
         'class_session_id' => $classSessionId,
         'level_id'         => $levelId,
-        'teacher_id'       => $occTeacher['teacher_id'] ?? null,
+        'teacher_id'       => $stampTeacherId,
     ], $studentId, $date, $status);
     $pdo->commit();
 } catch (PDOException $e) {
