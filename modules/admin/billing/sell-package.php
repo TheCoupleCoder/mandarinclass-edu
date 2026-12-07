@@ -36,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $packageId     = $isCustom ? 0 : (int)($_POST['package_id'] ?? 0);
     $customLevelId = (int)($_POST['custom_level_id'] ?? 0);
     $customCredits = (int)($_POST['custom_credits'] ?? 0);
-    $customRate    = round((float)($_POST['custom_rate'] ?? 0), 2);
+    $ratePackageId = (int)($_POST['custom_rate_package_id'] ?? 0);
     $period        = trim($_POST['period'] ?? '');          // YYYY-MM
     $paymentDate   = datetime_from_date_input($_POST['payment_date'] ?? null);
     $paymentMethod = $_POST['payment_method'] ?? 'CASH';
@@ -58,25 +58,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $pkg = false;
         if ($isCustom) {
-            // The price per class must be one the level's active packages
-            // already use, so a custom sale can't invent a price.
+            // The price per class comes from one of the level's active packages
+            // (Settings › Prices & packages), so a custom sale can't invent one.
             $rateStmt = $pdo->prepare("
-                SELECT DISTINCT pk.price_per_class
+                SELECT pk.label, pk.price_per_class
                 FROM packages pk
-                WHERE pk.level_id = :l AND pk.status = 'ACTIVE'
+                WHERE pk.id = :id AND pk.level_id = :l AND pk.status = 'ACTIVE'
+                LIMIT 1
             ");
-            $rateStmt->execute(['l' => $customLevelId]);
-            $allowedRates = array_map(static fn($r) => round((float)$r, 2), $rateStmt->fetchAll(PDO::FETCH_COLUMN));
-            if (!in_array($customRate, $allowedRates, true)) {
-                $error = 'Please choose a price per class for this level.';
+            $rateStmt->execute(['id' => $ratePackageId, 'l' => $customLevelId]);
+            $ratePkg = $rateStmt->fetch();
+            if (!$ratePkg || (float)$ratePkg['price_per_class'] <= 0) {
+                $error = 'Please choose which package price to use for this level.';
             } else {
+                $customRate = round((float)$ratePkg['price_per_class'], 2);
                 $pkg = [
                     'id'            => null,
                     'level_id'      => $customLevelId,
                     'class_count'   => $customCredits,
                     'monthly_price' => round($customCredits * $customRate, 2),
                     'label'         => 'Other: ' . $customCredits . ' class' . ($customCredits === 1 ? '' : 'es')
-                        . ' × RM' . number_format($customRate, 2),
+                        . ' × RM' . number_format($customRate, 2)
+                        . ' (' . $ratePkg['label'] . ' rate)',
                 ];
             }
         } else {
@@ -349,18 +352,19 @@ foreach ($packages as $pk) {
     $levelGroups[$lid]['packages'][] = $pk;
 }
 
-// Per-class prices each level's packages use (e.g. RM45, RM40), highest first.
-// These are the only prices the "Other" custom-credits option offers.
+// Each level's packages and their price per class, exactly as set in
+// Settings › Prices & packages. "Other" lets the admin pick which package's
+// per-class price applies to the custom number of credits.
 $ratesByLevel = [];
 foreach ($packages as $pk) {
     $rate = round((float)$pk['price_per_class'], 2);
     if ($rate > 0) {
-        $ratesByLevel[(int)$pk['level_id']][(string)$rate] = $rate;
+        $ratesByLevel[(int)$pk['level_id']][] = [
+            'id'    => (int)$pk['id'],
+            'label' => $pk['label'],
+            'rate'  => $rate,
+        ];
     }
-}
-foreach ($ratesByLevel as $lid => $rates) {
-    rsort($rates, SORT_NUMERIC);
-    $ratesByLevel[$lid] = array_values($rates);
 }
 
 // Re-select whatever the admin had picked if the form is redisplaying after
@@ -543,9 +547,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                    value="<?php echo e($_POST['custom_credits'] ?? ''); ?>">
                         </label>
                         <label class="sp-inline-field">
-                            <span>Price per class</span>
-                            <select name="custom_rate" id="sp-custom-rate" class="form-control"
-                                    data-selected="<?php echo e($_POST['custom_rate'] ?? ''); ?>"></select>
+                            <span>Use the price of</span>
+                            <select name="custom_rate_package_id" id="sp-custom-rate" class="form-control"
+                                    data-selected="<?php echo e($_POST['custom_rate_package_id'] ?? ''); ?>"></select>
                         </label>
                     </div>
                 </div>
@@ -760,7 +764,8 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
     var customCredits   = document.getElementById('sp-custom-credits');
     var customRate      = document.getElementById('sp-custom-rate');
 
-    // Fill "Price per class" with the chosen level's package prices.
+    // Fill "Use the price of" with the chosen level's packages, as set in
+    // Settings › Prices & packages (e.g. "4 classes / month — RM45.00 / class").
     function fillRates(levelId) {
         if (!customRate) return;
         var keep = customRate.value || customRate.getAttribute('data-selected');
@@ -768,13 +773,19 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
         customRate.innerHTML = '';
         rates.forEach(function (r) {
             var opt = document.createElement('option');
-            opt.value = Number(r).toFixed(2);
-            opt.textContent = 'RM' + Number(r).toFixed(2) + ' / class';
+            opt.value = r.id;
+            opt.setAttribute('data-rate', Number(r.rate).toFixed(2));
+            opt.textContent = r.label + ' — RM' + Number(r.rate).toFixed(2) + ' / class';
             customRate.appendChild(opt);
         });
-        if (keep && rates.some(function (r) { return Number(r).toFixed(2) === Number(keep).toFixed(2); })) {
-            customRate.value = Number(keep).toFixed(2);
+        if (keep && rates.some(function (r) { return String(r.id) === String(keep); })) {
+            customRate.value = String(keep);
         }
+    }
+
+    function selectedRate() {
+        if (!customRate || customRate.selectedIndex < 0) return 0;
+        return parseFloat(customRate.options[customRate.selectedIndex].getAttribute('data-rate')) || 0;
     }
     var cardGroups      = document.querySelectorAll('.sp-package-cards');
     var summaryAmount   = document.getElementById('sp-summary-amount');
@@ -807,7 +818,7 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
         var price, credits;
         if (isCustom) {
             credits = parseInt(customCredits && customCredits.value, 10) || 0;
-            var rate = parseFloat(customRate && customRate.value) || 0;
+            var rate = selectedRate();
             if (credits < 1 || rate <= 0) {
                 summaryAmount.textContent = '—';
                 summaryCredits.textContent = 'Enter how many credits';
