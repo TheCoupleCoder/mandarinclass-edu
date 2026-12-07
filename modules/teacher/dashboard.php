@@ -212,7 +212,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                     <div class="rd-time"><b><?php echo e(fmt_time12($o['start_time'])); ?></b><span class="rd-muted rd-small">to <?php echo e(fmt_time12($o['end_time'])); ?></span></div>
                     <div class="rd-grow">
                         <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?></div>
-                        <div class="rd-muted" style="margin-top:3px;"><?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?> · Attendance <?php echo (int)$o['marked']; ?> of <?php echo (int)$o['students']; ?> done</div>
+                        <div class="rd-muted" style="margin-top:3px;"><?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?> · <?php echo e(n_teachers($o)); ?> · Attendance <?php echo (int)$o['marked']; ?> of <?php echo (int)$o['students']; ?> done</div>
                         <div class="rd-clock">
                             <span class="rd-dot <?php echo $hasIn && !$hasOut ? 'rd-dot-on' : ''; ?>" aria-hidden="true"></span>
                             <strong>
@@ -276,7 +276,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?>
                             <?php if ((int)$o['usual_teacher_id'] === $teacherId): ?><span class="rd-tag rd-tag-ok">Your regular class</span><?php endif; ?>
                         </div>
-                        <div class="rd-muted" style="margin-top:3px;"><?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?></div>
+                        <div class="rd-muted" style="margin-top:3px;"><?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?> · <?php echo e(n_teachers($o)); ?></div>
                     </div>
                     <div class="rd-acts js-acts">
                         <?php if (!empty($o['is_online']) && (int)$o['usual_teacher_id'] === $teacherId): ?>
@@ -320,7 +320,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                             <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?>
                                 <?php if ($o['date'] === $today): ?><span class="rd-tag rd-tag-now">Today</span><?php endif; ?>
                             </div>
-                            <div class="rd-muted" style="margin-top:3px;"><?php echo e(fmt_time12($o['start_time'])); ?>–<?php echo e(fmt_time12($o['end_time'])); ?> · <?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?><?php if ($o['teacher_name']): ?> · <?php echo e($o['teacher_name']); ?> <?php echo count($o['teachers']) === 1 ? 'is' : 'are'; ?> teaching<?php elseif ($o['usual_teacher_name']): ?> · usually <?php echo e($o['usual_teacher_name']); ?><?php endif; ?></div>
+                            <div class="rd-muted" style="margin-top:3px;"><?php echo e(fmt_time12($o['start_time'])); ?>–<?php echo e(fmt_time12($o['end_time'])); ?> · <?php echo e($where($o)); ?> · <?php echo e(n_students((int)$o['students'])); ?> · <?php echo e(n_teachers($o)); ?><?php if ($o['teacher_name']): ?> · <?php echo e($o['teacher_name']); ?> <?php echo count($o['teachers']) === 1 ? 'is' : 'are'; ?> teaching<?php elseif ($o['usual_teacher_name']): ?> · usually <?php echo e($o['usual_teacher_name']); ?><?php endif; ?></div>
                         </div>
                         <div class="rd-acts js-acts">
                             <?php if ($o['teacher_id'] !== null): ?><span class="rd-tag rd-tag-info"><?php echo (int)$o['teacher_room']; ?> co-teacher place<?php echo $o['teacher_room'] === 1 ? '' : 's'; ?> left</span><?php endif; ?>
@@ -340,7 +340,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                         <div class="rd-dblock"><div class="d1"><?php echo e(date('D', strtotime($o['date']))); ?></div><div class="d2"><?php echo e(date('j', strtotime($o['date']))); ?></div><div class="d3"><?php echo e(date('M', strtotime($o['date']))); ?></div></div>
                         <div class="rd-grow">
                             <div class="rd-title"><?php echo e($o['class_name']); ?> <?php echo $modeTag($o); ?></div>
-                            <div class="rd-muted"><?php echo e(fmt_time12($o['start_time'])); ?>–<?php echo e(fmt_time12($o['end_time'])); ?> · <?php echo e($where($o)); ?></div>
+                            <div class="rd-muted"><?php echo e(fmt_time12($o['start_time'])); ?>–<?php echo e(fmt_time12($o['end_time'])); ?> · <?php echo e($where($o)); ?> · <?php echo e(n_teachers($o)); ?></div>
                         </div>
                         <div class="rd-muted" style="font-weight:600;"><?php echo e($o['teacher_name']); ?> <?php echo count($o['teachers']) === 1 ? 'is' : 'are'; ?> teaching</div>
                     </div>

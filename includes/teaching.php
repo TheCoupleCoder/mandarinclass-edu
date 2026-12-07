@@ -691,6 +691,21 @@ function rd_return_or(string $default): string
     return $default;
 }
 
+/**
+ * Teacher places on one class date, from a teaching_occurrences() row:
+ * "1 of 3 teachers", so a teacher can see how many places are left. A class
+ * limited to one teacher (online) reads "1 of 1 teacher" / "0 of 1 teacher".
+ */
+function n_teachers(array $o): string
+{
+    $taken = count($o['teachers'] ?? []);
+    $limit = (int)($o['teacher_limit'] ?? 0);
+    if ($limit <= 0) {
+        return $taken . ($taken === 1 ? ' teacher' : ' teachers');
+    }
+    return $taken . ' of ' . $limit . ($limit === 1 ? ' teacher' : ' teachers');
+}
+
 /** "1 student" / "3 students". */
 function n_students(int $n): string
 {

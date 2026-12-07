@@ -296,7 +296,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                         ?>
                                             <<?php echo $tag; ?> class="rd-sched-item <?php echo $isOnline ? 'is-online' : 'is-inperson'; ?>"<?php if ($canOpen): ?> href="<?php echo e($attendanceUrl((int)$o['class_session_id'], $o['date'])); ?>" title="Open attendance for <?php echo e(date('D j M', strtotime($o['date']))); ?>"<?php endif; ?>>
                                                 <span class="rd-sched-name"><?php echo e($o['class_name']); ?></span>
-                                                <span class="rd-sched-meta"><?php echo e($isOnline ? 'Online' : $o['branch_name']); ?> · <?php echo e(n_students((int)$o['students'])); ?></span>
+                                                <span class="rd-sched-meta"><?php echo e($isOnline ? 'Online' : $o['branch_name']); ?> · <?php echo e(n_students((int)$o['students'])); ?> · <?php echo e(n_teachers($o)); ?></span>
                                             </<?php echo $tag; ?>>
                                         <?php endforeach; ?>
                                     </td>
