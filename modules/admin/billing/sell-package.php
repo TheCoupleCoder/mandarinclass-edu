@@ -30,7 +30,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // Branch admin: only students based at their own branch.
     require_student_branch_access($pdo, $studentId);
 
-    $packageId     = (int)($_POST['package_id'] ?? 0);
+    // "Other": a custom number of credits at one of the level's per-class
+    // prices, for top-ups that don't match a 4/8/10-class package.
+    $isCustom      = ($_POST['package_id'] ?? '') === 'other';
+    $packageId     = $isCustom ? 0 : (int)($_POST['package_id'] ?? 0);
+    $customLevelId = (int)($_POST['custom_level_id'] ?? 0);
+    $customCredits = (int)($_POST['custom_credits'] ?? 0);
+    $customRate    = round((float)($_POST['custom_rate'] ?? 0), 2);
     $period        = trim($_POST['period'] ?? '');          // YYYY-MM
     $paymentDate   = datetime_from_date_input($_POST['payment_date'] ?? null);
     $paymentMethod = $_POST['payment_method'] ?? 'CASH';
@@ -41,25 +47,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $depositFeeId   = (int)($_POST['deposit_fee_id'] ?? 0);
     $depositAmount  = trim($_POST['deposit_amount'] ?? '') !== '' ? (float)$_POST['deposit_amount'] : 0.0;
 
-    if ($studentId <= 0 || $packageId <= 0) {
+    if ($studentId <= 0 || (!$isCustom && $packageId <= 0)) {
         $error = 'Please choose a student and a package.';
+    } elseif ($isCustom && ($customCredits < 1 || $customCredits > 200)) {
+        $error = 'For "Other", enter how many credits the student wants (1 to 200).';
     } elseif (!preg_match('/^\d{4}-\d{2}$/', $period)) {
         $error = 'Please choose a valid billing month.';
     } elseif ($chargeDeposit && ($depositFeeId <= 0 || $depositAmount <= 0)) {
         $error = 'Please choose a deposit fee and enter an amount greater than 0.';
     } else {
-        $pkgStmt = $pdo->prepare("
-            SELECT pk.id, pk.level_id, pk.monthly_price, pk.class_count, pk.label
-            FROM packages pk
-            WHERE pk.id = :id AND pk.status = 'ACTIVE'
-            LIMIT 1
-        ");
-        $pkgStmt->execute(['id' => $packageId]);
-        $pkg = $pkgStmt->fetch();
-
-        if (!$pkg) {
-            $error = 'That package is not available.';
+        $pkg = false;
+        if ($isCustom) {
+            // The price per class must be one the level's active packages
+            // already use, so a custom sale can't invent a price.
+            $rateStmt = $pdo->prepare("
+                SELECT DISTINCT pk.price_per_class
+                FROM packages pk
+                WHERE pk.level_id = :l AND pk.status = 'ACTIVE'
+            ");
+            $rateStmt->execute(['l' => $customLevelId]);
+            $allowedRates = array_map(static fn($r) => round((float)$r, 2), $rateStmt->fetchAll(PDO::FETCH_COLUMN));
+            if (!in_array($customRate, $allowedRates, true)) {
+                $error = 'Please choose a price per class for this level.';
+            } else {
+                $pkg = [
+                    'id'            => null,
+                    'level_id'      => $customLevelId,
+                    'class_count'   => $customCredits,
+                    'monthly_price' => round($customCredits * $customRate, 2),
+                    'label'         => 'Other: ' . $customCredits . ' class' . ($customCredits === 1 ? '' : 'es')
+                        . ' × RM' . number_format($customRate, 2),
+                ];
+            }
         } else {
+            $pkgStmt = $pdo->prepare("
+                SELECT pk.id, pk.level_id, pk.monthly_price, pk.class_count, pk.label
+                FROM packages pk
+                WHERE pk.id = :id AND pk.status = 'ACTIVE'
+                LIMIT 1
+            ");
+            $pkgStmt->execute(['id' => $packageId]);
+            $pkg = $pkgStmt->fetch();
+            if (!$pkg) {
+                $error = 'That package is not available.';
+            }
+        }
+
+        if ($pkg && $error === '') {
             $periodStart = $period . '-01';
             $periodEnd   = date('Y-m-t', strtotime($periodStart));
             $amount      = (float)$pkg['monthly_price'];
@@ -69,29 +103,34 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $pdo->beginTransaction();
 
                 // Upsert the subscription (one package per level per month).
-                $pdo->prepare("
-                    INSERT INTO student_subscriptions
-                        (student_id, package_id, level_id, period, created_by)
-                    VALUES
-                        (:s, :p, :l, :period, :by)
-                    ON DUPLICATE KEY UPDATE
-                        package_id = VALUES(package_id),
-                        status     = 'ACTIVE'
-                ")->execute([
-                    's'      => $studentId,
-                    'p'      => $packageId,
-                    'l'      => (int)$pkg['level_id'],
-                    'period' => $period,
-                    'by'     => $_SESSION['user_id'] ?? null,
-                ]);
+                // A custom "Other" sale is a top-up, not a monthly package, so
+                // it leaves the month's subscription alone.
+                $subscriptionId = null;
+                if (!$isCustom) {
+                    $pdo->prepare("
+                        INSERT INTO student_subscriptions
+                            (student_id, package_id, level_id, period, created_by)
+                        VALUES
+                            (:s, :p, :l, :period, :by)
+                        ON DUPLICATE KEY UPDATE
+                            package_id = VALUES(package_id),
+                            status     = 'ACTIVE'
+                    ")->execute([
+                        's'      => $studentId,
+                        'p'      => $packageId,
+                        'l'      => (int)$pkg['level_id'],
+                        'period' => $period,
+                        'by'     => $_SESSION['user_id'] ?? null,
+                    ]);
 
-                $subStmt = $pdo->prepare("
-                    SELECT id FROM student_subscriptions
-                    WHERE student_id = :s AND level_id = :l AND period = :period
-                    LIMIT 1
-                ");
-                $subStmt->execute(['s' => $studentId, 'l' => (int)$pkg['level_id'], 'period' => $period]);
-                $subscriptionId = (int)$subStmt->fetchColumn();
+                    $subStmt = $pdo->prepare("
+                        SELECT id FROM student_subscriptions
+                        WHERE student_id = :s AND level_id = :l AND period = :period
+                        LIMIT 1
+                    ");
+                    $subStmt->execute(['s' => $studentId, 'l' => (int)$pkg['level_id'], 'period' => $period]);
+                    $subscriptionId = (int)$subStmt->fetchColumn();
+                }
 
                 // Invoice is recorded already paid in full — payment happens
                 // physically at the centre, so there is no separate unpaid state.
@@ -100,19 +139,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 // so there is no dedupe check here.
                 $pdo->prepare("
                     INSERT INTO student_class_payments (
-                        student_id, class_id, package_id, subscription_id, level_id,
+                        student_id, class_id, package_id, subscription_id, level_id, item_label,
                         billing_period_start, billing_period_end,
                         fee_type, amount_due, amount_paid, payment_status, due_date
                     ) VALUES (
-                        :student_id, NULL, :package_id, :subscription_id, :level_id,
+                        :student_id, NULL, :package_id, :subscription_id, :level_id, :item_label,
                         :start, :end,
                         'MONTHLY', :amount_due, :amount_paid, 'PAID', NULL
                     )
                 ")->execute([
                     'student_id'      => $studentId,
-                    'package_id'      => $packageId,
+                    'package_id'      => $isCustom ? null : $packageId,
                     'subscription_id' => $subscriptionId,
                     'level_id'        => (int)$pkg['level_id'],
+                    'item_label'      => $isCustom ? $pkg['label'] : null,
                     'start'           => $periodStart,
                     'end'             => $periodEnd,
                     'amount_due'      => $amount,
@@ -146,11 +186,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
                 $receiptTxnIds[] = (int)$pdo->lastInsertId();
 
-                credit_grant_from_package($pdo, $studentId, $packageId, [
-                    'source_type' => 'payment',
-                    'source_id'   => $newId,
-                    'note'        => 'Auto-grant on package sale (' . $periodStart . ')',
-                ]);
+                if ($isCustom) {
+                    credit_record($pdo, $studentId, (int)$pkg['level_id'], (int)$pkg['class_count'], 'PURCHASE', [
+                        'source_type' => 'payment',
+                        'source_id'   => $newId,
+                        'note'        => 'Custom credits sale: ' . $pkg['label'] . ' (' . $periodStart . ')',
+                    ]);
+                } else {
+                    credit_grant_from_package($pdo, $studentId, $packageId, [
+                        'source_type' => 'payment',
+                        'source_id'   => $newId,
+                        'note'        => 'Auto-grant on package sale (' . $periodStart . ')',
+                    ]);
+                }
 
                 // Optional add-on: charge a refundable deposit alongside the
                 // package, paid immediately (same as the package line above).
@@ -278,7 +326,7 @@ foreach ($heldDeposits as $hd) {
 $depositFees = deposit_fee_catalog_options($pdo);
 
 $packages = $pdo->query("
-    SELECT pk.id, pk.level_id, pk.label, pk.class_count, pk.monthly_price,
+    SELECT pk.id, pk.level_id, pk.label, pk.class_count, pk.monthly_price, pk.price_per_class,
            l.name AS level_name, p.name AS programme_name
     FROM packages pk
     INNER JOIN levels     l ON pk.level_id  = l.id
@@ -301,10 +349,26 @@ foreach ($packages as $pk) {
     $levelGroups[$lid]['packages'][] = $pk;
 }
 
+// Per-class prices each level's packages use (e.g. RM45, RM40), highest first.
+// These are the only prices the "Other" custom-credits option offers.
+$ratesByLevel = [];
+foreach ($packages as $pk) {
+    $rate = round((float)$pk['price_per_class'], 2);
+    if ($rate > 0) {
+        $ratesByLevel[(int)$pk['level_id']][(string)$rate] = $rate;
+    }
+}
+foreach ($ratesByLevel as $lid => $rates) {
+    rsort($rates, SORT_NUMERIC);
+    $ratesByLevel[$lid] = array_values($rates);
+}
+
 // Re-select whatever the admin had picked if the form is redisplaying after
 // a validation error (e.g. duplicate invoice), so they don't lose their work.
-$postedPackageId = (int)($_POST['package_id'] ?? 0);
-$postedLevelId   = 0;
+$postedIsCustom  = ($_POST['package_id'] ?? '') === 'other';
+$postedPackageId = $postedIsCustom ? 0 : (int)($_POST['package_id'] ?? 0);
+$postedLevelId   = $postedIsCustom && isset($levelGroups[(int)($_POST['custom_level_id'] ?? 0)])
+    ? (int)$_POST['custom_level_id'] : 0;
 foreach ($packages as $pk) {
     if ((int)$pk['id'] === $postedPackageId) {
         $postedLevelId = (int)$pk['level_id'];
@@ -433,7 +497,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 <div class="sp-step">
                     <span class="sp-step-label">2. Package</span>
-                    <select id="sp-level-select" class="form-control">
+                    <select id="sp-level-select" name="custom_level_id" class="form-control">
                         <?php foreach ($levelGroups as $lid => $grp): ?>
                             <option value="<?php echo $lid; ?>" <?php echo $lid === $activeLevelId ? 'selected' : ''; ?>>
                                 <?php echo e($grp['label']); ?>
@@ -458,8 +522,32 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <span class="sp-package-credits"><?php echo (int)$pk['class_count']; ?> credits</span>
                         </label>
                         <?php endforeach; ?>
+                        <?php if (!empty($ratesByLevel[$lid])): ?>
+                        <label class="sp-package-card sp-package-card-other">
+                            <input type="radio" name="package_id" value="other" data-custom="1"
+                                   <?php echo ($postedIsCustom && $isActive) ? 'checked' : ''; ?>
+                                   <?php echo $isActive ? 'required' : 'disabled'; ?>>
+                            <span class="sp-package-count">Other<br>amount</span>
+                            <span class="sp-package-price">Custom</span>
+                            <span class="sp-package-credits">you choose</span>
+                        </label>
+                        <?php endif; ?>
                     </div>
                     <?php endforeach; ?>
+
+                    <div id="sp-custom-fields" class="sp-inline-fields sp-custom-fields" <?php echo $postedIsCustom ? '' : 'hidden'; ?>>
+                        <label class="sp-inline-field">
+                            <span>How many credits?</span>
+                            <input type="number" name="custom_credits" id="sp-custom-credits" min="1" max="200" step="1"
+                                   class="form-control" placeholder="e.g. 10"
+                                   value="<?php echo e($_POST['custom_credits'] ?? ''); ?>">
+                        </label>
+                        <label class="sp-inline-field">
+                            <span>Price per class</span>
+                            <select name="custom_rate" id="sp-custom-rate" class="form-control"
+                                    data-selected="<?php echo e($_POST['custom_rate'] ?? ''); ?>"></select>
+                        </label>
+                    </div>
                 </div>
 
                 <div class="sp-step">
@@ -600,6 +688,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     right: 8px;
     margin: 0;
 }
+.sp-package-card-other { border-style: dashed; }
+.sp-custom-fields { margin-top: 12px; }
+.sp-custom-fields[hidden] { display: none; }
 .sp-package-count { font-size: 12px; color: var(--text-muted); line-height: 1.3; }
 .sp-package-price { font-family: 'Playfair Display', serif; font-size: 19px; font-weight: 700; color: var(--primary-dark); }
 .sp-package-credits { font-size: 11.5px; color: var(--text-muted); }
@@ -661,9 +752,30 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
 <script>
 const HELD_DEPOSITS_BY_STUDENT = <?php echo json_encode($heldDepositsByStudent, JSON_HEX_TAG); ?>;
+const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TAG); ?>;
 
 (function () {
     var levelSelect     = document.getElementById('sp-level-select');
+    var customFields    = document.getElementById('sp-custom-fields');
+    var customCredits   = document.getElementById('sp-custom-credits');
+    var customRate      = document.getElementById('sp-custom-rate');
+
+    // Fill "Price per class" with the chosen level's package prices.
+    function fillRates(levelId) {
+        if (!customRate) return;
+        var keep = customRate.value || customRate.getAttribute('data-selected');
+        var rates = RATES_BY_LEVEL[levelId] || [];
+        customRate.innerHTML = '';
+        rates.forEach(function (r) {
+            var opt = document.createElement('option');
+            opt.value = Number(r).toFixed(2);
+            opt.textContent = 'RM' + Number(r).toFixed(2) + ' / class';
+            customRate.appendChild(opt);
+        });
+        if (keep && rates.some(function (r) { return Number(r).toFixed(2) === Number(keep).toFixed(2); })) {
+            customRate.value = Number(keep).toFixed(2);
+        }
+    }
     var cardGroups      = document.querySelectorAll('.sp-package-cards');
     var summaryAmount   = document.getElementById('sp-summary-amount');
     var summaryCredits  = document.getElementById('sp-summary-credits');
@@ -685,6 +797,26 @@ const HELD_DEPOSITS_BY_STUDENT = <?php echo json_encode($heldDepositsByStudent, 
     function updateSummary() {
         var checked = document.querySelector('input[name="package_id"]:checked');
         var deposit = depositTotal();
+        var isCustom = !!(checked && checked.getAttribute('data-custom'));
+
+        if (customFields) {
+            customFields.hidden = !isCustom;
+            if (customCredits) customCredits.required = isCustom;
+        }
+
+        var price, credits;
+        if (isCustom) {
+            credits = parseInt(customCredits && customCredits.value, 10) || 0;
+            var rate = parseFloat(customRate && customRate.value) || 0;
+            if (credits < 1 || rate <= 0) {
+                summaryAmount.textContent = '—';
+                summaryCredits.textContent = 'Enter how many credits';
+                submitBtn.textContent = 'Record Sale';
+                return;
+            }
+            price = credits * rate;
+            summaryCredits.textContent = credits + ' × RM' + rate.toFixed(2) + ' = RM' + price.toFixed(2) + ' · ';
+        }
 
         if (!checked) {
             summaryAmount.textContent = '—';
@@ -692,11 +824,14 @@ const HELD_DEPOSITS_BY_STUDENT = <?php echo json_encode($heldDepositsByStudent, 
             submitBtn.textContent = 'Record Sale';
             return;
         }
-        var price   = parseFloat(checked.getAttribute('data-price'));
-        var credits = checked.getAttribute('data-credits');
+        if (!isCustom) {
+            price   = parseFloat(checked.getAttribute('data-price'));
+            credits = checked.getAttribute('data-credits');
+            summaryCredits.textContent = '';
+        }
         var total   = price + deposit;
         summaryAmount.textContent = 'RM' + total.toFixed(2);
-        summaryCredits.textContent = credits + ' credits granted on save'
+        summaryCredits.textContent += credits + ' credits granted on save'
             + (deposit > 0 ? ' · includes RM' + deposit.toFixed(2) + ' deposit' : '');
         submitBtn.textContent = 'Record Sale — RM' + total.toFixed(2);
     }
@@ -710,8 +845,13 @@ const HELD_DEPOSITS_BY_STUDENT = <?php echo json_encode($heldDepositsByStudent, 
                 if (!isMatch) input.checked = false;
             });
         });
+        fillRates(levelId);
         updateSummary();
     }
+
+    if (customCredits) customCredits.addEventListener('input', updateSummary);
+    if (customRate) customRate.addEventListener('change', updateSummary);
+    if (levelSelect) fillRates(levelSelect.value);
 
     if (levelSelect) {
         levelSelect.addEventListener('change', function () {

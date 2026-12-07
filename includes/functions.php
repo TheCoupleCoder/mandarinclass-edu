@@ -2200,10 +2200,14 @@ function billing_item_label(array $row): string
         return $row['class_name'];
     }
 
+    // A level-billed line with no package (e.g. a custom "Other" credits sale)
+    // describes itself in item_label, so show that in the package's place.
     $parts = array_filter([
         $row['bill_programme_name'] ?? '',
         $row['bill_level_name'] ?? '',
-        $row['package_label'] ?? '',
+        ($row['package_label'] ?? '') !== '' && $row['package_label'] !== null
+            ? $row['package_label']
+            : ($row['item_label'] ?? ''),
     ], static fn($v) => $v !== '' && $v !== null);
 
     $label = implode(' · ', $parts);
