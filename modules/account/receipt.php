@@ -124,6 +124,9 @@ $backUrl = $isStaff
 
 <div class="rcpt-actions">
     <button type="button" class="primary-btn" onclick="window.print();">Print this receipt</button>
+    <?php if ($isStaff): ?>
+        <a class="btn-dark" href="<?php echo BASE_URL; ?>/modules/admin/billing/official-receipt.php?id=<?php echo (int)$transactionId; ?>">Print official receipt</a>
+    <?php endif; ?>
     <a class="btn-dark" href="<?php echo e($backUrl); ?>">Back to the payment record</a>
 </div>
 

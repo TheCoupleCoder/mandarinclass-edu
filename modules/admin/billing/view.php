@@ -183,6 +183,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                        href="<?php echo BASE_URL; ?>/modules/account/receipt.php?id=<?php echo (int)$transaction['id']; ?>">
                                         <?php echo e(receipt_number((int)$transaction['id'])); ?>
                                     </a>
+                                    · <a class="btn-link" target="_blank" rel="noopener"
+                                       href="<?php echo BASE_URL; ?>/modules/admin/billing/official-receipt.php?id=<?php echo (int)$transaction['id']; ?>">Official receipt</a>
                                 <?php else: ?>
                                     <span class="muted-text">refund</span>
                                 <?php endif; ?>

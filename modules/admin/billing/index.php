@@ -271,6 +271,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <div class="rd-row rd-between">
             <div class="rd-muted"><?php echo e(date('F Y')); ?> · <?php echo e(is_branch_scoped() ? (current_branch_name() ?? 'Your branch') : 'All branches'); ?></div>
             <?php if (can('create', 'module_billing')): ?><a class="rd-btn rd-btn-primary" href="sell-package.php">Take payment</a><?php endif; ?>
+            <a class="rd-btn rd-btn-ghost" href="official-receipt.php" target="_blank" rel="noopener">Blank official receipt</a>
         </div>
 
         <div class="rd-tiles">
@@ -469,7 +470,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <td><?php echo e(billing_item_label($t)); ?></td>
                             <td><?php echo e($methodLabel($t['payment_method'])); ?><?php echo $t['reference_no'] ? '<div class="rd-muted rd-small">' . e($t['reference_no']) . '</div>' : ''; ?></td>
                             <td class="rd-r" style="font-weight:600;<?php echo (float)$t['amount'] < 0 ? 'color:var(--danger-dark);' : ''; ?>"><?php echo e($rm((float)$t['amount'])); ?></td>
-                            <td class="rd-r"><a class="rd-link" href="view.php?id=<?php echo (int)$t['student_class_payment_id']; ?>">Bill</a></td>
+                            <td class="rd-r" style="white-space:nowrap;"><?php if ((float)$t['amount'] > 0): ?><a class="rd-link" href="official-receipt.php?id=<?php echo (int)$t['id']; ?>" target="_blank" rel="noopener">Official receipt</a> · <?php endif; ?><a class="rd-link" href="view.php?id=<?php echo (int)$t['student_class_payment_id']; ?>">Bill</a></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
