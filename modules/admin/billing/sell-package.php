@@ -33,7 +33,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     // "Other": a custom number of credits at one of the level's per-class
     // prices, for top-ups that don't match a 4/8/10-class package.
     $isCustom      = ($_POST['package_id'] ?? '') === 'other';
-    $packageId     = $isCustom ? 0 : (int)($_POST['package_id'] ?? 0);
+    // "Fees only": no package and no credits — just one-time fees and/or a
+    // deposit (e.g. buying materials or an HSK exam on its own).
+    $isFeesOnly    = ($_POST['package_id'] ?? '') === 'none';
+    $packageId     = ($isCustom || $isFeesOnly) ? 0 : (int)($_POST['package_id'] ?? 0);
     $customLevelId = (int)($_POST['custom_level_id'] ?? 0);
     $customCredits = (int)($_POST['custom_credits'] ?? 0);
     $ratePackageId = (int)($_POST['custom_rate_package_id'] ?? 0);
@@ -58,8 +61,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $badFeeAmount = count(array_filter($extraFees, fn($a) => $a <= 0)) > 0;
 
-    if ($studentId <= 0 || (!$isCustom && $packageId <= 0)) {
+    if ($studentId <= 0 || (!$isCustom && !$isFeesOnly && $packageId <= 0)) {
         $error = 'Please choose a student and a package.';
+    } elseif ($isFeesOnly && !$extraFees && !$chargeDeposit) {
+        $error = 'For "Fees only", tick at least one one-time fee or the deposit.';
     } elseif ($isCustom && ($customCredits < 1 || $customCredits > 200)) {
         $error = 'For "Other", enter how many credits the student wants (1 to 200).';
     } elseif (!preg_match('/^\d{4}-\d{2}$/', $period)) {
@@ -70,7 +75,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Each ticked one-time fee needs an amount greater than 0.';
     } else {
         $pkg = false;
-        if ($isCustom) {
+        if ($isFeesOnly) {
+            $pkg = ['id' => null, 'level_id' => null, 'class_count' => 0, 'monthly_price' => 0, 'label' => 'One-time fees'];
+        } elseif ($isCustom) {
             // The price per class comes from one of the level's active packages
             // (Settings › Prices & packages), so a custom sale can't invent one.
             $rateStmt = $pdo->prepare("
@@ -118,6 +125,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $receiptTxnIds = [];
                 $pdo->beginTransaction();
 
+                $newId = null;
+                if (!$isFeesOnly) {
                 // Upsert the subscription (one package per level per month).
                 // A custom "Other" sale is a top-up, not a monthly package, so
                 // it leaves the month's subscription alone.
@@ -215,6 +224,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         'note'        => 'Auto-grant on package sale (' . $periodStart . ')',
                     ]);
                 }
+                } // end !$isFeesOnly
 
                 // Optional add-on: charge a refundable deposit alongside the
                 // package, paid immediately (same as the package line above).
@@ -325,6 +335,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $feesText .= ($feesText === '' ? '' : ', ') . $fn . ' RM' . number_format($fa, 2);
                 }
 
+                if (!$receiptTxnIds) {
+                    // Fees only, but every ticked fee had been switched off meanwhile.
+                    throw new RuntimeException('Nothing to record.');
+                }
+
                 $pdo->commit();
 
                 // One receipt per payment taken — the package and, when it was
@@ -334,8 +349,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
 
                 audit_log('SELL_PACKAGE', 'BILLING',
-                    'Recorded package sale "' . $pkg['label'] . '" (RM' . number_format($amount, 2)
-                    . ', ' . (int)$pkg['class_count'] . ' credits) to student ID ' . $studentId . ' for ' . $period
+                    ($isFeesOnly ? 'Recorded fees-only payment' : 'Recorded package sale "' . $pkg['label'] . '" (RM' . number_format($amount, 2)
+                    . ', ' . (int)$pkg['class_count'] . ' credits)') . ' to student ID ' . $studentId . ' for ' . $period
                     . ($depositCharged ? ' + deposit RM' . number_format($depositAmount, 2) : '')
                     . ($feesText !== '' ? ' + fees: ' . $feesText : ''));
 
@@ -348,7 +363,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ");
                 $studentStmt->execute(['id' => $studentId]);
                 $studentRow = $studentStmt->fetch();
-                if ($studentRow && !empty($studentRow['email'])) {
+                if (!$isFeesOnly && $studentRow && !empty($studentRow['email'])) {
                     $body = '<p>Hi ' . e($studentRow['full_name']) . ',</p>'
                         . '<p>We have received your payment of <strong>RM' . number_format($amount, 2)
                         . '</strong> for <strong>' . e($pkg['label']) . '</strong>.</p>'
@@ -366,14 +381,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $successReceiptIds = implode(',', array_map('intval', $receiptTxnIds));
                 $collected = $amount + ($depositCharged ? $depositAmount : 0) + array_sum($feesCharged);
                 $success = 'Payment recorded (RM' . number_format($collected, 2)
-                    . '). ' . (int)$pkg['class_count'] . ' credits have been granted.'
+                    . '). ' . ($isFeesOnly ? 'No class credits (fees only).' : (int)$pkg['class_count'] . ' credits have been granted.')
                     . ($depositCharged ? ' Deposit of RM' . number_format($depositAmount, 2) . ' also charged and recorded as held.' : '')
                     . ($feesText !== '' ? ' One-time fees also paid: ' . $feesText . '.' : '');
-            } catch (PDOException $e) {
+            } catch (PDOException | RuntimeException $e) {
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
                 }
-                $error = 'Failed to record the package sale. Please try again.';
+                $error = $e instanceof RuntimeException
+                    ? 'Those fees are no longer available. Please refresh and try again.'
+                    : 'Failed to record the package sale. Please try again.';
             }
         }
     }
@@ -452,6 +469,7 @@ foreach ($packages as $pk) {
 // Re-select whatever the admin had picked if the form is redisplaying after
 // a validation error (e.g. duplicate invoice), so they don't lose their work.
 $postedIsCustom  = ($_POST['package_id'] ?? '') === 'other';
+$postedFeesOnly  = !$success && ($_POST['package_id'] ?? '') === 'none';
 $postedPackageId = $postedIsCustom ? 0 : (int)($_POST['package_id'] ?? 0);
 $postedLevelId   = $postedIsCustom && isset($levelGroups[(int)($_POST['custom_level_id'] ?? 0)])
     ? (int)$_POST['custom_level_id'] : 0;
@@ -621,6 +639,16 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             <span class="sp-package-credits">you choose</span>
                         </label>
                         <?php endif; ?>
+                        <?php if ($oneTimeFees || $depositFees): ?>
+                        <label class="sp-package-card sp-package-card-other">
+                            <input type="radio" name="package_id" value="none" data-none="1"
+                                   <?php echo ($postedFeesOnly && $isActive) ? 'checked' : ''; ?>
+                                   <?php echo $isActive ? 'required' : 'disabled'; ?>>
+                            <span class="sp-package-count">No package</span>
+                            <span class="sp-package-price">Fees only</span>
+                            <span class="sp-package-credits">no credits</span>
+                        </label>
+                        <?php endif; ?>
                     </div>
                     <?php endforeach; ?>
 
@@ -678,7 +706,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <?php if ($oneTimeFees): ?>
                 <div class="sp-step">
                     <span class="sp-step-label">4 · One-time fees (optional)</span>
-                    <details class="sp-fees-box" <?php echo $postedFeeIds ? 'open' : ''; ?>>
+                    <details class="sp-fees-box" id="sp-fees-box" <?php echo ($postedFeeIds || $postedFeesOnly) ? 'open' : ''; ?>>
                     <summary class="sp-fees-toggle">+ Add one-time fees <span class="rd-muted rd-small">registration, materials, HSK exams</span></summary>
                     <p class="rd-muted rd-small" style="margin:8px 0;">Tick any that apply. You can change the amount.</p>
                     <div class="sp-fees">
@@ -950,6 +978,7 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
         var deposit = depositTotal();
         var fees = feesTotal();
         var isCustom = !!(checked && checked.getAttribute('data-custom'));
+        var isNone = !!(checked && checked.getAttribute('data-none'));
 
         if (customFields) {
             customFields.hidden = !isCustom;
@@ -974,6 +1003,15 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
             summaryAmount.textContent = '—';
             summaryCredits.textContent = '';
             submitBtn.textContent = 'Record payment';
+            return;
+        }
+        if (isNone) {
+            var feesBox = document.getElementById('sp-fees-box');
+            if (feesBox && !feesBox.open && !updateSummary.openedOnce) { feesBox.open = true; updateSummary.openedOnce = true; }
+            var noneTotal = fees + deposit;
+            summaryAmount.textContent = noneTotal > 0 ? 'RM' + noneTotal.toFixed(2) : '—';
+            summaryCredits.textContent = noneTotal > 0 ? 'Fees only · no class credits' : 'Tick a one-time fee or the deposit';
+            submitBtn.textContent = noneTotal > 0 ? 'Record payment — RM' + noneTotal.toFixed(2) : 'Record payment';
             return;
         }
         if (!isCustom) {
