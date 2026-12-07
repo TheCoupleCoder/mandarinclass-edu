@@ -32,6 +32,39 @@ if (!empty($needsSearchableSelect)) {
 }
 ?>
 
+<script>
+// Phones: tables turn into one card per row (style.css, max-width 768px) and
+// each cell shows its column name from data-label. Most tables only name their
+// columns in <thead>, so copy those names onto the cells here, and mark empty
+// cells so a phone can hide them (e.g. days with no class in a timetable).
+(function () {
+    document.querySelectorAll('table').forEach(function (table) {
+        var head = table.tHead && table.tHead.rows.length ? table.tHead.rows[table.tHead.rows.length - 1] : null;
+        if (!head) return;
+        var labels = [];
+        Array.prototype.forEach.call(head.cells, function (th) {
+            var text = th.textContent.replace(/\s+/g, ' ').trim();
+            for (var i = 0; i < (th.colSpan || 1); i++) labels.push(text);
+        });
+        Array.prototype.forEach.call(table.tBodies, function (body) {
+            Array.prototype.forEach.call(body.rows, function (row) {
+                var col = 0;
+                Array.prototype.forEach.call(row.cells, function (cell) {
+                    var span = cell.colSpan || 1;
+                    if (cell.tagName === 'TD' && span === 1 && !cell.hasAttribute('data-label') && labels[col] !== undefined) {
+                        cell.setAttribute('data-label', labels[col]);
+                    }
+                    if (cell.tagName === 'TD' && cell.textContent.trim() === '' && !cell.querySelector('input, select, button, a, img, svg, form')) {
+                        cell.classList.add('is-blank');
+                    }
+                    col += span;
+                });
+            });
+        });
+    });
+})();
+</script>
+
 <?php if ($topbarAvatarHtml !== ''): ?>
 <script>
 (function () {

@@ -148,7 +148,12 @@ asort($branchNames);
 
 $hour = (int)date('G', $nowTs);
 $greeting = $hour < 12 ? 'Good morning' : ($hour < 18 ? 'Good afternoon' : 'Good evening');
-$firstName = trim(explode(' ', (string)$me['full_name'])[0] ?? '');
+// "Ms. Chow Kim Siew" greets as "Ms. Chow", not just "Ms.".
+$nameParts = preg_split('/\s+/', trim((string)$me['full_name'])) ?: [];
+$firstName = $nameParts[0] ?? '';
+if (count($nameParts) > 1 && preg_match('/^(mr|mrs|ms|miss|mdm|madam|dr|prof|cikgu|puan|encik|teacher)\.?$/i', $firstName)) {
+    $firstName .= ' ' . $nameParts[1];
+}
 
 $viewUrl = static fn(array $o): string => BASE_URL . '/modules/admin/attendance/view.php?class_session_id='
     . (int)$o['class_session_id'] . '&date=' . urlencode($o['date']);

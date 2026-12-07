@@ -74,13 +74,13 @@ $bodyClass = implode(' ', $uiClasses);
         </span>
     <?php endif; ?>
     <form method="post" action="<?php echo BASE_URL; ?>/modules/admin/impersonate.php"
-          style="display:flex;gap:6px;align-items:center;margin:0;">
+          style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0;max-width:100%;">
         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
         <input type="hidden" name="action" value="start">
         <input type="text" name="username" placeholder="Switch to username…" required
-               style="padding:4px 8px;border-radius:4px;border:none;font-size:13px;">
+               style="flex:1 1 130px;min-width:0;padding:4px 8px;border-radius:4px;border:none;font-size:13px;">
         <input type="password" name="confirm_password" placeholder="Super admin password" required autocomplete="off"
-               style="padding:4px 8px;border-radius:4px;border:none;font-size:13px;">
+               style="flex:1 1 130px;min-width:0;padding:4px 8px;border-radius:4px;border:none;font-size:13px;">
         <button type="submit" style="padding:4px 10px;border:none;border-radius:4px;cursor:pointer;background:#102a43;color:#fff;">Switch</button>
     </form>
     <form method="post" action="<?php echo BASE_URL; ?>/modules/admin/impersonate.php" style="margin:0;">
