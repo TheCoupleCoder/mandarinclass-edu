@@ -44,27 +44,42 @@ $fill = [
     'method'  => '',
 ];
 
-$transactionId = (int)($_GET['id'] ?? 0);
+// ?id=<one payment>, or ?ids=<a,b,c> for several payments taken together in
+// one sale (package + one-time fees + deposit) — one receipt for the total.
+$txnIds = array_values(array_unique(array_filter(array_map('intval', explode(',', (string)($_GET['ids'] ?? ($_GET['id'] ?? '')))))));
+$txnIds = array_slice($txnIds, 0, 10);
 $backUrl = BASE_URL . '/modules/admin/billing/index.php?tab=receipts';
-if ($transactionId > 0) {
-    $r = receipt_load($pdo, $transactionId);
-    if (!$r || (float)$r['amount'] <= 0 || !student_in_branch_scope($pdo, (int)$r['student_id'])) {
-        render_error_page('That payment could not be found.', 404);
+if ($txnIds) {
+    $rows = [];
+    foreach ($txnIds as $tid) {
+        $r = receipt_load($pdo, $tid);
+        if (!$r || (float)$r['amount'] <= 0 || !student_in_branch_scope($pdo, (int)$r['student_id'])
+            || ($rows && (int)$r['student_id'] !== (int)$rows[0]['student_id'])) {
+            render_error_page('That payment could not be found.', 404);
+        }
+        $rows[] = $r;
     }
-    $for = billing_item_label($r);
-    // Package / level bills cover a month: say which one.
-    if (!empty($r['billing_period_start']) && !empty($r['bill_level_name'])) {
-        $for .= ' (' . date('F Y', strtotime($r['billing_period_start'])) . ')';
+    $forParts = [];
+    $total = 0.0;
+    foreach ($rows as $r) {
+        $for = billing_item_label($r);
+        // Package / level bills cover a month: say which one.
+        if (!empty($r['billing_period_start']) && !empty($r['bill_level_name'])) {
+            $for .= ' (' . date('F Y', strtotime($r['billing_period_start'])) . ')';
+        }
+        $forParts[] = $for;
+        $total += (float)$r['amount'];
     }
-    $method = strtoupper((string)$r['payment_method']);
+    $first = $rows[0];
+    $method = strtoupper((string)$first['payment_method']);
     $fill = [
-        'date'   => date('d/m/Y', strtotime($r['payment_date'])),
-        'from'   => $r['student_name'] . ' (' . $r['student_code'] . ')',
-        'for'    => $for,
-        'amount' => number_format((float)$r['amount'], 2, '.', ''),
+        'date'   => date('d/m/Y', strtotime($first['payment_date'])),
+        'from'   => $first['student_name'] . ' (' . $first['student_code'] . ')',
+        'for'    => implode(', ', $forParts),
+        'amount' => number_format($total, 2, '.', ''),
         'method' => $method === 'CASH' ? 'cash' : (in_array($method, ['BANK_TRANSFER', 'ONLINE_TRANSFER'], true) ? 'bid' : ''),
     ];
-    $backUrl = BASE_URL . '/modules/admin/billing/view.php?id=' . (int)$r['billing_id'];
+    $backUrl = BASE_URL . '/modules/admin/billing/view.php?id=' . (int)$first['billing_id'];
 }
 ?>
 <!DOCTYPE html>
@@ -104,6 +119,7 @@ if ($transactionId > 0) {
         .or-line label, .or-date label { white-space: nowrap; padding: 0 1cqw .45cqw 0; }
         .or-field { flex: 1; min-width: 0; border: 0; background: transparent; font: inherit; font-size: 1.6cqw; padding: 0 0 .35cqw; color: var(--or-ink); }
         .or-field:focus { outline: none; background: #fff7e6; }
+        textarea.or-for { resize: none; overflow: hidden; line-height: 1.35; display: block; }
 
         .or-bottom { display: flex; justify-content: space-between; gap: 8cqw; margin-top: 4.5cqw; }
         .or-rm { flex: 0 0 37cqw; }
@@ -169,7 +185,7 @@ if ($transactionId > 0) {
         </div>
         <div class="or-line">
             <label for="or-for">Being Payment of</label>
-            <input class="or-field" id="or-for" value="<?php echo e($fill['for']); ?>">
+            <textarea class="or-field or-for" id="or-for" rows="1"><?php echo e($fill['for']); ?></textarea>
         </div>
 
         <div class="or-bottom">
@@ -264,9 +280,28 @@ if ($transactionId > 0) {
     });
     document.getElementById('or-clear').addEventListener('click', function () {
         document.querySelectorAll('.or-field').forEach(function (f) { f.value = ''; });
+        fitFor();
         document.querySelectorAll('.or-methods input').forEach(function (b) { b.checked = false; });
         wordsTouched = false;
     });
+})();
+</script>
+<script>
+// "Being Payment of" grows to a second line when the items don't fit on one.
+function fitFor() {
+    var t = document.getElementById('or-for');
+    if (!t) return;
+    t.style.height = 'auto';
+    t.style.height = t.scrollHeight + 'px';
+}
+(function () {
+    var t = document.getElementById('or-for');
+    if (!t) return;
+    t.addEventListener('input', fitFor);
+    window.addEventListener('resize', fitFor);
+    window.addEventListener('beforeprint', fitFor);
+    window.addEventListener('afterprint', fitFor);
+    fitFor();
 })();
 </script>
 </body>

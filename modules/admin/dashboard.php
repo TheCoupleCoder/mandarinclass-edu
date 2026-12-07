@@ -179,9 +179,144 @@ $hour = (int)date('G', $nowTs);
 $greeting = $hour < 12 ? 'Good morning' : ($hour < 18 ? 'Good afternoon' : 'Good evening');
 $firstName = trim(explode(' ', (string)($_SESSION['full_name'] ?? ''))[0] ?? '');
 
+// Branch admins get the simplified Home: big task buttons + only what needs them.
+$simpleHome = current_user_role() === ROLE_BRANCH_ADMIN;
+
+// The "assign a teacher" list, shared by both versions of the page.
+$renderGapPanel = static function () use ($gaps, $today, $branchTeachers): void {
+    $n = count($gaps);
+    foreach (array_slice($gaps, 0, 12) as $g):
+        $days = (int)round((strtotime($g['date']) - strtotime($today)) / 86400);
+        $when = $days === 0 ? 'Today' : ($days === 1 ? 'Tomorrow' : 'In ' . $days . ' days');
+    ?>
+        <div class="rd-sub-row js-gap" data-session="<?php echo (int)$g['class_session_id']; ?>" data-date="<?php echo e($g['date']); ?>">
+            <div class="rd-grow" style="flex:1 1 240px;">
+                <div style="font-weight:600;color:var(--text-main);"><?php echo e($g['class_name']); ?> <span class="rd-tag <?php echo $days <= 1 ? 'rd-tag-bad' : 'rd-tag-neutral'; ?>"><?php echo $when; ?></span></div>
+                <div class="rd-muted rd-small"><?php echo e(date('D j M', strtotime($g['date']))); ?> · <?php echo e(fmt_time12($g['start_time'])); ?> – <?php echo e(fmt_time12($g['end_time'])); ?> · <?php echo e(!empty($g['is_online']) ? 'Online' : $g['branch_name']); ?> · <?php echo e(n_students((int)$g['students'])); ?></div>
+            </div>
+            <div class="rd-row js-gap-ctl">
+                <label class="rd-sr" for="gs<?php echo (int)$g['class_session_id'] . $g['date']; ?>">Teacher</label>
+                <select id="gs<?php echo (int)$g['class_session_id'] . $g['date']; ?>" class="rd-input js-gap-sel" style="width:auto;min-width:170px;">
+                    <option value="">Choose teacher…</option>
+                    <?php foreach ($branchTeachers[(int)$g['branch_id']] ?? [] as $t): ?><option value="<?php echo (int)$t['id']; ?>"><?php echo e($t['full_name']); ?></option><?php endforeach; ?>
+                </select>
+                <button type="button" class="rd-btn rd-btn-primary js-gap-go" disabled>Assign</button>
+            </div>
+        </div>
+    <?php endforeach;
+    if ($n > 12): ?><div class="rd-sub-row"><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">See all <?php echo $n; ?> on the Classes &amp; attendance board →</a></div><?php endif;
+};
+
 require_once __DIR__ . '/../../includes/sidebar.php';
 ?>
 <main class="main-content">
+<?php if ($simpleHome):
+    $u = BASE_URL . '/modules/admin/';
+    $nGaps = count($gaps);
+    $nToday = count($todayOcc);
+    $needs = [];  // [title, detail, button label, href|null (null = gap panel), tone]
+    $clear = [];
+    if (isset($todo['reg'])) {
+        $n = $todo['reg']['n'];
+        if ($n) { $needs[] = [$n === 1 ? '1 online registration to review' : $n . ' online registrations to review', 'paid on the website', 'Review', $u . 'enrolments/index.php']; } else { $clear[] = 'registrations'; }
+    }
+    if (isset($todo['proof'])) {
+        $n = $todo['proof'];
+        if ($n) { $needs[] = [$n === 1 ? '1 payment receipt to check' : $n . ' payment receipts to check', 'uploaded by students', 'Check', $u . 'billing/index.php?tab=check']; } else { $clear[] = 'receipts'; }
+    }
+    if ($showAttendance) {
+        if ($nGaps) { $needs[] = [$nGaps === 1 ? '1 class has no teacher' : $nGaps . ' classes have no teacher', 'next 7 days', 'Assign', null]; } else { $clear[] = 'teachers'; }
+        $n = $todo['unmarked'] ?? 0;
+        if ($n) { $needs[] = [$n === 1 ? '1 class with attendance not finished' : $n . ' classes with attendance not finished', 'last 7 days', 'See which', $u . 'reports/attendance-report.php#missing-attendance']; } else { $clear[] = 'attendance'; }
+    }
+    if (isset($todo['owe'])) {
+        $n = $todo['owe']['n'];
+        if ($n) { $needs[] = [($n === 1 ? '1 student owes ' : $n . ' students owe ') . $rm($todo['owe']['rm']), 'came to more classes than paid', 'See who', $u . 'students/index.php?quick=owes']; } else { $clear[] = 'credits'; }
+    }
+    if (!empty($todo['deposits'])) {
+        $n = count($todo['deposits']);
+        $needs[] = [$n === 1 ? '1 deposit to return' : $n . ' deposits to return', 'student no longer active', 'Return', $u . 'billing/return-deposit.php'];
+    }
+    $clearText = $clear ? ucfirst(implode(', ', array_slice($clear, 0, -1)) . (count($clear) > 1 ? ' and ' : '') . end($clear)) . (count($clear) > 1 ? ' are' : ' is') . ' all up to date.' : '';
+    $branchLabel = current_branch_name() ?? 'Your branch';
+?>
+    <div class="topbar">
+        <h1><?php echo e($greeting . ($firstName !== '' ? ', ' . $firstName : '')); ?></h1>
+        <div class="user-info"><a class="user-info-me" href="<?php echo BASE_URL; ?>/modules/account/profile.php" title="My profile">Welcome, <?php echo e($_SESSION['full_name'] ?? ''); ?></a></div>
+    </div>
+
+    <div class="page-content rd-stack ba-home">
+        <?php flash_render(); ?>
+        <div class="rd-muted"><?php echo e(date('l, j F', $nowTs)); ?> · <?php echo e($branchLabel); ?></div>
+
+        <?php if ($showStudents): ?>
+        <form class="ba-search" method="get" action="<?php echo $u; ?>students/index.php" role="search">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+            <label class="rd-sr" for="baFind">Find a student</label>
+            <input id="baFind" type="search" name="search" placeholder="Find a student — name, code or phone" autocomplete="off">
+            <button type="submit" class="rd-btn rd-btn-primary">Find</button>
+        </form>
+        <?php endif; ?>
+
+        <div class="ba-tasks">
+            <?php if ($showBilling && can('create', 'module_billing')): ?>
+            <a class="ba-task ba-task-main" href="<?php echo $u; ?>billing/sell-package.php">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18"/></svg>
+                <span><b>Take payment</b><small>Package or credits</small></span>
+            </a>
+            <?php endif; ?>
+            <?php if ($showStudents && can('create', 'module_students')): ?>
+            <a class="ba-task" href="<?php echo $u; ?>students/new.php">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 21c0-4 3-6 7-6s7 2 7 6M19 8v6M16 11h6"/></svg>
+                <span><b>New student</b><small>Walk-in, one form</small></span>
+            </a>
+            <?php endif; ?>
+            <?php if ($showAttendance): ?>
+            <a class="ba-task" href="<?php echo $u; ?>attendance/index.php">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M8 2v4M16 2v4M8 13l3 3 5-6"/></svg>
+                <span><b>Attendance</b><small><?php echo $nToday ? ($nToday === 1 ? '1 class today' : $nToday . ' classes today') : 'No classes today'; ?></small></span>
+            </a>
+            <a class="ba-task" href="<?php echo $u; ?>attendance/index.php?need=1<?php echo $nGaps ? '&amp;date=' . e(min(array_column($gaps, 'date'))) : ''; ?>">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="7" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>
+                <span><b>Assign teachers</b><small class="<?php echo $nGaps ? 'ba-warn' : ''; ?>"><?php echo $nGaps ? ($nGaps === 1 ? '1 class needs one' : $nGaps . ' classes need one') : 'Every class covered'; ?></small></span>
+            </a>
+            <?php endif; ?>
+            <?php if ($showBilling): ?>
+            <a class="ba-task" href="<?php echo $u; ?>billing/index.php?tab=receipts">
+                <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>
+                <span><b>Print receipt</b><small>Official receipt</small></span>
+            </a>
+            <?php endif; ?>
+        </div>
+
+        <section class="rd-card ba-needs" aria-labelledby="needsT">
+            <h2 class="rd-h2" id="needsT">Needs you <?php if ($needs): ?><span class="ba-pill"><?php echo count($needs); ?></span><?php endif; ?></h2>
+            <?php if (!$needs): ?>
+                <div class="ba-ok">✓ Nothing waiting — everything is up to date.</div>
+            <?php endif; ?>
+            <?php foreach ($needs as $nd): ?>
+                <div class="ba-need">
+                    <span class="ba-need-t"><b><?php echo e($nd[0]); ?></b> <span class="rd-muted">· <?php echo e($nd[1]); ?></span></span>
+                    <?php if ($nd[3] === null): ?>
+                        <button type="button" class="rd-btn rd-btn-ghost js-toggle" data-target="gapPanel" aria-expanded="false">Assign</button>
+                        <div class="rd-sub-panel" id="gapPanel" hidden><?php $renderGapPanel(); ?></div>
+                    <?php else: ?>
+                        <a class="rd-btn rd-btn-ghost" href="<?php echo e($nd[3]); ?>"><?php echo e($nd[2]); ?></a>
+                    <?php endif; ?>
+                </div>
+            <?php endforeach; ?>
+            <?php if ($needs && $clearText !== ''): ?><div class="ba-ok">✓ <?php echo e($clearText); ?></div><?php endif; ?>
+        </section>
+
+        <div class="ba-chips">
+            <a href="<?php echo $u; ?>students/index.php"><?php echo number_format($totalStudents); ?> active students</a>
+            <?php if ($showBilling): ?>
+                <a href="<?php echo $u; ?>billing/index.php?tab=receipts">Collected in <?php echo e(date('F', $nowTs)); ?> <b><?php echo e($rm($collectedMonth)); ?></b></a>
+                <a href="<?php echo $u; ?>billing/index.php?tab=unpaid">Unpaid <b class="<?php echo $unpaidBilling > 0 ? 'ba-warn' : ''; ?>"><?php echo e($rm($unpaidBilling)); ?></b></a>
+            <?php endif; ?>
+        </div>
+    </div>
+<?php else: ?>
     <div class="topbar">
         <h1><?php echo e($greeting . ($firstName !== '' ? ', ' . $firstName : '')); ?></h1>
         <div class="user-info"><a class="user-info-me" href="<?php echo BASE_URL; ?>/modules/account/profile.php" title="My profile">Welcome, <?php echo e($_SESSION['full_name'] ?? ''); ?></a></div>
@@ -229,26 +364,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <?php if ($n): ?><button type="button" class="rd-btn rd-btn-ghost js-toggle" data-target="gapPanel" aria-expanded="false">Assign</button><?php endif; ?>
                 <?php if ($n): ?>
                 <div class="rd-sub-panel" id="gapPanel" hidden>
-                    <?php foreach (array_slice($gaps, 0, 12) as $g):
-                        $days = (int)round((strtotime($g['date']) - strtotime($today)) / 86400);
-                        $when = $days === 0 ? 'Today' : ($days === 1 ? 'Tomorrow' : 'In ' . $days . ' days');
-                    ?>
-                        <div class="rd-sub-row js-gap" data-session="<?php echo (int)$g['class_session_id']; ?>" data-date="<?php echo e($g['date']); ?>">
-                            <div class="rd-grow" style="flex:1 1 240px;">
-                                <div style="font-weight:600;color:var(--text-main);"><?php echo e($g['class_name']); ?> <span class="rd-tag <?php echo $days <= 1 ? 'rd-tag-bad' : 'rd-tag-neutral'; ?>"><?php echo $when; ?></span></div>
-                                <div class="rd-muted rd-small"><?php echo e(date('D j M', strtotime($g['date']))); ?> · <?php echo e(fmt_time12($g['start_time'])); ?> – <?php echo e(fmt_time12($g['end_time'])); ?> · <?php echo e(!empty($g['is_online']) ? 'Online' : $g['branch_name']); ?> · <?php echo e(n_students((int)$g['students'])); ?></div>
-                            </div>
-                            <div class="rd-row js-gap-ctl">
-                                <label class="rd-sr" for="gs<?php echo (int)$g['class_session_id'] . $g['date']; ?>">Teacher</label>
-                                <select id="gs<?php echo (int)$g['class_session_id'] . $g['date']; ?>" class="rd-input js-gap-sel" style="width:auto;min-width:170px;">
-                                    <option value="">Choose teacher…</option>
-                                    <?php foreach ($branchTeachers[(int)$g['branch_id']] ?? [] as $t): ?><option value="<?php echo (int)$t['id']; ?>"><?php echo e($t['full_name']); ?></option><?php endforeach; ?>
-                                </select>
-                                <button type="button" class="rd-btn rd-btn-primary js-gap-go" disabled>Assign</button>
-                            </div>
-                        </div>
-                    <?php endforeach; ?>
-                    <?php if ($n > 12): ?><div class="rd-sub-row"><a href="<?php echo BASE_URL; ?>/modules/admin/attendance/index.php">See all <?php echo $n; ?> on the Attendance board →</a></div><?php endif; ?>
+                    <?php $renderGapPanel(); ?>
                 </div>
                 <?php endif; ?>
             </div>
@@ -364,6 +480,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         </section>
         <?php endif; ?>
     </div>
+<?php endif; ?>
 
 <script>
 (function () {

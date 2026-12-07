@@ -281,8 +281,9 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
         <section class="rd-card" style="padding:8px 18px 14px;">
             <div class="rd-table-wrap">
-                <table class="rd-table" style="min-width:900px;">
-                    <thead><tr><th>Student</th><th>Kids / Adult</th><th>Branch</th><th>Level</th><th class="rd-r">Classes</th><th class="rd-r">Credits</th><th class="rd-r">Owes</th><th>Status</th><th></th></tr></thead>
+                <?php $showBranchCol = count($branchOptions) > 1; ?>
+                <table class="rd-table" style="min-width:<?php echo $showBranchCol ? 900 : 780; ?>px;">
+                    <thead><tr><th>Student</th><th>Kids / Adult</th><?php if ($showBranchCol): ?><th>Branch</th><?php endif; ?><th>Level</th><th class="rd-r">Classes</th><th class="rd-r">Credits</th><th class="rd-r">Owes</th><th>Status</th><th></th></tr></thead>
                     <tbody>
                     <?php foreach ($students as $student):
                         $sid = (int)$student['id'];
@@ -296,7 +297,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <tr>
                             <td><a href="<?php echo e($viewUrl); ?>" style="font-weight:600;"><?php echo e($student['full_name']); ?></a><div class="rd-muted rd-small"><?php echo e($student['student_code']); ?></div></td>
                             <td><?php if (empty($student['learner_type'])): ?><span class="rd-muted">Not set</span><?php else: ?><span class="rd-tag <?php echo $student['learner_type'] === 'KID' ? 'rd-tag-warn' : 'rd-tag-info'; ?>"><?php echo e(learner_type_label($student['learner_type'])); ?></span><?php endif; ?></td>
-                            <td><?php echo e($student['branches'] ?: '—'); ?></td>
+                            <?php if ($showBranchCol): ?><td><?php echo e($student['branches'] ?: '—'); ?></td><?php endif; ?>
                             <td><?php echo $sLevel ? '<span class="rd-tag rd-tag-neutral">' . e($sLevel['level_name']) . '</span>' : '<span class="rd-tag rd-tag-warn">Not set</span>'; ?></td>
                             <td class="rd-r"><?php echo (int)$student['class_count'] ?: '<span class="rd-muted">None</span>'; ?></td>
                             <td class="rd-r"><?php echo $bal === null ? '<span class="rd-muted">—</span>' : '<span class="' . ($bal < 0 ? 'rd-neg' : '') . '">' . (int)$bal . '</span>'; ?></td>
@@ -309,7 +310,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             </td>
                         </tr>
                     <?php endforeach; ?>
-                    <?php if (empty($students)): ?><tr><td colspan="9" class="rd-muted" style="text-align:center;padding:24px;">No students match. Try clearing the filters.</td></tr><?php endif; ?>
+                    <?php if (empty($students)): ?><tr><td colspan="<?php echo $showBranchCol ? 9 : 8; ?>" class="rd-muted" style="text-align:center;padding:24px;">No students match. Try clearing the filters.</td></tr><?php endif; ?>
                     </tbody>
                 </table>
             </div>

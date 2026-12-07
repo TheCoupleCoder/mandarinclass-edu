@@ -10,7 +10,8 @@
  *   held" and replacement (makeup) classes on the day are shown too. Underneath:
  *   classes earlier this week whose attendance still isn't finished.
  */
-$pageTitle = 'Attendance';
+require_once __DIR__ . '/../../../includes/auth.php';
+$pageTitle = current_user_role() === ROLE_BRANCH_ADMIN ? 'Classes & attendance' : 'Attendance';
 require_once __DIR__ . '/../../../includes/header.php';
 
 if (!is_admin_role() && current_user_role() !== ROLE_TEACHER) {
@@ -101,7 +102,8 @@ foreach ($rStmt->fetchAll() as $r) {
     $r['teacher_ids'] = array_map(fn($t) => (int)$t['teacher_id'], $ts);
     $r['teacher_id'] = $ts ? (int)$ts[0]['teacher_id'] : null;
     $r['teacher_name'] = $ts ? session_teacher_names($ts) : null;
-    $r['teacher_room'] = max(0, session_teacher_limit($pdo, (int)$r['class_session_id']) - count($ts));
+    $r['teacher_limit'] = session_teacher_limit($pdo, (int)$r['class_session_id']);
+    $r['teacher_room'] = max(0, $r['teacher_limit'] - count($ts));
     $cards[] = $r;
 }
 usort($cards, fn($a, $b) => strcmp($a['start_time'] . $a['class_name'], $b['start_time'] . $b['class_name']));
@@ -170,7 +172,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 ?>
 <main class="main-content">
     <div class="topbar">
-        <h1>Attendance</h1>
+        <h1><?php echo e($pageTitle); ?></h1>
         <div class="user-info"><a class="user-info-me" href="<?php echo BASE_URL; ?>/modules/account/profile.php" title="My profile"><?php echo e($_SESSION['full_name'] ?? ''); ?></a></div>
     </div>
     <div class="page-content rd-stack">
@@ -213,7 +215,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <div class="rd-row rd-between" style="align-items:flex-start;flex-wrap:nowrap;">
                     <div>
                         <div class="rd-title"><?php echo e(fmt_time12($c['start_time'])); ?> · <?php echo e($c['class_name']); ?></div>
-                        <div class="rd-muted rd-small"><?php echo e(!empty($c['is_online']) ? 'Online' : $c['branch_name']); ?> · <?php echo (int)$c['booked']; ?> booked
+                        <div class="rd-muted rd-small"><?php echo e(!empty($c['is_online']) ? 'Online' : $c['branch_name']); ?> · <?php echo (int)$c['booked']; ?> booked<?php if ($c['kind'] !== 'notheld'): ?> · <?php echo e(n_teachers($c)); ?><?php endif; ?>
                             <?php if ($c['kind'] === 'makeup'): ?> · <span class="rd-tag rd-tag-info">Replacement for <?php echo e(date('j M', strtotime($c['original_date']))); ?></span><?php endif; ?></div>
                     </div>
                     <span class="rd-tag <?php echo $c['st'][1]; ?>"><?php echo e($c['st'][0]); ?></span>
@@ -268,6 +270,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     var SET = '<?php echo BASE_URL; ?>/modules/admin/attendance/set-teacher.php';
     var only = document.getElementById('onlyNeeds');
     try { only.checked = localStorage.getItem('rdAttOnlyNeeds') === '1'; } catch (e) {}
+    if (/[?&]need=1(&|$)/.test(location.search)) { only.checked = true; }
     function apply() {
         var shown = 0;
         document.querySelectorAll('.js-card').forEach(function (c) {

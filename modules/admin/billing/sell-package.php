@@ -47,6 +47,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $depositFeeId   = (int)($_POST['deposit_fee_id'] ?? 0);
     $depositAmount  = trim($_POST['deposit_amount'] ?? '') !== '' ? (float)$_POST['deposit_amount'] : 0.0;
 
+    // Optional one-time fees (registration, materials, exams…) ticked on the
+    // form, each with an amount staff may adjust: [fee id => amount].
+    $extraFees = [];
+    foreach ((array)($_POST['fee_ids'] ?? []) as $fid) {
+        $fid = (int)$fid;
+        if ($fid > 0) {
+            $extraFees[$fid] = round((float)($_POST['fee_amount'][$fid] ?? 0), 2);
+        }
+    }
+    $badFeeAmount = count(array_filter($extraFees, fn($a) => $a <= 0)) > 0;
+
     if ($studentId <= 0 || (!$isCustom && $packageId <= 0)) {
         $error = 'Please choose a student and a package.';
     } elseif ($isCustom && ($customCredits < 1 || $customCredits > 200)) {
@@ -55,6 +66,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Please choose a valid billing month.';
     } elseif ($chargeDeposit && ($depositFeeId <= 0 || $depositAmount <= 0)) {
         $error = 'Please choose a deposit fee and enter an amount greater than 0.';
+    } elseif ($badFeeAmount) {
+        $error = 'Each ticked one-time fee needs an amount greater than 0.';
     } else {
         $pkg = false;
         if ($isCustom) {
@@ -256,6 +269,62 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
                 }
 
+                // Optional one-time fees, each its own paid line + receipt.
+                $feesCharged = [];
+                if ($extraFees) {
+                    $feeRows = $pdo->query("
+                        SELECT id, name FROM fee_catalog
+                        WHERE status = 'ACTIVE' AND category <> 'DEPOSIT'
+                          AND id IN (" . implode(',', array_map('intval', array_keys($extraFees))) . ")
+                    ")->fetchAll();
+                    $feeLine = $pdo->prepare("
+                        INSERT INTO student_class_payments (
+                            student_id, class_id, package_id, level_id, item_label, fee_catalog_id,
+                            billing_period_start, billing_period_end,
+                            fee_type, amount_due, amount_paid, payment_status, due_date
+                        ) VALUES (
+                            :student_id, NULL, NULL, NULL, :label, :fee_id,
+                            :start, :end,
+                            'ONE_TIME', :amount, :amount_paid, 'PAID', NULL
+                        )
+                    ");
+                    $feeTxn = $pdo->prepare("
+                        INSERT INTO payment_transactions (
+                            student_class_payment_id, payment_date, amount,
+                            payment_method, reference_no, remarks
+                        ) VALUES (
+                            :payment_id, :payment_date, :amount,
+                            :payment_method, :reference_no, :remarks
+                        )
+                    ");
+                    foreach ($feeRows as $fr) {
+                        $feeAmt = $extraFees[(int)$fr['id']];
+                        $feeLine->execute([
+                            'student_id'  => $studentId,
+                            'label'       => $fr['name'],
+                            'fee_id'      => $fr['id'],
+                            'start'       => $periodStart,
+                            'end'         => $periodEnd,
+                            'amount'      => $feeAmt,
+                            'amount_paid' => $feeAmt,
+                        ]);
+                        $feeTxn->execute([
+                            'payment_id'     => (int)$pdo->lastInsertId(),
+                            'payment_date'   => $paymentDate,
+                            'amount'         => $feeAmt,
+                            'payment_method' => $paymentMethod,
+                            'reference_no'   => $referenceNo,
+                            'remarks'        => $remarks,
+                        ]);
+                        $receiptTxnIds[] = (int)$pdo->lastInsertId();
+                        $feesCharged[$fr['name']] = $feeAmt;
+                    }
+                }
+                $feesText = '';
+                foreach ($feesCharged as $fn => $fa) {
+                    $feesText .= ($feesText === '' ? '' : ', ') . $fn . ' RM' . number_format($fa, 2);
+                }
+
                 $pdo->commit();
 
                 // One receipt per payment taken — the package and, when it was
@@ -267,7 +336,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 audit_log('SELL_PACKAGE', 'BILLING',
                     'Recorded package sale "' . $pkg['label'] . '" (RM' . number_format($amount, 2)
                     . ', ' . (int)$pkg['class_count'] . ' credits) to student ID ' . $studentId . ' for ' . $period
-                    . ($depositCharged ? ' + deposit RM' . number_format($depositAmount, 2) : ''));
+                    . ($depositCharged ? ' + deposit RM' . number_format($depositAmount, 2) : '')
+                    . ($feesText !== '' ? ' + fees: ' . $feesText : ''));
 
                 // Best-effort notification. send_email() never throws and
                 // no-ops when mail isn't configured.
@@ -293,9 +363,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     );
                 }
 
-                $success = 'Payment recorded (RM' . number_format($amount, 2)
+                $successReceiptIds = implode(',', array_map('intval', $receiptTxnIds));
+                $collected = $amount + ($depositCharged ? $depositAmount : 0) + array_sum($feesCharged);
+                $success = 'Payment recorded (RM' . number_format($collected, 2)
                     . '). ' . (int)$pkg['class_count'] . ' credits have been granted.'
-                    . ($depositCharged ? ' Deposit of RM' . number_format($depositAmount, 2) . ' also charged and recorded as held.' : '');
+                    . ($depositCharged ? ' Deposit of RM' . number_format($depositAmount, 2) . ' also charged and recorded as held.' : '')
+                    . ($feesText !== '' ? ' One-time fees also paid: ' . $feesText . '.' : '');
             } catch (PDOException $e) {
                 if ($pdo->inTransaction()) {
                     $pdo->rollBack();
@@ -327,6 +400,15 @@ foreach ($heldDeposits as $hd) {
 }
 
 $depositFees = deposit_fee_catalog_options($pdo);
+$oneTimeFees = $pdo->query("
+    SELECT id, name, category, amount FROM fee_catalog
+    WHERE status = 'ACTIVE' AND category <> 'DEPOSIT'
+    ORDER BY FIELD(category, 'REGISTRATION', 'MATERIALS', 'EXAM', 'OTHER'), name
+")->fetchAll();
+$postedFeeIds = array_map('intval', (array)($_POST['fee_ids'] ?? []));
+if ($success) {
+    $postedFeeIds = [];
+}
 
 $packages = $pdo->query("
     SELECT pk.id, pk.level_id, pk.label, pk.class_count, pk.monthly_price, pk.price_per_class,
@@ -433,24 +515,27 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content">
         <div class="content-card sell-package-card">
             <?php if ($success): ?>
-                <div class="alert-success"><?php echo e($success); ?></div>
+                <div class="alert-success sp-done">
+                    <span><?php echo e($success); ?></span>
+                    <?php if (!empty($successReceiptIds)): ?>
+                        <span class="rd-row" style="gap:8px;margin-top:10px;">
+                            <a class="rd-btn rd-btn-primary" href="official-receipt.php?ids=<?php echo e($successReceiptIds); ?>" target="_blank" rel="noopener">Print official receipt</a>
+                            <a class="rd-btn rd-btn-ghost" href="sell-package.php">Take another payment</a>
+                        </span>
+                    <?php endif; ?>
+                </div>
             <?php endif; ?>
             <?php if ($error): ?>
                 <div class="alert-error"><?php echo e($error); ?></div>
             <?php endif; ?>
 
             <div class="rd-row rd-between" style="margin-bottom:6px;">
-                <h2 style="margin:0;">Package sale</h2>
                 <div class="rd-row rd-small">
                     <span class="rd-muted">Collecting later instead?</span>
                     <a href="generate-packages.php">Send a package bill</a> ·
                     <a href="first-invoice.php<?php echo $preStudent ? '?student_id=' . (int)$preStudent['id'] : ''; ?>">New student's first bill</a>
                 </div>
             </div>
-            <p class="muted-text" style="margin-top:0;">
-                For payments collected in person. Pick who paid and what they bought — the invoice,
-                payment record, and class credits are all handled for you.
-            </p>
 
             <?php if ($preStudent): ?>
             <div class="rd-panel" style="margin:6px 0 18px;display:block;">
@@ -486,7 +571,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <input type="hidden" name="csrf_token" value="<?php echo e(csrf_token()); ?>">
 
                 <div class="sp-step">
-                    <span class="sp-step-label">1. Student</span>
+                    <span class="sp-step-label">1 · Who is paying</span>
                     <select name="student_id" id="sp-student-select" required class="form-control">
                         <option value="">-- Select Student --</option>
                         <?php foreach ($students as $st): ?>
@@ -500,7 +585,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <div class="sp-step">
-                    <span class="sp-step-label">2. Package</span>
+                    <span class="sp-step-label">2 · What are they buying</span>
                     <select id="sp-level-select" name="custom_level_id" class="form-control">
                         <?php foreach ($levelGroups as $lid => $grp): ?>
                             <option value="<?php echo $lid; ?>" <?php echo $lid === $activeLevelId ? 'selected' : ''; ?>>
@@ -555,7 +640,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <div class="sp-step">
-                    <span class="sp-step-label">3. Payment</span>
+                    <span class="sp-step-label">3 · How did they pay</span>
 
                     <div class="sp-method-row">
                         <?php foreach (['CASH', 'BANK_TRANSFER', 'ONLINE_TRANSFER', 'CARD', 'E_WALLET', 'OTHER'] as $method): ?>
@@ -590,8 +675,37 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     </details>
                 </div>
 
+                <?php if ($oneTimeFees): ?>
                 <div class="sp-step">
-                    <span class="sp-step-label">4. Deposit (optional)</span>
+                    <span class="sp-step-label">4 · One-time fees (optional)</span>
+                    <details class="sp-fees-box" <?php echo $postedFeeIds ? 'open' : ''; ?>>
+                    <summary class="sp-fees-toggle">+ Add one-time fees <span class="rd-muted rd-small">registration, materials, HSK exams</span></summary>
+                    <p class="rd-muted rd-small" style="margin:8px 0;">Tick any that apply. You can change the amount.</p>
+                    <div class="sp-fees">
+                        <?php foreach ($oneTimeFees as $of):
+                            $fid = (int)$of['id'];
+                            $on = in_array($fid, $postedFeeIds, true);
+                            $amt = $on ? ($_POST['fee_amount'][$fid] ?? $of['amount']) : $of['amount'];
+                        ?>
+                        <div class="sp-fee <?php echo $on ? 'is-on' : ''; ?>">
+                            <label class="sp-fee-name">
+                                <input type="checkbox" name="fee_ids[]" value="<?php echo $fid; ?>" class="js-fee" <?php echo $on ? 'checked' : ''; ?>>
+                                <span><?php echo e($of['name']); ?> <span class="rd-muted rd-small">· <?php echo e(ucfirst(strtolower($of['category']))); ?></span></span>
+                            </label>
+                            <label class="sp-fee-amt">
+                                <span class="rd-sr">Amount for <?php echo e($of['name']); ?></span>
+                                RM <input type="number" step="0.01" min="0.01" name="fee_amount[<?php echo $fid; ?>]" class="form-control js-fee-amt"
+                                          value="<?php echo e(number_format((float)$amt, 2, '.', '')); ?>" <?php echo $on ? '' : 'disabled'; ?>>
+                            </label>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+                    </details>
+                </div>
+                <?php endif; ?>
+
+                <div class="sp-step">
+                    <span class="sp-step-label"><?php echo $oneTimeFees ? '5' : '4'; ?> · Deposit (optional)</span>
 
                     <?php if (empty($depositFees)): ?>
                         <p class="muted-text">
@@ -636,7 +750,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <div class="sp-actions">
-                    <button type="submit" class="primary-btn" id="sp-submit-btn">Record Sale</button>
+                    <button type="submit" class="primary-btn" id="sp-submit-btn">Record payment</button>
                     <a href="index.php" class="ml-10">Done</a>
                 </div>
             </form>
@@ -722,6 +836,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 .sp-method-pill input { margin: 0; accent-color: var(--primary); }
 
 .sp-inline-fields { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
+.sp-inline-fields[hidden] { display: none; }
 .sp-inline-field { flex: 1 1 180px; display: flex; flex-direction: column; gap: 4px; }
 .sp-inline-field span { font-size: 12px; color: var(--text-muted); font-weight: 600; }
 
@@ -752,6 +867,20 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 .sp-summary-credits { font-size: 12.5px; color: var(--text-muted); }
 
 .sp-actions { display: flex; align-items: center; gap: 10px; }
+
+.sp-fees { display: flex; flex-direction: column; gap: 6px; }
+.sp-fees-toggle { cursor: pointer; font-weight: 600; color: var(--primary); padding: 10px 14px; border: 1.5px dashed var(--border); border-radius: 10px; list-style: none; }
+.sp-fees-toggle::-webkit-details-marker { display: none; }
+.sp-fees-box[open] .sp-fees-toggle { border-style: solid; }
+.sp-fee-amt { white-space: nowrap; }
+.sp-fee { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    border: 1.5px solid var(--border); border-radius: 10px; background: var(--input-bg); padding: 8px 12px; }
+.sp-fee.is-on { border-color: var(--primary); background: #fff3e8; }
+.sp-fee-name { display: flex; align-items: center; gap: 10px; flex: 1 1 200px; cursor: pointer; margin: 0; font-weight: 500; }
+.sp-fee-name input { width: 18px; height: 18px; accent-color: var(--primary); margin: 0; }
+.sp-fee-amt { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--text-muted); }
+.sp-fee-amt input { width: 110px; margin: 0; }
+.sp-fee-amt input:disabled { opacity: .55; }
 </style>
 
 <script>
@@ -805,9 +934,21 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
         return parseFloat(depositAmountEl.value) || 0;
     }
 
+    function feesTotal() {
+        var sum = 0;
+        document.querySelectorAll('.js-fee').forEach(function (cb) {
+            var row = cb.closest('.sp-fee'), amt = row.querySelector('.js-fee-amt');
+            amt.disabled = !cb.checked;
+            row.classList.toggle('is-on', cb.checked);
+            if (cb.checked) sum += parseFloat(amt.value) || 0;
+        });
+        return sum;
+    }
+
     function updateSummary() {
         var checked = document.querySelector('input[name="package_id"]:checked');
         var deposit = depositTotal();
+        var fees = feesTotal();
         var isCustom = !!(checked && checked.getAttribute('data-custom'));
 
         if (customFields) {
@@ -822,7 +963,7 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
             if (credits < 1 || rate <= 0) {
                 summaryAmount.textContent = '—';
                 summaryCredits.textContent = 'Enter how many credits';
-                submitBtn.textContent = 'Record Sale';
+                submitBtn.textContent = 'Record payment';
                 return;
             }
             price = credits * rate;
@@ -832,7 +973,7 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
         if (!checked) {
             summaryAmount.textContent = '—';
             summaryCredits.textContent = '';
-            submitBtn.textContent = 'Record Sale';
+            submitBtn.textContent = 'Record payment';
             return;
         }
         if (!isCustom) {
@@ -840,11 +981,12 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
             credits = checked.getAttribute('data-credits');
             summaryCredits.textContent = '';
         }
-        var total   = price + deposit;
+        var total   = price + deposit + fees;
         summaryAmount.textContent = 'RM' + total.toFixed(2);
         summaryCredits.textContent += credits + ' credits granted on save'
+            + (fees > 0 ? ' · includes RM' + fees.toFixed(2) + ' one-time fees' : '')
             + (deposit > 0 ? ' · includes RM' + deposit.toFixed(2) + ' deposit' : '');
-        submitBtn.textContent = 'Record Sale — RM' + total.toFixed(2);
+        submitBtn.textContent = 'Record payment — RM' + total.toFixed(2);
     }
 
     function showLevel(levelId) {
@@ -860,6 +1002,8 @@ const RATES_BY_LEVEL = <?php echo json_encode((object)$ratesByLevel, JSON_HEX_TA
         updateSummary();
     }
 
+    document.querySelectorAll('.js-fee').forEach(function (cb) { cb.addEventListener('change', updateSummary); });
+    document.querySelectorAll('.js-fee-amt').forEach(function (el) { el.addEventListener('input', updateSummary); });
     if (customCredits) customCredits.addEventListener('input', updateSummary);
     if (customRate) customRate.addEventListener('change', updateSummary);
     if (levelSelect) fillRates(levelSelect.value);

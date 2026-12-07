@@ -57,6 +57,35 @@ if (is_admin_role($currentRole)) {
     }
     $navBadge = static fn(int $n): string => $n > 0 ? ' <span class="rd-badge">' . $n . '</span>' : '';
 
+    if ($isBranchAdmin) {
+        // Simplified branch admin menu: six task-based items. Everything used
+        // less often (registrations list, class timetable, reports, prices,
+        // branch details, feedback, profile) lives on the "More" page.
+        $u = static fn(string $p): string => BASE_URL . $p;
+        $main = [nav_li('Home', '/modules/admin/dashboard.php')];
+        if (can('view', 'module_students')) {
+            $stActive = nav_active('/modules/admin/students/') ?: nav_active('/modules/admin/enrolments/');
+            $main[] = '<li><a href="' . $u('/modules/admin/students/index.php') . '" class="rd-nav ' . $stActive . '">Students' . $navBadge($navBadgeReg) . '</a></li>';
+        }
+        if (can('view', 'module_attendance')) {
+            $main[] = nav_li('Classes &amp; attendance', '/modules/admin/attendance/index.php', '/modules/admin/attendance/');
+        }
+        if (can('view', 'module_billing')) {
+            $payActive = nav_active('/modules/admin/billing/') ?: nav_active('/modules/admin/packages/credit');
+            $main[] = '<li><a href="' . $u('/modules/admin/billing/index.php') . '" class="rd-nav ' . $payActive . '">Payments' . $navBadge($navBadgeProof) . '</a></li>';
+        }
+        if (can('view', 'module_teachers')) {
+            $main[] = nav_li('Teachers', '/modules/admin/teachers/index.php', '/modules/admin/teachers/');
+        }
+        $moreActive = nav_active('/modules/admin/more.php') ?: nav_active('/modules/admin/classes/') ?: nav_active('/modules/admin/online-classes/')
+            ?: nav_active('/modules/admin/reports/') ?: nav_active('/modules/admin/settings/') ?: nav_active('/modules/admin/branches/')
+            ?: nav_active('/modules/admin/packages/index.php') ?: nav_active('/modules/admin/packages/fees.php') ?: nav_active('/modules/admin/users/') ?: nav_active('/modules/admin/audit/')
+            ?: nav_active('/modules/account/');
+        $main[] = '<li><a href="' . $u('/modules/admin/more.php') . '" class="' . $moreActive . '">More</a></li>';
+        $groups[] = ['label' => '', 'items' => $main];
+    }
+
+    if (!$isBranchAdmin) {
     $main = [nav_li('Today', '/modules/admin/dashboard.php')];
     if (can('view', 'module_students')) {
         $main[] = '<li><a href="' . BASE_URL . '/modules/admin/students/index.php" class="rd-nav ' . nav_active('/modules/admin/students/') . '">Students</a></li>';
@@ -98,6 +127,7 @@ if (is_admin_role($currentRole)) {
         $main[] = '<li><a href="' . BASE_URL . '/modules/admin/settings/index.php" class="' . $setActive . '">Settings</a></li>';
     }
     $groups[] = ['label' => '', 'items' => $main];
+    } // end !$isBranchAdmin
 
 } elseif ($currentRole === ROLE_TEACHER) {
 
@@ -133,6 +163,12 @@ if ($currentRole === ROLE_STUDENT) {
         nav_li('My Profile', '/modules/account/profile.php'),
         nav_li('Change Password', '/modules/account/change-password.php'),
         '<li><a href="' . BASE_URL . '/logout.php">Logout</a></li>',
+    ]];
+} elseif ($isBranchAdmin) {
+    // Feedback and My profile are on the "More" page for a branch admin.
+    $groups[] = ['label' => '', 'items' => [
+        '<li class="rd-nav-sep"></li>',
+        '<li><a href="' . BASE_URL . '/logout.php">Log out</a></li>',
     ]];
 } else {
     $profActive = nav_active('/modules/account/feedback.php') ? '' : nav_active('/modules/account/');
