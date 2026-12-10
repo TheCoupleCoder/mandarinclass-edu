@@ -3,7 +3,7 @@ $pageTitle = 'Feature Flags';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN) {
+if (!access_gate('@system.switches', current_user_role() === ROLE_SUPER_ADMIN)) {
     redirect('index.php');
 }
 
@@ -90,6 +90,9 @@ $pdo->prepare("
             'Public Site', 0)
 ")->execute();
 
+// The new Roles & permissions screens ship OFF (permission redesign, phase 2).
+access_ensure_roles_editor_flag($pdo);
+
 // Database Backup is a SUPER_ADMIN-only tool gated by role (not this flag), so its
 // flag is meaningless here — remove it from release control. Safe and idempotent.
 $pdo->prepare("DELETE FROM feature_flags WHERE flag_key = 'module_backup'")->execute();
@@ -100,7 +103,9 @@ ensure_role_permissions_table($pdo);
 $error   = '';
 $success = '';
 
-if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_permissions') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_permissions' && access_phase5_active()) {
+    $error = 'Every area now uses the new Roles & permissions; the old permission table is no longer used.';
+} elseif ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_permissions') {
     // ── Save a single role's full CRUD matrix ─────────────────────────────────
     $role = $_POST['role'] ?? '';
 
@@ -141,10 +146,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
     $flagKey   = $_POST['flag_key'] ?? '';
     $newStatus = (int)($_POST['is_enabled'] ?? 0);
 
-    $checkStmt = $pdo->prepare("SELECT id FROM feature_flags WHERE flag_key = :flag_key LIMIT 1");
+    $checkStmt = $pdo->prepare("SELECT id, is_enabled FROM feature_flags WHERE flag_key = :flag_key LIMIT 1");
     $checkStmt->execute(['flag_key' => $flagKey]);
+    $flagRow = $checkStmt->fetch();
 
-    if (!$checkStmt->fetch()) {
+    if (!$flagRow) {
         $error = 'Invalid feature flag.';
     } else {
         $updateStmt = $pdo->prepare("
@@ -159,7 +165,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'save_
         audit_log(
             'FEATURE_FLAG_TOGGLE',
             'FEATURES',
-            ($newStatus ? 'Enabled' : 'Disabled') . ' feature: ' . $flagKey
+            ($newStatus ? 'Turned on' : 'Turned off') . ' the feature "' . ($labelVal ?: $flagKey) . '" (' . $flagKey . ')',
+            ['entity' => ['setting', 0, 'Features'],
+             'changes' => [[$labelVal ?: $flagKey, (int)$flagRow['is_enabled'] ? 'On' : 'Off', $newStatus ? 'On' : 'Off']]]
         );
 
         $success = '"' . htmlspecialchars($labelVal, ENT_QUOTES, 'UTF-8') . '" has been ' . ($newStatus ? 'enabled' : 'disabled') . '.';
@@ -277,6 +285,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         </div>
         <?php endforeach; ?>
 
+        <?php if (!access_phase5_active()): /* phase 5 lock: the old matrix no longer applies */ ?>
         <!-- ── Role permissions matrix ────────────────────────────────────── -->
         <div class="content-card" style="margin-bottom:24px;">
             <h2 style="margin-bottom:4px;" id="permissions">Role Permissions</h2>
@@ -287,6 +296,12 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 A role only gets an action when its module is also <em>Released</em> above.
                 SUPER_ADMIN always has full access.
             </p>
+            <?php if ($liveAreaLabels = array_map(fn($a) => access_areas()[$a]['label'], access_live_areas())): ?>
+                <div class="alert-warning" style="margin-bottom:16px;">
+                    These areas now use the new Roles &amp; permissions, so the ticks below no longer apply to them:
+                    <strong><?php echo e(implode(', ', $liveAreaLabels)); ?></strong>.
+                </div>
+            <?php endif; ?>
 
             <div class="perm-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:18px;">
                 <?php foreach (permission_roles() as $i => $role): ?>
@@ -365,6 +380,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
             <?php endforeach; ?>
         </div>
+        <?php else: ?>
+        <div class="content-card" style="margin-bottom:24px;">
+            <h2 style="margin-bottom:4px;" id="permissions">Role Permissions</h2>
+            <p class="muted-text" style="margin:0;">
+                Every area now uses the new rules. Set what each role can do in
+                <a href="<?php echo BASE_URL; ?>/modules/admin/roles/index.php">Settings → Roles &amp; permissions</a>.
+            </p>
+        </div>
+        <?php endif; ?>
 
     </div>
 

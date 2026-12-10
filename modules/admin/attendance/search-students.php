@@ -34,6 +34,12 @@ $scopeSql = is_branch_scoped()
     ? " AND s.id IN (SELECT student_id FROM student_branches WHERE 1 = 1"
         . branch_scope_sql('branch_id', $scopeParams) . ") "
     : '';
+// A teacher: only students at the branches they teach at.
+if (current_user_role() === ROLE_TEACHER) {
+    $scopeSql = " AND s.id IN (SELECT student_id FROM student_branches WHERE branch_id IN
+        (SELECT tb.branch_id FROM teacher_branches tb JOIN teachers t ON t.id = tb.teacher_id WHERE t.user_id = :scope_uid)) ";
+    $scopeParams = ['scope_uid' => (int)($_SESSION['user_id'] ?? 0)];
+}
 
 // Browse mode (box clicked while empty): list the active students at the
 // class's branch so the teacher can pick one without knowing the name — handy

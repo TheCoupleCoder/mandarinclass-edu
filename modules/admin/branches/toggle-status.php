@@ -27,7 +27,7 @@ if ($id <= 0) {
 $db = new Database();
 $pdo = $db->connect();
 
-$stmt = $pdo->prepare("SELECT status FROM branches WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT status, branch_name, branch_code FROM branches WHERE id = :id LIMIT 1");
 $stmt->execute(['id' => $id]);
 $branch = $stmt->fetch();
 
@@ -48,6 +48,9 @@ $updateStmt->execute([
     'id' => $id
 ]);
 
-audit_log('TOGGLE_BRANCH_STATUS', 'BRANCHES', 'Branch ID ' . $id . ' status changed to ' . $newStatus);
+audit_log('TOGGLE_BRANCH_STATUS', 'BRANCHES',
+    ($newStatus === 'ACTIVE' ? 'Re-activated' : 'Deactivated') . ' branch ' . $branch['branch_name'] . ' (' . $branch['branch_code'] . ')',
+    ['entity' => ['branch', $id, $branch['branch_name']], 'branch' => $id,
+     'changes' => [['Status', audit_words($branch['status']), audit_words($newStatus)]]]);
 
 redirect('modules/admin/branches/index.php');

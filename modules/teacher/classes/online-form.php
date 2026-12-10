@@ -89,6 +89,8 @@ if (!$sessionRows) {
     $sessionRows[] = ['day_of_week' => 'MONDAY', 'start_time' => '20:00', 'end_time' => '21:30'];
 }
 
+$beforeSessions = $isEdit ? $sessionRows : []; // for the activity log
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     foreach (['class_name', 'class_code', 'subject', 'meeting_link', 'start_date', 'end_date'] as $f) {
         $form[$f] = trim((string)($_POST[$f] ?? ''));
@@ -155,8 +157,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             }
             sync_class_sessions($pdo, $classId, $sessionRows);
             $pdo->commit();
+            // Activity log: the class by name, and what changed.
+            $branchNames = array_column($myBranches, 'branch_name', 'id');
+            $scheduleText = static fn(array $rows) => implode('; ', array_map(
+                static fn($r) => ucfirst(strtolower(substr((string)$r['day_of_week'], 0, 3))) . ' '
+                    . fmt_time12(substr((string)$r['start_time'], 0, 5)) . '–' . fmt_time12(substr((string)$r['end_time'], 0, 5)),
+                $rows
+            ));
+            $dayFmt = static fn($v) => date('j M Y', strtotime((string)$v));
+            $afterRow = [
+                'class_name'   => $form['class_name'],
+                'subject'      => $form['subject'],
+                'capacity'     => $form['capacity'],
+                'meeting_link' => $form['meeting_link'],
+                'branch_id'    => $form['branch_id'],
+                'start_date'   => $form['start_date'],
+                'end_date'     => $form['end_date'],
+                'status'       => $form['open'] ? 'ACTIVE' : 'INACTIVE',
+                'schedule'     => $scheduleText($sessionRows),
+            ];
+            $beforeRow = $isEdit ? ($class + ['schedule' => $scheduleText($beforeSessions)]) : [];
+            $auditChanges = audit_changes($beforeRow, $afterRow, [
+                'class_name'   => 'Name',
+                'subject'      => 'Subject',
+                'capacity'     => 'Seats',
+                'meeting_link' => 'Meeting link',
+                'branch_id'    => ['Branch', static fn($v) => $branchNames[(int)$v] ?? ('Branch #' . (int)$v)],
+                'start_date'   => ['Starts', $dayFmt],
+                'end_date'     => ['Ends', $dayFmt],
+                'status'       => ['Open for booking', static fn($v) => $v === 'ACTIVE' ? 'Yes' : 'No'],
+                'schedule'     => 'Weekly times',
+            ]);
             audit_log($isEdit ? 'EDIT_CLASS' : 'CREATE_CLASS', 'TEACHER_CLASSES',
-                ($isEdit ? 'Teacher updated online class ID ' : 'Teacher created online class ID ') . $classId);
+                ($isEdit ? 'Changed the online class ' : 'Created the online class ') . $form['class_name']
+                    . ($isEdit ? '' : ' (' . $form['class_code'] . ')'),
+                ['entity' => ['class', $classId], 'branch' => (int)$form['branch_id'], 'changes' => $auditChanges]);
             $msg = $isEdit ? 'Changes saved. Booked students keep their seats.' : $form['class_name'] . ' created. Students can book it now.';
             redirect('modules/teacher/classes/index.php?type=online&rd_msg=' . rawurlencode($msg));
         } catch (PDOException $e) {

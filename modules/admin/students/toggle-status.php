@@ -27,7 +27,7 @@ if ($id <= 0) {
 $db = new Database();
 $pdo = $db->connect();
 
-$stmt = $pdo->prepare("SELECT status FROM students WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT s.status, s.student_code, u.full_name FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = :id LIMIT 1");
 $stmt->execute(['id' => $id]);
 $student = $stmt->fetch();
 
@@ -77,7 +77,10 @@ try {
     redirect('modules/admin/students/index.php');
 }
 
-audit_log('TOGGLE_STUDENT_STATUS', 'STUDENTS', 'Student ID ' . $id . ' status changed to ' . $newStatus);
+audit_log('TOGGLE_STUDENT_STATUS', 'STUDENTS',
+    ($newStatus === 'ACTIVE' ? 'Re-activated' : 'Deactivated') . ' student ' . $student['full_name'] . ' (' . $student['student_code'] . ')',
+    ['entity' => ['student', $id, $student['full_name'] . ' (' . $student['student_code'] . ')'],
+     'changes' => [['Status', audit_words($student['status']), audit_words($newStatus)]]]);
 
 // On deactivation, warn if the student still owes money — invoices are student-
 // scoped and persist after deactivation, so dues shouldn't be silently forgotten.

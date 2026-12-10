@@ -63,8 +63,12 @@ if ($id > 0) {
 
             if ($ok) {
                 audit_log('RETURN_DEPOSIT', 'BILLING',
-                    'Returned deposit RM' . number_format($returnedAmount, 2) . ' to ' . $deposit['student_name']
-                    . ' (' . $deposit['student_code'] . '), originally RM' . number_format((float)$deposit['amount'], 2));
+                    'Returned deposit RM' . number_format($returnedAmount, 2) . ' (' . audit_words($method) . ') to ' . $deposit['student_name']
+                    . ' (' . $deposit['student_code'] . '), originally RM' . number_format((float)$deposit['amount'], 2)
+                    . ($note !== '' ? '. Note: ' . $note : ''),
+                    ['entity' => ['student', (int)$deposit['student_id']], 'changes' => [
+                        ['Deposit', 'Held ' . audit_money($deposit['amount']), 'Returned ' . audit_money($returnedAmount)],
+                    ]]);
                 flash_set('success', 'Deposit marked as returned.');
                 redirect(rd_return_or('modules/admin/billing/return-deposit.php'));
             } else {

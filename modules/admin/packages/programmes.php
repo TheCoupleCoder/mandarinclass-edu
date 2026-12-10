@@ -36,7 +36,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $newStatus = $row['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
             $pdo->prepare("UPDATE programmes SET status = :s WHERE id = :id")
                 ->execute(['s' => $newStatus, 'id' => $id]);
-            audit_log('TOGGLE_PROGRAMME', 'PACKAGES', 'Programme ID ' . $id . ' -> ' . $newStatus);
+            audit_log('TOGGLE_PROGRAMME', 'PACKAGES', ($newStatus === 'ACTIVE' ? 'Turned on' : 'Turned off') . ' programme #' . $id, [
+                'changes' => [['Status', audit_words($row['status']), audit_words($newStatus)]],
+            ]);
         }
         redirect('modules/admin/packages/programmes.php');
     }
@@ -50,12 +52,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         try {
             if ($action === 'update' && $id > 0) {
+                $oldProg = $pdo->prepare("SELECT * FROM programmes WHERE id = :id");
+                $oldProg->execute(['id' => $id]);
+                $oldProg = $oldProg->fetch() ?: [];
                 $pdo->prepare("
                     UPDATE programmes
                     SET name = :name, audience = :audience, materials_fee = :fee
                     WHERE id = :id
                 ")->execute(['name' => $name, 'audience' => $audience, 'fee' => $materialsFee, 'id' => $id]);
-                audit_log('UPDATE_PROGRAMME', 'PACKAGES', 'Updated programme ' . $name . ' (ID ' . $id . ')');
+                audit_log('UPDATE_PROGRAMME', 'PACKAGES', 'Edited the programme "' . $name . '"', [
+                    'changes' => audit_changes($oldProg, [
+                        'name' => $name, 'audience' => $audience, 'materials_fee' => $materialsFee,
+                    ], [
+                        'name' => 'Name', 'audience' => ['Audience', 'audit_words'],
+                        'materials_fee' => ['Materials fee', 'audit_money'],
+                    ]),
+                ]);
             } else {
                 $pdo->prepare("
                     INSERT INTO programmes (name, audience, materials_fee)

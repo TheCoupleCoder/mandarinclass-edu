@@ -36,7 +36,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $newStatus = $row['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
             $pdo->prepare("UPDATE fee_catalog SET status = :s WHERE id = :id")
                 ->execute(['s' => $newStatus, 'id' => $id]);
-            audit_log('TOGGLE_FEE', 'PACKAGES', 'Fee ID ' . $id . ' -> ' . $newStatus);
+            audit_log('TOGGLE_FEE', 'PACKAGES', ($newStatus === 'ACTIVE' ? 'Turned on' : 'Turned off') . ' fee #' . $id, [
+                'changes' => [['Status', audit_words($row['status']), audit_words($newStatus)]],
+            ]);
         }
         redirect('modules/admin/packages/fees.php');
     }
@@ -50,6 +52,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         try {
             if ($action === 'update' && $id > 0) {
+                $oldFee = $pdo->prepare("SELECT * FROM fee_catalog WHERE id = :id");
+                $oldFee->execute(['id' => $id]);
+                $oldFee = $oldFee->fetch() ?: [];
                 $pdo->prepare("
                     UPDATE fee_catalog
                     SET name = :name, category = :category, amount = :amount, refundable = :refundable
@@ -58,7 +63,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     'name' => $name, 'category' => $category, 'amount' => $amount,
                     'refundable' => $refundable, 'id' => $id,
                 ]);
-                audit_log('UPDATE_FEE', 'PACKAGES', 'Updated fee ' . $name . ' (ID ' . $id . ')');
+                audit_log('UPDATE_FEE', 'PACKAGES', 'Edited the fee "' . $name . '"', [
+                    'changes' => audit_changes($oldFee, [
+                        'name' => $name, 'category' => $category, 'amount' => $amount, 'refundable' => $refundable,
+                    ], [
+                        'name' => 'Name', 'category' => ['Category', 'audit_words'],
+                        'amount' => ['Amount', 'audit_money'], 'refundable' => ['Refundable', 'audit_yesno'],
+                    ]),
+                ]);
             } else {
                 $pdo->prepare("
                     INSERT INTO fee_catalog (name, category, amount, refundable)
@@ -66,7 +78,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ")->execute([
                     'name' => $name, 'category' => $category, 'amount' => $amount, 'refundable' => $refundable,
                 ]);
-                audit_log('CREATE_FEE', 'PACKAGES', 'Created fee ' . $name);
+                audit_log('CREATE_FEE', 'PACKAGES', 'Added the fee "' . $name . '"', ['changes' => [
+                    ['Amount', '—', audit_money($amount)], ['Refundable', '—', audit_yesno($refundable)],
+                ]]);
             }
             redirect('modules/admin/packages/fees.php');
         } catch (PDOException $e) {

@@ -106,6 +106,10 @@ $modeSelect = "
  */
 function fetch_invoice_totals(PDO $pdo, string $start, string $end): array
 {
+    // A branch admin sees their own branch's students only (billing is
+    // scoped by the student's branch), like the rest of this report.
+    $scope = [];
+    $scopeSql = branch_scope_student_sql('scp.student_id', $scope);
     $stmt = $pdo->prepare("
         SELECT
             COALESCE(SUM(scp.amount_due), 0)  AS invoiced,
@@ -124,8 +128,9 @@ function fetch_invoice_totals(PDO $pdo, string $start, string $end): array
         FROM student_class_payments scp
         WHERE scp.billing_period_start <= :end_date
           AND scp.billing_period_end   >= :start_date
+          {$scopeSql}
     ");
-    $stmt->execute(['start_date' => $start, 'end_date' => $end]);
+    $stmt->execute(['start_date' => $start, 'end_date' => $end] + $scope);
     $row = $stmt->fetch() ?: [];
 
     $invoiced  = round((float)($row['invoiced'] ?? 0), 2);

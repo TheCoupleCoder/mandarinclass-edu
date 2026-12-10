@@ -36,7 +36,7 @@ $classId = (int)($_POST['class_id'] ?? 0);
 
 // Confirm this is an online class the student is actually enrolled in.
 $checkStmt = $pdo->prepare("
-    SELECT 1
+    SELECT c.class_name, c.class_code
     FROM student_classes sc
     INNER JOIN classes c ON sc.class_id = c.id
     WHERE sc.student_id = :student_id AND sc.class_id = :class_id AND c.is_online = 1
@@ -44,7 +44,8 @@ $checkStmt = $pdo->prepare("
 ");
 $checkStmt->execute(['student_id' => $studentId, 'class_id' => $classId]);
 
-if ($checkStmt->fetch()) {
+$bookedClass = $checkStmt->fetch();
+if ($bookedClass) {
     try {
         $pdo->beginTransaction();
 
@@ -55,7 +56,11 @@ if ($checkStmt->fetch()) {
         $pdo->commit();
 
         audit_log('CANCEL_ONLINE_BOOKING', 'ONLINE_CLASSES',
-            'Student ID ' . $studentId . ' cancelled online class ID ' . $classId);
+            'Cancelled their booking of the online class ' . $bookedClass['class_name'] . ' (' . $bookedClass['class_code'] . ')',
+            [
+                'entity'  => ['student', (int)$studentId],
+                'changes' => [['Online class ' . $bookedClass['class_name'], 'Booked', 'Cancelled']],
+            ]);
     } catch (PDOException $e) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();

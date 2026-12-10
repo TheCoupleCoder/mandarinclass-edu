@@ -47,7 +47,7 @@ if ($isTeacher) {
 }
 
 $sessStmt = $pdo->prepare("
-    SELECT cs.id, c.id AS class_id, c.branch_id
+    SELECT cs.id, c.id AS class_id, c.branch_id, c.class_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     WHERE cs.id = :sid
@@ -115,17 +115,28 @@ if ($action === 'uncancel') {
         render_error_page('Failed to mark session as held. Please try again.', 500);
     }
 
+    $changes = [['Class on ' . date('j M Y', strtotime($sessionDate)), 'Not held', 'Held']];
+    if ($replacementDate !== false) {
+        $changes[] = ['Replacement date', date('D j M Y', strtotime($replacementDate)), 'Removed'];
+        if ($clearedRepl > 0) {
+            $changes[] = ['Attendance on the replacement date', $clearedRepl . ' mark(s)', 'Deleted'];
+        }
+    }
     audit_log('SESSION_UNCANCELLED', 'ATTENDANCE',
-        'Marked session ID ' . $classSessionId . ' as held again on ' . $sessionDate
-        . ($replacementDate !== false
-            ? '; removed replacement on ' . $replacementDate . ' and cleared ' . $clearedRepl . ' attendance record(s)'
-            : ''));
+        'Marked ' . $sess['class_name'] . ' on ' . date('D j M Y', strtotime($sessionDate)) . ' as held again'
+        . ($replacementDate !== false ? ' and removed its replacement on ' . date('D j M Y', strtotime($replacementDate)) : ''),
+        ['entity' => ['class', $classId], 'branch' => (int)$sess['branch_id'], 'changes' => $changes]);
 } else {
     $reason = $_POST['reason'] ?? 'CANCELLED';
     if (!in_array($reason, ['CANCELLED', 'HOLIDAY', 'OTHER'], true)) {
         $reason = 'CANCELLED';
     }
     $note = trim($_POST['note'] ?? '');
+
+    // The date's earlier "not held" entry, if any — for the activity log.
+    $prevStmt = $pdo->prepare("SELECT reason, note FROM class_session_cancellations WHERE class_session_id = :sid AND session_date = :d LIMIT 1");
+    $prevStmt->execute(['sid' => $classSessionId, 'd' => $sessionDate]);
+    $prevCancel = $prevStmt->fetch();
 
     $pdo->beginTransaction();
 
@@ -159,9 +170,23 @@ if ($action === 'uncancel') {
         render_error_page('Failed to mark session as not held. Please try again.', 500);
     }
 
+    if ($prevCancel) {
+        $changes = audit_changes($prevCancel, ['reason' => $reason, 'note' => $note], [
+            'reason' => ['Reason', 'audit_words'],
+            'note'   => 'Note',
+        ]);
+    } else {
+        $changes = [['Class on ' . date('j M Y', strtotime($sessionDate)), 'Held', 'Not held (' . audit_words($reason) . ')']];
+        if ($note !== '') {
+            $changes[] = ['Note', '—', $note];
+        }
+    }
+    if ($cleared > 0) {
+        $changes[] = ['Attendance on that date', $cleared . ' mark(s)', 'Deleted'];
+    }
     audit_log('SESSION_CANCELLED', 'ATTENDANCE',
-        'Marked session ID ' . $classSessionId . ' as not held (' . $reason . ') on ' . $sessionDate
-        . '; cleared ' . $cleared . ' attendance record(s)');
+        'Marked ' . $sess['class_name'] . ' on ' . date('D j M Y', strtotime($sessionDate)) . ' as not held (' . audit_words($reason) . ')',
+        ['entity' => ['class', $classId], 'branch' => (int)$sess['branch_id'], 'changes' => $changes]);
 }
 
 redirect($redirectUrl);

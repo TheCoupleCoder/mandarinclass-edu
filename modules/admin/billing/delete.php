@@ -14,8 +14,9 @@ require_login();
 
 require_feature('module_billing');
 
-// Deleting a whole invoice is super-admin-only, regardless of RBAC permissions.
-if (current_user_role() !== ROLE_SUPER_ADMIN) {
+// Deleting a whole invoice is super-admin-only, regardless of RBAC permissions
+// (after the permission switch-over: the "Delete bills and payments" tick).
+if (!access_gate('@billing.delete', current_user_role() === ROLE_SUPER_ADMIN)) {
     redirect('modules/admin/billing/index.php');
 }
 
@@ -41,7 +42,7 @@ ensure_deposits_schema($pdo);      // DDL — student_deposits clawback below
 
 // Load the invoice (+ student) for the audit trail and a not-found guard.
 $stmt = $pdo->prepare("
-    SELECT scp.id, scp.amount_due, scp.amount_paid, scp.payment_status, scp.package_id,
+    SELECT scp.id, scp.student_id, scp.amount_due, scp.amount_paid, scp.payment_status, scp.package_id,
            s.student_code, u.full_name AS student_name
     FROM student_class_payments scp
     INNER JOIN students s ON scp.student_id = s.id
@@ -103,10 +104,13 @@ foreach ($proofFiles as $fn) {
 }
 
 audit_log('DELETE_BILLING', 'BILLING',
-    'Deleted billing record ID ' . $billingId . ' for ' . $billing['student_name']
+    'Deleted bill #' . $billingId . ' for ' . $billing['student_name']
     . ' (' . $billing['student_code'] . ') — due RM' . number_format((float)$billing['amount_due'], 2)
     . ', paid RM' . number_format((float)$billing['amount_paid'], 2)
-    . ', status ' . $billing['payment_status']);
+    . ', status ' . $billing['payment_status'] . ' (its payments, deposit and proofs were removed with it)',
+    ['entity' => ['bill', $billingId, '#' . $billingId . ' · ' . $billing['student_name'] . ' · ' . audit_money($billing['amount_due'])],
+     'branch' => audit_entity_branch($pdo, 'student', (int)($billing['student_id'] ?? 0)),
+     'changes' => [['Bill', audit_money($billing['amount_due']) . ', paid ' . audit_money($billing['amount_paid']), 'Deleted']]]);
 
 flash_set('success', 'Billing record deleted.');
 redirect('modules/admin/billing/index.php');

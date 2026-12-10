@@ -3,6 +3,11 @@
 require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
+// Office staff only: the permission table alone must never open this page to
+// teachers or students (teachers hold "delete classes" for their own online ones).
+if (!is_admin_role()) {
+    redirect('index.php');
+}
 
 require_feature('module_students');
 require_permission('delete', 'module_students');
@@ -60,6 +65,15 @@ if ($hasBilling->fetch()) {
 
 ensure_enrollment_history_table($pdo);
 
+// Read before the rows go: the log entry keeps the branch and class names.
+$auditInfo = $pdo->prepare("
+    SELECT (SELECT MIN(sb.branch_id) FROM student_branches sb WHERE sb.student_id = :a) AS branch_id,
+           (SELECT GROUP_CONCAT(b.branch_name ORDER BY b.branch_name SEPARATOR ', ') FROM student_branches sb JOIN branches b ON b.id = sb.branch_id WHERE sb.student_id = :b) AS branches,
+           (SELECT GROUP_CONCAT(c.class_name ORDER BY c.class_name SEPARATOR ', ') FROM student_classes sc JOIN classes c ON c.id = sc.class_id WHERE sc.student_id = :c) AS classes
+");
+$auditInfo->execute(['a' => $id, 'b' => $id, 'c' => $id]);
+$auditInfo = $auditInfo->fetch() ?: [];
+
 try {
     $pdo->beginTransaction();
 
@@ -76,7 +90,13 @@ try {
     redirect('modules/admin/students/index.php');
 }
 
-audit_log('DELETE_STUDENT', 'STUDENTS', 'Deleted student ID ' . $id . ' (' . $student['student_code'] . ' ' . $student['full_name'] . ')');
+audit_log('DELETE_STUDENT', 'STUDENTS',
+    'Deleted student ' . $student['full_name'] . ' (' . $student['student_code'] . ')'
+    . (!empty($auditInfo['branches']) ? ' of ' . $auditInfo['branches'] : '')
+    . (!empty($auditInfo['classes']) ? ', was in ' . $auditInfo['classes'] : '')
+    . ' — with their attendance and class history',
+    ['entity' => ['student', $id, $student['full_name'] . ' (' . $student['student_code'] . ')'],
+     'branch' => !empty($auditInfo['branch_id']) ? (int)$auditInfo['branch_id'] : null]);
 
 flash_set('success', 'Student deleted successfully.');
 redirect('modules/admin/students/index.php');

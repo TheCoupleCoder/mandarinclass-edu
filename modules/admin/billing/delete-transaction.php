@@ -7,6 +7,15 @@ require_login();
 require_feature('module_billing');
 require_permission('delete', 'module_billing');
 
+// Deleting a recorded payment is super-admin-only, like deleting a whole bill
+// (delete.php): the button is only shown to super admins (billing/view.php),
+// and the "billing delete" permission alone would let admins and branch admins
+// — with no branch check here — remove any branch's payment by posting directly.
+if (!access_gate('@billing.delete', current_user_role() === ROLE_SUPER_ADMIN)) {
+    audit_log('DELETE_TRANSACTION_DENIED', 'SECURITY', 'Non-super-admin tried to delete payment ' . (int)($_POST['transaction_id'] ?? 0));
+    redirect('modules/admin/billing/index.php');
+}
+
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
     redirect('modules/admin/billing/index.php');
 }
@@ -89,6 +98,13 @@ try {
         ")->execute(['sid' => $billingId]);
     }
 
+    // Nothing paid on this bill any more: a deposit it took is no longer
+    // held (one already given back stays on record).
+    if ($newAmountPaid <= 0 && $newStatus !== 'WAIVED') {
+        $pdo->prepare("DELETE FROM student_deposits WHERE student_class_payment_id = :id AND status = 'HELD'")
+            ->execute(['id' => $billingId]);
+    }
+
     $pdo->commit();
 } catch (PDOException $e) {
     $pdo->rollBack();
@@ -96,7 +112,14 @@ try {
     redirect('modules/admin/billing/view.php?id=' . $billingId);
 }
 
-audit_log('DELETE_TRANSACTION', 'BILLING', 'Deleted payment transaction ID ' . $txId . ' (RM' . number_format((float)$tx['amount'], 2) . ') from billing ID ' . $billingId);
+audit_log('DELETE_TRANSACTION', 'BILLING', 'Deleted payment #' . $txId . ' of RM' . number_format((float)$tx['amount'], 2) . ' from bill #' . $billingId
+    . ($newAmountPaid <= 0 ? ' (any deposit it held was removed)' : ''), [
+    'entity' => ['bill', $billingId],
+    'changes' => [
+        ['Paid', audit_money($billing['amount_paid']), audit_money($newAmountPaid)],
+        ['Status', audit_words($billing['payment_status']), audit_words($newStatus)],
+    ],
+]);
 
 flash_set('success', 'Transaction deleted and billing updated.');
 redirect('modules/admin/billing/view.php?id=' . $billingId);

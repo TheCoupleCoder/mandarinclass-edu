@@ -39,7 +39,10 @@ $newStatus = $package['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
 $pdo->prepare("UPDATE packages SET status = :status WHERE id = :id")
     ->execute(['status' => $newStatus, 'id' => $id]);
 
-audit_log('TOGGLE_PACKAGE_STATUS', 'PACKAGES', 'Package ID ' . $id . ' status changed to ' . $newStatus);
+audit_log('TOGGLE_PACKAGE_STATUS', 'PACKAGES', ($newStatus === 'ACTIVE' ? 'Turned on' : 'Turned off') . ' a package', [
+    'entity' => ['package', $id],
+    'changes' => [['Status', audit_words($package['status']), audit_words($newStatus)]],
+]);
 
 flash_set('success', 'Package status updated.');
 redirect('modules/admin/packages/index.php');

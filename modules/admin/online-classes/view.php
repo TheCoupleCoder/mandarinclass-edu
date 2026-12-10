@@ -46,8 +46,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'remov
 
             $pdo->commit();
 
+            $auditInfo = $pdo->prepare("
+                SELECT CONCAT(u.full_name, ' (', s.student_code, ')') AS student,
+                       (SELECT CONCAT(c.class_name, ' (', c.class_code, ')') FROM classes c WHERE c.id = :c) AS class_label,
+                       (SELECT c.branch_id FROM classes c WHERE c.id = :c2) AS branch_id
+                FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = :s
+            ");
+            $auditInfo->execute(['c' => $classId, 'c2' => $classId, 's' => $studentId]);
+            $auditInfo = $auditInfo->fetch() ?: [];
+            $auditStu = (string)($auditInfo['student'] ?? 'Student #' . $studentId);
             audit_log('ADMIN_REMOVE_ONLINE_BOOKING', 'ONLINE_CLASSES',
-                'Admin removed student ID ' . $studentId . ' from online class ID ' . $classId);
+                'Removed ' . $auditStu . ' from online class ' . ($auditInfo['class_label'] ?? '#' . $classId),
+                ['entity' => ['student', $studentId, $auditStu],
+                 'branch' => !empty($auditInfo['branch_id']) ? (int)$auditInfo['branch_id'] : null]);
             $success = 'Student removed from this class.';
         } catch (PDOException $e) {
             if ($pdo->inTransaction()) {

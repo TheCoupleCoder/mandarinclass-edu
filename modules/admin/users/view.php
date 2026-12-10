@@ -17,13 +17,14 @@ ensure_user_address_columns($pdo); // city / state address columns
 
 $id = (int)($_GET['id'] ?? 0);
 
-$stmt = $pdo->prepare("SELECT * FROM users WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT users.*, " . access_home_role_sql('users.id') . " AS home_role FROM users WHERE id = :id LIMIT 1");
 $stmt->execute(['id' => $id]);
 $user = $stmt->fetch();
 
 if (!$user) {
     redirect('modules/admin/users/index.php');
 }
+$user['role'] = (string)$user['home_role']; // main role (user_roles), phase 5
 
 // Admins may not inspect SUPER_ADMIN accounts
 if (current_user_role() === ROLE_ADMIN && $user['role'] === ROLE_SUPER_ADMIN) {
@@ -252,4 +253,5 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         <?php endif; ?>
     </div>
 
+<?php if (audit_can_read()): ?><div class="page-content"><?php audit_history_panel($pdo, 'user', $id); ?></div><?php endif; ?>
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

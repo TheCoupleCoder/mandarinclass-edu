@@ -86,7 +86,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'id' => $id
             ]);
 
-            audit_log('UPDATE_BILLING', 'BILLING', 'Updated billing ID ' . $id . ' for ' . $payment['student_name'] . ' — amount due RM' . number_format($amountDue, 2) . ', status ' . $newStatus);
+            audit_log('UPDATE_BILLING', 'BILLING', 'Edited bill #' . $id . ' for ' . $payment['student_name'], [
+                'entity' => ['bill', $id],
+                'changes' => audit_changes($payment, [
+                    'billing_period_start' => $periodStart, 'billing_period_end' => $periodEnd, 'fee_type' => $feeType,
+                    'amount_due' => $amountDue, 'payment_status' => $newStatus, 'due_date' => $dueDate, 'remarks' => $remarks,
+                ], [
+                    'amount_due' => ['Amount due', 'audit_money'], 'payment_status' => ['Status', 'audit_words'],
+                    'billing_period_start' => 'Period from', 'billing_period_end' => 'Period to', 'due_date' => 'Due date',
+                    'fee_type' => ['Fee type', 'audit_words'], 'remarks' => 'Remarks',
+                ]),
+            ]);
 
             redirect('modules/admin/billing/view.php?id=' . $id);
         } catch (PDOException $e) {

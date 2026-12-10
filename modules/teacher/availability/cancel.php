@@ -37,7 +37,7 @@ $classId = (int)($_POST['class_id'] ?? 0);
 
 // Must be an online class this teacher owns.
 $classStmt = $pdo->prepare("
-    SELECT id, status FROM classes
+    SELECT id, status, class_name, class_code, branch_id FROM classes
     WHERE id = :id AND teacher_id = :teacher_id AND is_online = 1
     LIMIT 1
 ");
@@ -61,7 +61,13 @@ if ($newStatus !== null) {
             ->execute(['status' => $newStatus, 'id' => $classId]);
 
         audit_log('TOGGLE_ONLINE_CLASS', 'ONLINE_CLASSES',
-            'Teacher set online class ID ' . $classId . ' to ' . $newStatus);
+            ($newStatus === 'ACTIVE' ? 'Reopened the online class ' : 'Stopped bookings for the online class ')
+                . $class['class_name'] . ' (' . $class['class_code'] . ')',
+            [
+                'entity'  => ['class', $classId],
+                'branch'  => (int)$class['branch_id'],
+                'changes' => [['Status', audit_words($class['status']), audit_words($newStatus)]],
+            ]);
     } catch (PDOException $e) {
         // leave as-is on failure
     }

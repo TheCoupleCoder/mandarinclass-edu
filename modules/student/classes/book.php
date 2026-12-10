@@ -118,7 +118,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             </td>
                             <td data-label="Date">
                                 <input type="date" form="book-form-<?php echo (int)$s['class_session_id']; ?>"
-                                       name="date" value="<?php echo e($s['next_date']); ?>" class="filter-input">
+                                       name="date" value="<?php echo e($s['next_date']); ?>" min="<?php echo e(app_today()); ?>" class="filter-input">
                             </td>
                             <td data-label="">
                                 <form id="book-form-<?php echo (int)$s['class_session_id']; ?>" method="post" action="book-session.php" style="display:inline;">

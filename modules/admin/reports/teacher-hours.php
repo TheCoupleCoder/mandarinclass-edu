@@ -37,7 +37,8 @@ $end = min(date('Y-m-t', strtotime($start)), app_today());
 $teacherFilter = (int)($_GET['teacher_id'] ?? 0);
 $branchFilter = (int)($_GET['branch_id'] ?? 0);
 if (is_branch_scoped()) {
-    $branchFilter = (int)current_branch_id();
+    // No branch set = sees nothing (never "every branch").
+    $branchFilter = (int)current_branch_id() ?: -1;
 }
 
 $p = [];
@@ -65,7 +66,7 @@ foreach ($allTeachers as $t) {
         continue;
     }
     $row = ['id' => (int)$t['id'], 'name' => $t['full_name'], 'code' => $t['employee_code'], 'mins' => 0, 'classes' => 0, 'late' => 0, 'fix' => 0, 'edited' => 0, 'covered' => 0];
-    foreach (teacher_hours_log($pdo, (int)$t['id'], $start, $end) as $r) {
+    foreach (teacher_hours_log($pdo, (int)$t['id'], $start, $end, is_branch_scoped() ? [(int)current_branch_id()] : null) as $r) {
         $row['mins'] += $r['minutes'];
         $row['classes'] += $r['minutes'] > 0 ? 1 : 0;
         $row['late'] += $r['status'] === 'late' ? 1 : 0;

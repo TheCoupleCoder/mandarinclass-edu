@@ -53,9 +53,15 @@ try {
         WHERE id = :id
     ");
 
-    audit_log('WAIVE_PAYMENT', 'BILLING', 'Waived billing ID ' . $id);
-
     $updateStmt->execute(['id' => $id]);
+
+    audit_log('WAIVE_PAYMENT', 'BILLING', 'Waived bill #' . $id . ' (nothing more to collect)', [
+        'entity' => ['bill', $id],
+        'changes' => [
+            ['Status', audit_words($payment['payment_status']), 'Waived'],
+            ['Paid', audit_money($payment['amount_paid']), audit_money($payment['amount_due'])],
+        ],
+    ]);
 } catch (PDOException $e) {
     // Ignore and redirect back
 }

@@ -46,7 +46,7 @@ if ($classSessionId <= 0 || $date === '' || strtotime($date) === false || $stude
 }
 
 $sStmt = $pdo->prepare("
-    SELECT c.branch_id
+    SELECT c.branch_id, c.id AS class_id, c.class_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     WHERE cs.id = :sid
@@ -110,11 +110,18 @@ if (!$removed && !$cleared) {
     cancel_booking_fail(409, 'That student was not booked or marked for this date.');
 }
 
+$nameStmt = $pdo->prepare("SELECT CONCAT(u.full_name, ' (', s.student_code, ')') FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = :id");
+$nameStmt->execute(['id' => $studentId]);
+$studentName = $nameStmt->fetchColumn() ?: ('Student #' . $studentId);
+$changes = [[$studentName . ', ' . date('j M', strtotime($date)), 'Booked', 'Removed from this date']];
+if ($mark) {
+    $changes[] = ['Attendance mark', audit_words($mark['status']), 'Deleted (credit returned if one was used)'];
+}
 audit_log(
     'CANCEL_STUDENT_BOOKING',
     'ATTENDANCE',
-    'Removed student ' . $studentId . ' from class session ' . $classSessionId . ' on ' . $date
-        . ($mark ? ' (deleted ' . $mark['status'] . ' mark, credit returned if one was used)' : '')
+    'Removed ' . $studentName . ' from ' . $session['class_name'] . ', ' . date('D j M Y', strtotime($date)),
+    ['entity' => ['class', (int)$session['class_id']], 'branch' => (int)$session['branch_id'], 'changes' => $changes]
 );
 
 echo json_encode(['ok' => true, 'cleared_mark' => $mark ? $mark['status'] : null]);

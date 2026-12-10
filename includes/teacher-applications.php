@@ -316,10 +316,10 @@ function teacher_application_approve(PDO $pdo, array $app, array $opts): array
     try {
         $pdo->prepare("
             INSERT INTO users (
-                username, email, password_hash, full_name, role, status,
+                username, email, password_hash, full_name, " . (users_role_column_exists($pdo) ? "role, " : "") . "status,
                 gender, mobile_number, city, state, country
             ) VALUES (
-                :username, :email, :password_hash, :full_name, 'TEACHER', 'ACTIVE',
+                :username, :email, :password_hash, :full_name, " . (users_role_column_exists($pdo) ? "'TEACHER', " : "") . "'ACTIVE',
                 :gender, :mobile_number, :city, :state, 'Malaysia'
             )
         ")->execute([
@@ -333,6 +333,7 @@ function teacher_application_approve(PDO $pdo, array $app, array $opts): array
             'state'         => $app['state'] ?: null,
         ]);
         $userId = (int)$pdo->lastInsertId();
+        access_set_home_role($pdo, $userId, ROLE_TEACHER);
 
         $employeeCode = generate_sequential_code($pdo, 'teachers', 'employee_code', 'T');
         $pdo->prepare("

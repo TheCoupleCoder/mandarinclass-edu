@@ -1,7 +1,7 @@
 <?php
 /**
  * Streams one feedback screenshot. uploads/feedback/ is denied to the web, so
- * this is the only way in: the sender of the feedback, or an admin, only.
+ * this is the only way in: the sender of the feedback only.
  *   feedback-file.php?id=<feedback id>&n=<0-based screenshot index>
  */
 require_once __DIR__ . '/../../includes/auth.php';
@@ -19,8 +19,11 @@ $q = $pdo->prepare("SELECT user_id, screenshots FROM portal_feedback WHERE id = 
 $q->execute(['id' => $id]);
 $row = $q->fetch();
 
+// Only the person who sent the feedback. No staff page shows other people's
+// screenshots, and ids are sequential, so an admin allowance would let a
+// branch manager walk through everyone's attachments.
 $isOwner = $row && (int)$row['user_id'] === (int)($_SESSION['user_id'] ?? 0);
-if (!$row || !($isOwner || is_admin_role())) {
+if (!$isOwner) {
     http_response_code(404);
     exit('Not found.');
 }

@@ -4,6 +4,7 @@ require_once __DIR__ . '/../config/app.php';
 require_once __DIR__ . '/../config/constants.php';
 require_once __DIR__ . '/../config/database.php';
 require_once __DIR__ . '/functions.php';
+require_once __DIR__ . '/access.php';
 
 if (session_status() === PHP_SESSION_NONE) {
     // Detect HTTPS (directly or behind a TLS-terminating proxy) so the Secure
@@ -25,6 +26,23 @@ if (session_status() === PHP_SESSION_NONE) {
 
     session_start();
 }
+
+// Permission redesign, phase 1: after each signed-in request, compare the old
+// checks' verdict with the new model's and log disagreements. Changes nothing.
+// Phase 4: work out which portal / role the session is acting in (people with
+// extra roles). A no-op for everyone else.
+access_resolve_session();
+
+register_shutdown_function(
+    'access_shadow_shutdown',
+    isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null,
+    $_SESSION['role'] ?? null,
+    isset($_SESSION['user_id']) ? access_home_role() : null
+);
+
+// Phase 3: pages whose areas were switched to the new rules are checked here.
+// Does nothing while no area is switched (app_settings.access_live_areas).
+access_enforce_live_page();
 
 function is_logged_in(): bool
 {
@@ -55,7 +73,6 @@ function login_user(string $usernameOrEmail, string $password): array
             email,
             password_hash,
             full_name,
-            role,
             status,
             last_login,
             failed_login_attempts,
@@ -132,6 +149,17 @@ function login_user(string $usernameOrEmail, string $password): array
         return [
             'success' => false,
             'message' => 'Invalid username/email or password.'
+        ];
+    }
+
+    // The main role lives in user_roles (permission redesign, phase 5).
+    $user['role'] = access_user_home_role($pdo, (int)$user['id']);
+    if ($user['role'] === '') {
+        audit_log('LOGIN_FAILED', 'AUTH', 'Login failed. Account has no role: ' . $usernameOrEmail);
+
+        return [
+            'success' => false,
+            'message' => 'Your account is not set up yet. Please contact administrator.'
         ];
     }
 

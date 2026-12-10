@@ -59,7 +59,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'dep'       => $requiresDeposit,
             ]);
             audit_log('CREATE_PACKAGE', 'PACKAGES',
-                'Created package "' . $label . '" (' . $classCount . ' credits, RM' . number_format($monthly, 2) . ')');
+                'Created package "' . $label . '" (' . $classCount . ' credits, RM' . number_format($monthly, 2) . ')',
+                ['entity' => ['package', (int)$pdo->lastInsertId(), $label], 'changes' => [
+                    ['Credits', '—', (string)$classCount],
+                    ['Price per class', '—', audit_money($pricePerClass)],
+                    ['Price', '—', audit_money($monthly)],
+                    ['Needs deposit', '—', audit_yesno($requiresDeposit)],
+                ]]);
             flash_set('success', 'Package saved successfully.');
             redirect('modules/admin/packages/index.php');
         } catch (PDOException $e) {

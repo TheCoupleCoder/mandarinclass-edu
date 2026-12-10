@@ -157,7 +157,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         <th>Reference</th>
                         <th>Remarks</th>
                         <th>Receipt</th>
-                        <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                        <?php if (access_gate('@billing.delete', current_user_role() === ROLE_SUPER_ADMIN)): ?>
                         <th>Action</th>
                         <?php endif; ?>
                     </tr>
@@ -166,7 +166,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <tbody>
                     <?php if (empty($transactions)): ?>
                         <tr>
-                            <td data-label="" colspan="<?php echo current_user_role() === ROLE_SUPER_ADMIN ? 6 : 5; ?>">No transactions found.</td>
+                            <td data-label="" colspan="<?php echo access_gate('@billing.delete', current_user_role() === ROLE_SUPER_ADMIN) ? 6 : 5; ?>">No transactions found.</td>
                         </tr>
                     <?php endif; ?>
 
@@ -189,7 +189,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                     <span class="muted-text">refund</span>
                                 <?php endif; ?>
                             </td>
-                            <?php if (current_user_role() === ROLE_SUPER_ADMIN): ?>
+                            <?php if (access_gate('@billing.delete', current_user_role() === ROLE_SUPER_ADMIN)): ?>
                             <td data-label="">
                                 <form method="post" action="delete-transaction.php" onsubmit="return confirm('Delete this transaction (RM<?php echo number_format((float)$transaction["amount"], 2); ?>)? The billing balance will be updated.');">
                                     <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
@@ -207,4 +207,5 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         </div>
     </div>
 
+<?php if (audit_can_read()): ?><div class="page-content"><?php audit_history_panel($pdo, 'bill', $id); ?></div><?php endif; ?>
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

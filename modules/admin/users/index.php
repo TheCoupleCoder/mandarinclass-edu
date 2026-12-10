@@ -16,11 +16,12 @@ $pdo = $db->connect();
 
 $search = trim($_GET['search'] ?? '');
 
-$sql    = "SELECT * FROM users WHERE 1 = 1";
+$homeRoleSql = access_home_role_sql('users.id');
+$sql    = "SELECT users.*, {$homeRoleSql} AS home_role FROM users WHERE 1 = 1";
 $params = [];
 
 if (current_user_role() !== ROLE_SUPER_ADMIN) {
-    $sql .= " AND role != 'SUPER_ADMIN'";
+    $sql .= " AND NOT ({$homeRoleSql} <=> 'SUPER_ADMIN')";
 }
 
 // A branch admin manages only the two branch-level roles, and only at their
@@ -36,7 +37,7 @@ if ($search !== '') {
 // Role filter: one pill per role, each with how many accounts match the
 // search (and the viewer's scope) — so "Teacher (13)" is clickable at a glance.
 $roleCounts = [];
-$rcStmt = $pdo->prepare("SELECT role, COUNT(*) FROM (" . $sql . ") AS u GROUP BY role");
+$rcStmt = $pdo->prepare("SELECT home_role, COUNT(*) FROM (" . $sql . ") AS u GROUP BY home_role");
 $rcStmt->execute($params);
 foreach ($rcStmt->fetchAll(PDO::FETCH_NUM) as [$r, $n]) {
     $roleCounts[$r] = (int)$n;
@@ -49,7 +50,7 @@ if (!in_array($roleFilter, $roleOrder, true)) {
     $roleFilter = '';
 }
 if ($roleFilter !== '') {
-    $sql .= " AND role = :role_filter";
+    $sql .= " AND {$homeRoleSql} = :role_filter";
     $params['role_filter'] = $roleFilter;
 }
 
@@ -57,7 +58,7 @@ $page    = max(1, (int)($_GET['page'] ?? 1));
 $perPage = 25;
 $pag = paginate($pdo, $sql, $params, $page, $perPage, 'ORDER BY id DESC');
 
-$users      = $pag['rows'];
+$users      = array_map(function ($u) { $u['role'] = (string)$u['home_role']; return $u; }, $pag['rows']);
 $page       = $pag['page'];
 $totalPages = $pag['totalPages'];
 $total      = $pag['total'];

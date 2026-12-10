@@ -63,6 +63,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($studentId <= 0 || (!$isCustom && !$isFeesOnly && $packageId <= 0)) {
         $error = 'Please choose a student and a package.';
+    } elseif (!in_array($paymentMethod, ['CASH', 'BANK_TRANSFER', 'ONLINE_TRANSFER', 'CARD', 'E_WALLET', 'OTHER'], true)) {
+        $error = 'Please choose how they paid.';
     } elseif ($isFeesOnly && !$extraFees && !$chargeDeposit) {
         $error = 'For "Fees only", tick at least one one-time fee or the deposit.';
     } elseif ($isCustom && ($customCredits < 1 || $customCredits > 200)) {
@@ -348,11 +350,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     send_payment_receipt($pdo, $rid);
                 }
 
+                $saleLines = [];
+                if (!$isFeesOnly) {
+                    $saleLines[] = ['Package', '—', $pkg['label'] . ' · ' . audit_money($amount) . ' · ' . (int)$pkg['class_count'] . ' credits'];
+                }
+                if ($depositCharged) {
+                    $saleLines[] = ['Deposit', '—', audit_money($depositAmount)];
+                }
+                if ($feesText !== '') {
+                    $saleLines[] = ['One-time fees', '—', $feesText];
+                }
+                $saleLines[] = ['Paid by', '—', audit_words($paymentMethod)];
                 audit_log('SELL_PACKAGE', 'BILLING',
-                    ($isFeesOnly ? 'Recorded fees-only payment' : 'Recorded package sale "' . $pkg['label'] . '" (RM' . number_format($amount, 2)
-                    . ', ' . (int)$pkg['class_count'] . ' credits)') . ' to student ID ' . $studentId . ' for ' . $period
-                    . ($depositCharged ? ' + deposit RM' . number_format($depositAmount, 2) : '')
-                    . ($feesText !== '' ? ' + fees: ' . $feesText : ''));
+                    ($isFeesOnly ? 'Took a fees-only payment' : 'Sold "' . $pkg['label'] . '"') . ' for ' . $period
+                    . ' (receipt #' . implode(', #', $receiptTxnIds) . ')',
+                    ['entity' => ['student', $studentId], 'changes' => $saleLines]);
 
                 // Best-effort notification. send_email() never throws and
                 // no-ops when mail isn't configured.

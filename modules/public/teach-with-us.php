@@ -169,8 +169,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $applicationId = (int)$pdo->lastInsertId();
             $reference     = teacher_application_assign_reference_code($pdo, $applicationId);
 
+            $auditBranches = [];
+            foreach ($branches as $b) {
+                if (in_array((int)$b['id'], $branchIds, true)) {
+                    $auditBranches[] = (string)$b['branch_name'];
+                }
+            }
             audit_log('TEACHER_APPLICATION', 'TEACHERS',
-                'Public teacher application ' . $reference . ' received from ' . $fullName . ' (' . $email . ')');
+                'Teacher application ' . $reference . ' received from a visitor, ' . $fullName . ' (' . $email . ')'
+                . ' — teaching: ' . (teacher_application_format_options()[$format] ?? (string)$format)
+                . ($auditBranches ? ', branches: ' . implode(', ', $auditBranches) : ''),
+                ['entity' => ['teacher', 0, 'Applicant ' . $fullName . ' (' . $reference . ')'],
+                 'branch' => count($branchIds) === 1 ? (int)$branchIds[0] : null]);
 
             send_teacher_application_received_email([
                 'id'             => $applicationId,

@@ -122,7 +122,7 @@ if (is_admin_role($currentRole)) {
             ?: nav_active('/modules/admin/packages/levels.php') ?: nav_active('/modules/admin/packages/fees.php')
             ?: nav_active('/modules/admin/packages/create.php') ?: nav_active('/modules/admin/packages/edit.php')
             ?: nav_active('/modules/admin/users/') ?: nav_active('/modules/admin/audit/') ?: nav_active('/modules/admin/security/')
-            ?: nav_active('/modules/admin/backup/') ?: nav_active('/modules/admin/features/') ?: nav_active('/modules/admin/email-test.php')
+            ?: nav_active('/modules/admin/backup/') ?: nav_active('/modules/admin/staging/') ?: nav_active('/modules/admin/features/') ?: nav_active('/modules/admin/email-test.php')
             ?: nav_active('/modules/admin/time-travel.php');
         $main[] = '<li><a href="' . BASE_URL . '/modules/admin/settings/index.php" class="' . $setActive . '">Settings</a></li>';
     }
@@ -154,6 +154,27 @@ if (is_admin_role($currentRole)) {
     if (can('view', 'module_online_classes')) $learn[] = nav_li('Online Classes', '/modules/student/online-classes/index.php', '/modules/student/online-classes/');
     if (can('view', 'module_billing'))        $learn[] = nav_li('Payment History', '/modules/student/payments/index.php', '/modules/student/payments/');
     $groups[] = ['label' => 'My Learning', 'items' => $learn];
+}
+
+// Portal switcher (permission redesign, phase 4): only for people who hold
+// roles in more than one portal, e.g. a teacher who also works the front desk.
+$switchPortals = function_exists('access_switchable_portals') ? access_switchable_portals() : [];
+if (count($switchPortals) > 1) {
+    $portalNames = ['office' => 'Office', 'teacher' => 'Teaching', 'student' => 'Learning'];
+    $here = $_SESSION['access_portal'] ?? '';
+    $items = [];
+    foreach ($switchPortals as $sp) {
+        if ($sp === $here) {
+            $items[] = '<li><a href="#" class="active" aria-current="true" onclick="return false;">' . e($portalNames[$sp]) . ' (now)</a></li>';
+            continue;
+        }
+        $items[] = '<li><form method="post" action="' . BASE_URL . '/modules/account/switch-portal.php" style="margin:0;">'
+            . '<input type="hidden" name="csrf_token" value="' . e(csrf_token()) . '">'
+            . '<button type="submit" name="portal" value="' . e($sp) . '" class="sidebar-switch-btn" '
+            . 'style="all:unset;box-sizing:border-box;cursor:pointer;display:flex;width:100%;padding:12px 14px;color:#d8cabb;font-size:14px;font-weight:500;border-radius:var(--radius-sm);">Switch to ' . e($portalNames[$sp]) . '</button>'
+            . '</form></li>';
+    }
+    $groups[] = ['label' => 'Portal', 'items' => $items];
 }
 
 // Account group — always last. Staff get it flat (My profile covers editing
@@ -193,7 +214,7 @@ if ($currentRole === ROLE_STUDENT) {
     <div class="sidebar-logo">
         <h2>EDU Mandarin (KL) 吉隆坡卓越汉语</h2>
         <p>
-            <?php echo e(role_label((string)$currentRole)); ?>
+            <?php echo e((function_exists('access_acting_role_name') ? access_acting_role_name() : null) ?? role_label((string)$currentRole)); ?>
             <?php if ($isBranchAdmin): ?>
                 <?php $scopeName = current_branch_name(); ?>
                 <br><span class="sidebar-branch-scope"><?php echo e($scopeName ?? 'No branch assigned'); ?></span>

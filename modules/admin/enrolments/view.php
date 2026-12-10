@@ -69,9 +69,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $action = $_POST['action'] ?? '';
 
+    // New permission rules (once Registrations is switched over): approving
+    // needs the "Approve registrations" tick.
+    if (($action === 'approve' || $action === 'reject') && !access_tick('registrations.approve')) {
+        render_error_page('You can see registrations but not approve or reject them.', 403);
+    }
+
     // Approving stamps a branch onto the new student — never another branch's.
     if ($action === 'approve' && !can_access_branch((int)($_POST['branch_id'] ?? 0))) {
         render_error_page('You may only approve registrations into your own branch.', 403);
+    }
+    // ...and the class, if one is picked, must be one the picker offers
+    // (active, and at a branch this person looks after).
+    $approveClassId = (int)($_POST['class_id'] ?? 0);
+    if ($action === 'approve' && $approveClassId > 0
+        && !in_array($approveClassId, array_map('intval', array_column(enrolment_selectable_classes($pdo), 'id')), true)) {
+        render_error_page('You may only put the new student into a class at your own branch.', 403);
     }
 
     try {
@@ -93,9 +106,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ensure_student_levels_schema($pdo);
                 assign_student_level($pdo, (int)$account['student_id'], $approveLevelId, (int)($_SESSION['user_id'] ?? 0), 'Set when the registration was approved');
             }
+            // Names for the log: branch, class and level picked on approval.
+            $auditNames = $pdo->prepare("
+                SELECT (SELECT branch_name FROM branches WHERE id = :b) AS branch_name,
+                       (SELECT CONCAT(class_name, ' (', class_code, ')') FROM classes WHERE id = :c) AS class_label,
+                       (SELECT CONCAT(p.name, ' ', l.name) FROM levels l JOIN programmes p ON p.id = l.programme_id WHERE l.id = :l) AS level_label
+            ");
+            $auditNames->execute(['b' => (int)($_POST['branch_id'] ?? 0), 'c' => (int)$account['class_id'], 'l' => $approveLevelId]);
+            $auditNames = $auditNames->fetch() ?: [];
+            $auditStudent = $sub['full_name'] . ' (' . $account['student_code'] . ')';
+            $auditWhere = ' at ' . ($auditNames['branch_name'] ?? 'branch #' . (int)($_POST['branch_id'] ?? 0))
+                . (!empty($auditNames['class_label']) ? ', in ' . $auditNames['class_label'] : ', no class yet')
+                . (!empty($auditNames['level_label']) ? ', level ' . $auditNames['level_label'] : '');
             audit_log('APPROVE_ENROLMENT', 'ENROLMENT',
-                'Approved registration ' . $sub['reference_code'] . ' — created student '
-                . $account['student_code'] . ' (user #' . $account['user_id'] . ')');
+                'Approved registration ' . $sub['reference_code'] . ' from ' . $sub['full_name']
+                . ' — created student ' . $auditStudent . $auditWhere,
+                ['entity' => ['registration', $submissionId, '#' . $submissionId . ' · ' . $sub['full_name']],
+                 'branch' => (int)($_POST['branch_id'] ?? 0),
+                 'changes' => [['Status', audit_words($sub['status']), 'Completed']]]);
+            // Same event on the new student's own history.
+            audit_log('CREATE_USER', 'STUDENTS',
+                'Added new student ' . $auditStudent . ' from online registration ' . $sub['reference_code'] . $auditWhere,
+                ['entity' => ['student', (int)$account['student_id'], $auditStudent], 'branch' => (int)($_POST['branch_id'] ?? 0)]);
 
             // Sent after the commit, never inside it: a mail timeout must not
             // roll back an account that was created correctly.
@@ -131,7 +163,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
 
             audit_log('REJECT_ENROLMENT', 'ENROLMENT',
-                'Rejected registration ' . $sub['reference_code']);
+                'Sent registration ' . $sub['reference_code'] . ' from ' . $sub['full_name']
+                . ' back for new payment proof. Reason: ' . mb_substr(trim($reason), 0, 300),
+                ['entity' => ['registration', $submissionId, '#' . $submissionId . ' · ' . $sub['full_name']],
+                 'branch' => !empty($sub['branch_id']) ? (int)$sub['branch_id'] : null,
+                 'changes' => [['Status', audit_words($sub['status']), 'Rejected']]]);
 
             // Re-read so the email quotes the stored reason, not the raw POST.
             $fresh = $pdo->prepare("SELECT * FROM enrolment_submissions WHERE id = :id LIMIT 1");

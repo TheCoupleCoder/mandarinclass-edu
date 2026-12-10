@@ -14,7 +14,7 @@ $pageTitle = 'Security';
 
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (current_user_role() !== ROLE_SUPER_ADMIN && current_user_role() !== ROLE_ADMIN) {
+if (!access_gate('@system.security', in_array(current_user_role(), [ROLE_SUPER_ADMIN, ROLE_ADMIN], true))) {
     redirect('index.php');
 }
 

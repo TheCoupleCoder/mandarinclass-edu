@@ -16,13 +16,14 @@ $pdo = $db->connect();
 
 $id = (int)($_GET['id'] ?? 0);
 
-$stmt = $pdo->prepare("SELECT * FROM users WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT users.*, " . access_home_role_sql('users.id') . " AS home_role FROM users WHERE id = :id LIMIT 1");
 $stmt->execute(['id' => $id]);
 $user = $stmt->fetch();
 
 if (!$user) {
     redirect('modules/admin/users/index.php');
 }
+$user['role'] = (string)$user['home_role']; // main role (user_roles), phase 5
 
 // Branch admin: only the teachers and students of their own branch.
 require_user_branch_access($pdo, $user);
@@ -52,7 +53,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             'id' => $id
         ]);
 
-        audit_log('RESET_PASSWORD', 'USERS', 'Reset password for user ID ' . $id . ' (' . $user['full_name'] . ')');
+        audit_log('RESET_PASSWORD', 'USERS', 'Set a new password for ' . $user['full_name'], [
+            'entity' => ['user', $id, $user['full_name']],
+        ]);
 
         $success = 'Password reset successfully.';
     }

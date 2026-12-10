@@ -44,7 +44,7 @@ $moreGroups = [
     ],
     'Branch & account' => [
         can('view', 'module_branches') ? ['Branch details', $branchName . ' — address and teacher check-in location.', $a . 'branches/index.php', null] : null,
-        can('view', 'module_audit') ? ['Activity log', 'Who did what and when.', $a . 'audit/index.php', null] : null,
+        audit_can_read() ? ['Activity log', 'Who did what and when (owner only).', $a . 'audit/index.php', null] : null,
         ['Feedback', 'Tell head office what is not working or what you need.', BASE_URL . '/modules/account/feedback.php', null],
         ['My profile & password', 'Your name, photo and password.', BASE_URL . '/modules/account/profile.php', null],
     ],

@@ -38,7 +38,7 @@ $teacherId = $teacher['id'];
 
 // A teacher may only delete their own online class (in-person classes are the office's).
 $classStmt = $pdo->prepare("
-    SELECT id, class_name, class_code
+    SELECT id, class_name, class_code, branch_id
     FROM classes
     WHERE id = :id AND teacher_id = :teacher_id AND is_online = 1
     LIMIT 1
@@ -74,12 +74,29 @@ if ($hasAttendance->fetch()) {
     redirect('modules/teacher/classes/index.php');
 }
 
+// Teachers' recorded hours hang off the class's weekly sessions; deleting
+// the class would make them vanish from the hours report and pay.
+require_once __DIR__ . '/../../../includes/teaching.php';
+ensure_teacher_clock_table($pdo);
+$hasHours = $pdo->prepare("SELECT 1 FROM teacher_session_clock tc JOIN class_sessions cs ON cs.id = tc.class_session_id WHERE cs.class_id = :id LIMIT 1");
+$hasHours->execute(['id' => $id]);
+
+if ($hasHours->fetch()) {
+    flash_set('error', 'Cannot delete "' . $class['class_name'] . '" — teachers have recorded hours for this class. Close it instead.');
+    redirect('modules/teacher/classes/index.php');
+}
+
 ensure_enrollment_history_table($pdo);
 ensure_class_session_cancellations_table($pdo);
 ensure_class_session_replacements_table($pdo);
+ensure_class_session_teacher_assignments_table($pdo);
+ensure_class_session_bookings_table($pdo);
 
 try {
     $pdo->beginTransaction();
+    // Teacher sign-ups and student seat bookings for its dates go with it.
+    $pdo->prepare("DELETE FROM class_session_teacher_assignments WHERE class_session_id IN (SELECT id FROM class_sessions WHERE class_id = :id)")->execute(['id' => $id]);
+    $pdo->prepare("DELETE FROM class_session_bookings WHERE class_session_id IN (SELECT id FROM class_sessions WHERE class_id = :id)")->execute(['id' => $id]);
     $pdo->prepare("DELETE FROM class_sessions                WHERE class_id = :id")->execute(['id' => $id]);
     $pdo->prepare("DELETE FROM student_enrollment_history    WHERE class_id = :id")->execute(['id' => $id]);
     $pdo->prepare("DELETE FROM class_session_cancellations   WHERE class_id = :id")->execute(['id' => $id]);
@@ -92,7 +109,10 @@ try {
     redirect('modules/teacher/classes/index.php');
 }
 
-audit_log('DELETE_CLASS', 'CLASSES', 'Teacher deleted class ID ' . $id . ' (' . $class['class_code'] . ' ' . $class['class_name'] . ')');
+audit_log('DELETE_CLASS', 'CLASSES', 'Deleted the online class ' . $class['class_name'] . ' (' . $class['class_code'] . ')', [
+    'entity' => ['class', $id, $class['class_name'] . ' (' . $class['class_code'] . ')'],
+    'branch' => (int)$class['branch_id'],
+]);
 
 flash_set('success', 'Class deleted successfully.');
 redirect('modules/teacher/classes/index.php');

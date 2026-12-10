@@ -26,6 +26,7 @@ $waUrl          = 'https://wa.me/60166228057';
     <link rel="stylesheet" href="<?php echo BASE_URL; ?>/assets/css/style.css?v=<?php echo $cssVersion; ?>">
 </head>
 <body class="public-body">
+<?php echo function_exists('staging_banner_html') ? staging_banner_html() : ''; ?>
 
 <header class="pub-nav">
     <a class="pub-brand pub-secret-login-trigger" href="<?php echo $teachersUrl; ?>" onclick="return false;">EDU Mandarin (KL) 吉隆坡卓越汉语</a>

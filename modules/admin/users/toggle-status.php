@@ -31,7 +31,7 @@ if ((int)($_SESSION['user_id'] ?? 0) === $id) {
 $db = new Database();
 $pdo = $db->connect();
 
-$stmt = $pdo->prepare("SELECT id, status, role FROM users WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT id, status, full_name, " . access_home_role_sql('users.id') . " AS role FROM users WHERE id = :id LIMIT 1");
 $stmt->execute(['id' => $id]);
 $user = $stmt->fetch();
 
@@ -55,6 +55,9 @@ $updateStmt->execute([
     'id' => $id
 ]);
 
-audit_log('TOGGLE_USER_STATUS', 'USERS', 'User ID ' . $id . ' status changed to ' . $newStatus);
+audit_log('TOGGLE_USER_STATUS', 'USERS', ($newStatus === 'ACTIVE' ? 'Turned on' : 'Turned off') . ' the account of ' . $user['full_name'], [
+    'entity' => ['user', $id, $user['full_name']],
+    'changes' => [['Account', audit_words($user['status']), audit_words($newStatus)]],
+]);
 
 redirect('modules/admin/users/index.php');

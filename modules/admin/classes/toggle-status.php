@@ -27,7 +27,7 @@ if ($id <= 0) {
 $db = new Database();
 $pdo = $db->connect();
 
-$stmt = $pdo->prepare("SELECT status, branch_id FROM classes WHERE id = :id LIMIT 1");
+$stmt = $pdo->prepare("SELECT c.status, c.branch_id, c.class_name, c.class_code, b.branch_name FROM classes c LEFT JOIN branches b ON b.id = c.branch_id WHERE c.id = :id LIMIT 1");
 $stmt->execute(['id' => $id]);
 $class = $stmt->fetch();
 
@@ -50,7 +50,11 @@ $updateStmt->execute([
     'id' => $id
 ]);
 
-audit_log('TOGGLE_CLASS_STATUS', 'CLASSES', 'Class ID ' . $id . ' status changed to ' . $newStatus);
+audit_log('TOGGLE_CLASS_STATUS', 'CLASSES',
+    ($newStatus === 'ACTIVE' ? 'Re-activated' : 'Deactivated') . ' class ' . $class['class_name'] . ' (' . $class['class_code'] . ')'
+    . (!empty($class['branch_name']) ? ' at ' . $class['branch_name'] : ''),
+    ['entity' => ['class', $id, $class['class_name'] . ' (' . $class['class_code'] . ')'], 'branch' => (int)$class['branch_id'],
+     'changes' => [['Status', audit_words($class['status']), audit_words($newStatus)]]]);
 flash_set('success', $newStatus === 'ACTIVE' ? 'Class is active again.' : 'Class deactivated. Students keep their history.');
 
 // Back to the Classes page the action came from (keeps the selected class and

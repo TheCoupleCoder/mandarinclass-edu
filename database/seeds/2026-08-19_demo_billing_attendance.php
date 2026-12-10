@@ -207,9 +207,13 @@ foreach (array_keys($sessionsByClass) as $classId) {
     $teacherForClass[$classId] = $pool ? $pool[array_rand($pool)] : null;
 }
 
-$adminId = (int)($pdo->query("
+// Main roles live in user_roles since the permission redesign (phase 5).
+$adminId = (int)($pdo->query((bool)$pdo->query("SHOW COLUMNS FROM users LIKE 'role'")->fetch() ? "
     SELECT id FROM users WHERE role IN ('SUPER_ADMIN','ADMIN')
     ORDER BY FIELD(role,'ADMIN','SUPER_ADMIN') LIMIT 1
+" : "
+    SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id AND ur.is_home = 1 JOIN roles r ON r.id = ur.role_id
+    WHERE r.legacy_role IN ('SUPER_ADMIN','ADMIN') ORDER BY FIELD(r.legacy_role,'ADMIN','SUPER_ADMIN') LIMIT 1
 ")->fetchColumn() ?: 0) ?: null;
 
 // Each student's classes and current level.

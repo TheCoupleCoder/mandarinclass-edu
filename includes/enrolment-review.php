@@ -275,6 +275,16 @@ function enrolment_approve(PDO $pdo, array $sub, array $opts): array
     if ($branchId <= 0) {
         throw new RuntimeException('Please choose which branch this student belongs to.');
     }
+    // The class, if any, must be active and at that branch (or online), the
+    // same rule as adding a student by hand.
+    if ($classId > 0) {
+        $cl = $pdo->prepare("SELECT branch_id, COALESCE(is_online, 0) AS is_online, status FROM classes WHERE id = :id LIMIT 1");
+        $cl->execute(['id' => $classId]);
+        $c = $cl->fetch();
+        if (!$c || $c['status'] !== 'ACTIVE' || ((int)$c['branch_id'] !== $branchId && (int)$c['is_online'] !== 1)) {
+            throw new RuntimeException('That class is not at the chosen branch.');
+        }
+    }
     if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
         throw new RuntimeException('That email address is not valid, and it is where the login details are sent.');
     }
@@ -306,11 +316,11 @@ function enrolment_approve(PDO $pdo, array $sub, array $opts): array
     try {
         $pdo->prepare("
             INSERT INTO users (
-                username, email, password_hash, full_name, role, status,
+                username, email, password_hash, full_name, " . (users_role_column_exists($pdo) ? "role, " : "") . "status,
                 gender, date_of_birth, id_number, mobile_number,
                 address1, address2, city, state, postcode, country
             ) VALUES (
-                :username, :email, :password_hash, :full_name, 'STUDENT', 'ACTIVE',
+                :username, :email, :password_hash, :full_name, " . (users_role_column_exists($pdo) ? "'STUDENT', " : "") . "'ACTIVE',
                 :gender, :date_of_birth, :id_number, :mobile_number,
                 :address1, :address2, :city, :state, :postcode, 'Malaysia'
             )
@@ -330,6 +340,7 @@ function enrolment_approve(PDO $pdo, array $sub, array $opts): array
             'postcode'      => $sub['postcode'] ?: null,
         ]);
         $userId = (int)$pdo->lastInsertId();
+        access_set_home_role($pdo, $userId, ROLE_STUDENT);
 
         // Student code starts with the branch short form, matching
         // users/create.php: Kajang -> KJG001. Same helper, so the entry points

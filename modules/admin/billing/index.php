@@ -34,6 +34,7 @@ ensure_deposits_schema($pdo);
 
 $today = date('Y-m-d');
 $isSuperAdmin = current_user_role() === ROLE_SUPER_ADMIN;
+$canDeleteBills = access_gate('@billing.delete', $isSuperAdmin);
 $rm = static fn(float $v): string => 'RM ' . number_format($v, 2);
 $methodLabel = static fn(?string $m): string => ucwords(strtolower(str_replace('_', ' ', (string)$m)));
 
@@ -429,7 +430,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                                 <a class="rd-link" href="view.php?id=<?php echo (int)$b['id']; ?>">View</a>
                                 <?php if (can('edit', 'module_billing')): ?><a class="rd-link" href="edit.php?id=<?php echo (int)$b['id']; ?>">Edit</a><?php endif; ?>
                                 <?php if (!$settled && can('create', 'module_billing')): ?><a class="rd-link" href="record-payment.php?id=<?php echo (int)$b['id']; ?>" style="color:var(--rd-ok-fg);">Record</a><?php endif; ?>
-                                <?php if ($isSuperAdmin): ?>
+                                <?php if ($canDeleteBills): ?>
                                     <form method="post" action="delete.php" style="display:inline;" onsubmit="return confirm('Permanently delete this bill? This also removes its payments, proof uploads and any credits it granted. This cannot be undone.');">
                                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>"><input type="hidden" name="id" value="<?php echo (int)$b['id']; ?>">
                                         <button type="submit" class="rd-link rd-link-red">Delete</button>

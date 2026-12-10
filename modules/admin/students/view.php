@@ -469,4 +469,5 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     }
 })();
 </script>
+<?php if (audit_can_read()): ?><div class="page-content"><?php audit_history_panel($pdo, 'student', $studentId); ?></div><?php endif; ?>
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

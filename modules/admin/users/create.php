@@ -86,6 +86,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Please choose the branch this Branch Admin manages.';
     } elseif (($isTeacher || $isStudent) && empty($branchIds)) {
         $error = 'Please assign at least one branch.';
+    } elseif (array_diff(array_map('intval', (array)$branchIds), array_map('intval', $pdo->query("SELECT id FROM branches WHERE status = 'ACTIVE'")->fetchAll(PDO::FETCH_COLUMN)))) {
+        $error = 'Please choose branches from the list.';
     } elseif (count(array_filter((array)$branchIds, fn($b) => !can_access_branch((int)$b))) > 0) {
         // The picker only offers their own branch — this catches a posted id.
         $error = 'You may only assign accounts to your own branch.';
@@ -119,18 +121,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $pdo->beginTransaction();
 
+            // users.role is written only while the old column exists (phase 5).
+            $roleCol = users_role_column_exists($pdo);
             $userStmt = $pdo->prepare("
                 INSERT INTO users (
-                    username, email, password_hash, full_name, role, status, branch_id,
+                    username, email, password_hash, full_name, " . ($roleCol ? "role, " : "") . "status, branch_id,
                     gender, date_of_birth, id_number, mobile_number,
                     address1, address2, address3, address4, city, state, postcode, country
                 ) VALUES (
-                    :username, :email, :password_hash, :full_name, :role, :status, :branch_id,
+                    :username, :email, :password_hash, :full_name, " . ($roleCol ? ":role, " : "") . ":status, :branch_id,
                     :gender, :date_of_birth, :id_number, :mobile_number,
                     :address1, :address2, :address3, :address4, :city, :state, :postcode, :country
                 )
             ");
-            $userStmt->execute([
+            $userStmt->execute(array_diff_key([
                 'username' => $username,
                 'email' => $email,
                 'password_hash' => password_hash($password, PASSWORD_DEFAULT),
@@ -151,9 +155,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'state' => $state,
                 'postcode' => $postcode,
                 'country' => $country,
-            ]);
+            ], $roleCol ? [] : ['role' => 1]));
 
             $userId = (int)$pdo->lastInsertId();
+            access_set_home_role($pdo, $userId, $role);
 
             if ($isTeacher) {
                 $employeeCode = generate_sequential_code($pdo, 'teachers', 'employee_code', 'T');
@@ -220,7 +225,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
-            audit_log('CREATE_USER', 'USERS', 'Created ' . $role . ' account: ' . $username);
+            audit_log('CREATE_USER', 'USERS', 'Made a ' . audit_words($role) . ' account for ' . $fullName . ' (' . $username . ')', [
+                'entity' => ['user', $userId, $fullName],
+                'changes' => array_values(array_filter([
+                    ['Role', '—', audit_words($role)],
+                    ['Username', '—', $username],
+                    ['Email', '—', $email],
+                    $branchIds ? ['Branches', '—', audit_branch_names($pdo, (array)$branchIds)] : null,
+                ])),
+            ]);
 
             redirect('modules/admin/users/index.php');
         } catch (RuntimeException $e) {

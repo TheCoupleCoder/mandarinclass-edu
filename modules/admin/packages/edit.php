@@ -73,7 +73,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'status'    => $status,
                 'id'        => $id,
             ]);
-            audit_log('UPDATE_PACKAGE', 'PACKAGES', 'Updated package ID ' . $id . ' ("' . $label . '")');
+            audit_log('UPDATE_PACKAGE', 'PACKAGES', 'Edited the package "' . $label . '"', [
+                'entity' => ['package', $id, $label],
+                'changes' => audit_changes($package, [
+                    'level_id' => $levelId, 'label' => $label, 'class_count' => $classCount,
+                    'price_per_class' => $pricePerClass, 'monthly_price' => $monthly,
+                    'requires_deposit' => $requiresDeposit, 'status' => $status,
+                ], [
+                    'label' => 'Name', 'level_id' => 'Level (id)', 'class_count' => 'Credits',
+                    'price_per_class' => ['Price per class', 'audit_money'], 'monthly_price' => ['Price', 'audit_money'],
+                    'requires_deposit' => ['Needs deposit', 'audit_yesno'], 'status' => ['Status', 'audit_words'],
+                ]),
+            ]);
             flash_set('success', 'Package saved successfully.');
             redirect('modules/admin/packages/index.php');
         } catch (PDOException $e) {

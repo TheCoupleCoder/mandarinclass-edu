@@ -170,7 +170,15 @@ $adultLevels = array_values(array_filter($levels, fn($l) => $l['audience'] === '
 $anyLevels   = $levels;
 
 // An admin to credit the level assignment to, matching what the UI would write.
-$createdBy = (int)($pdo->query("
+// Main roles live in user_roles since the permission redesign (phase 5);
+// older databases still have users.role.
+$hasRoleCol = (bool)$pdo->query("SHOW COLUMNS FROM users LIKE 'role'")->fetch();
+$hasHomeRoles = (bool)$pdo->query("SHOW TABLES LIKE 'user_roles'")->fetch()
+    && (bool)$pdo->query("SHOW COLUMNS FROM user_roles LIKE 'is_home'")->fetch();
+$createdBy = (int)($pdo->query($hasHomeRoles ? "
+    SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id AND ur.is_home = 1 JOIN roles r ON r.id = ur.role_id
+    WHERE r.legacy_role IN ('SUPER_ADMIN','ADMIN') ORDER BY FIELD(r.legacy_role,'ADMIN','SUPER_ADMIN') LIMIT 1
+" : "
     SELECT id FROM users WHERE role IN ('SUPER_ADMIN','ADMIN') ORDER BY FIELD(role,'ADMIN','SUPER_ADMIN') LIMIT 1
 ")->fetchColumn() ?: 0) ?: null;
 
@@ -402,10 +410,13 @@ if ($opts['dry-run'] || !$opts['confirm']) {
 
 $userStmt = $pdo->prepare("
     INSERT INTO users (username, email, password_hash, full_name, gender, date_of_birth,
-                       mobile_number, address1, city, state, postcode, country, role, status, created_at)
+                       mobile_number, address1, city, state, postcode, country, " . ($hasRoleCol ? "role, " : "") . "status, created_at)
     VALUES (:username, :email, :hash, :full_name, :gender, :dob,
-            :mobile, :address1, :city, :state, :postcode, 'Malaysia', 'STUDENT', :status, :created_at)
+            :mobile, :address1, :city, :state, :postcode, 'Malaysia', " . ($hasRoleCol ? "'STUDENT', " : "") . ":status, :created_at)
 ");
+$homeRoleStmt = $hasHomeRoles ? $pdo->prepare("
+    INSERT IGNORE INTO user_roles (user_id, role_id, is_home) SELECT :uid, id, 1 FROM roles WHERE role_key = 'student'
+") : null;
 $studentStmt = $pdo->prepare("
     INSERT INTO students (user_id, student_code, enrollment_date, status, remarks, created_at)
     VALUES (:user_id, :code, :enrolled, :status, :remarks, :created_at)
@@ -442,6 +453,9 @@ try {
             'created_at' => $r['enrolled'] . ' 09:00:00',
         ]);
         $userId = (int)$pdo->lastInsertId();
+        if ($homeRoleStmt) {
+            $homeRoleStmt->execute(['uid' => $userId]);
+        }
 
         $studentStmt->execute([
             'user_id'    => $userId,

@@ -18,6 +18,9 @@ $settingsPdo = (new Database())->connect();
 
 $isSuper = current_user_role() === ROLE_SUPER_ADMIN;
 $isBranchAdmin = current_user_role() === ROLE_BRANCH_ADMIN;
+// Permission redesign: once every area is on the new rules (the phase 5 lock)
+// these cards follow the role's ticks instead of the hard-coded role checks.
+$locked5 = access_phase5_active();
 $mailOk = function_exists('mail_is_configured') && mail_is_configured();
 $mailOn = function_exists('email_notifications_enabled') && email_notifications_enabled();
 $adminBase = BASE_URL . '/modules/admin/';
@@ -29,20 +32,24 @@ $settingGroups = [
         can('view', 'module_packages') ? ['One-time fees', 'Registration, materials, refundable deposit, HSK / HSKK exam fees.', $adminBase . 'packages/fees.php', null] : null,
         can('view', 'module_packages') ? ['Student credit balances', 'Every student\'s credits per level, and who owes classes.', $adminBase . 'packages/credits.php', null] : null,
         can('view', 'module_branches') ? ['Branches', 'Add, edit or close a branch. Branch location and whether teachers\' check-in location is checked.', $adminBase . 'branches/index.php', null] : null,
-        !$isBranchAdmin ? ['Teaching rules', 'How many teachers can co-teach one class date (now: ' . max_teachers_per_class($settingsPdo) . ').', $adminBase . 'settings/teaching.php', null] : null,
-        !$isBranchAdmin ? ['Online registration', 'Registration fee for the public sign-up form on the website (now: RM ' . number_format(enrolment_registration_fee($settingsPdo), 2) . ').', $adminBase . 'settings/registration.php', null] : null,
+        access_gate('setup:edit', !$isBranchAdmin) ? ['Teaching rules', 'How many teachers can co-teach one class date (now: ' . max_teachers_per_class($settingsPdo) . ').', $adminBase . 'settings/teaching.php', null] : null,
+        access_gate('prices:edit', !$isBranchAdmin) ? ['Online registration', 'Registration fee for the public sign-up form on the website (now: RM ' . number_format(enrolment_registration_fee($settingsPdo), 2) . ').', $adminBase . 'settings/registration.php', null] : null,
     ],
     'People & access' => [
         can('view', 'module_users') ? ['All user accounts', 'Every login — admins, branch admins, teachers and students. Add, edit, reset password, deactivate.', $adminBase . 'users/index.php', null] : null,
-        $isSuper ? ['Roles & permissions', 'What each role can see, add, change and delete.', $adminBase . 'features/index.php#permissions', null] : null,
+        access_roles_editor_allowed() ? ['Roles & permissions', 'What each role can open and do, and who has which role.', $adminBase . 'roles/index.php',
+            $locked5 ? null : (access_rollout_state() === 'off' ? ['Not switched on', 'rd-tag-warn'] : ['Partly switched on', 'rd-tag-warn'])] : null,
+        ($isSuper && !$locked5) ? ['Old permission table', 'The old view / create / edit / delete grid. Still used for areas not yet switched over.', $adminBase . 'features/index.php#permissions', null] : null,
     ],
     'System' => [
-        $isSuper ? ['Feature switches', 'Turn whole features on or off (online classes, enrol online, portals, emails…).', $adminBase . 'features/index.php', null] : null,
-        $isSuper ? ['Email', 'Check email is set up, send a test, see recent emails.', $adminBase . 'email-test.php', $mailOk ? ($mailOn ? ['Connected', 'rd-tag-ok'] : ['Connected · notifications off', 'rd-tag-warn']) : ['Not set up', 'rd-tag-bad']] : null,
-        $isSuper ? ['Backup', 'Download a copy of the whole database.', $adminBase . 'backup/index.php', null] : null,
-        !$isBranchAdmin ? ['Website security', 'File-integrity check for the website.', $adminBase . 'security/index.php', null] : null,
-        can('view', 'module_audit') ? ['Activity log', 'Who did what and when, including logins.', $adminBase . 'audit/index.php', null] : null,
-        ($isSuper && sim_date_enabled()) ? ['Time travel', 'Pretend today is another date, for testing. Test site only.', $adminBase . 'time-travel.php', ['Test only', 'rd-tag-warn']] : null,
+        access_gate('@system.switches', $isSuper) ? ['Feature switches', 'Turn whole features on or off (online classes, enrol online, portals, emails…).', $adminBase . 'features/index.php', null] : null,
+        access_gate('@system.email', $isSuper) ? ['Email', 'Check email is set up, send a test, see recent emails.', $adminBase . 'email-test.php', $mailOk ? ($mailOn ? ['Connected', 'rd-tag-ok'] : ['Connected · notifications off', 'rd-tag-warn']) : ['Not set up', 'rd-tag-bad']] : null,
+        access_gate('@system.backup', $isSuper) ? ['Backup', 'Download a copy of the whole database.', $adminBase . 'backup/index.php', null] : null,
+        access_gate('@system.backup', $isSuper) && app_is_staging() && empty($_SESSION['impersonator_id'])
+            ? ['Load production copy', 'Replace this staging site\'s data with a backup from the live portal.', $adminBase . 'staging/index.php', null] : null,
+        access_gate('@system.security', !$isBranchAdmin) ? ['Website security', 'File-integrity check for the website.', $adminBase . 'security/index.php', null] : null,
+        audit_can_read() ? ['Activity log', 'Who did what, to which record, and what changed (owner only).', $adminBase . 'audit/index.php', null] : null,
+        (access_gate('@system.time_travel', $isSuper) && sim_date_enabled()) ? ['Time travel', 'Pretend today is another date, for testing. Test site only.', $adminBase . 'time-travel.php', ['Test only', 'rd-tag-warn']] : null,
     ],
 ];
 

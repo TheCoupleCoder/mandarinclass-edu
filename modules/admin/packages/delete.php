@@ -3,6 +3,11 @@
 require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
+// Office staff only: the permission table alone must never open this page to
+// teachers or students (teachers hold "delete classes" for their own online ones).
+if (!is_admin_role()) {
+    redirect('index.php');
+}
 
 require_feature('module_packages');
 require_permission('delete', 'module_packages');
@@ -36,7 +41,10 @@ if (!$package) {
 
 $pdo->prepare("DELETE FROM packages WHERE id = :id")->execute(['id' => $id]);
 
-audit_log('DELETE_PACKAGE', 'PACKAGES', 'Deleted package ID ' . $id . ' (' . $package['label'] . ')');
+audit_log('DELETE_PACKAGE', 'PACKAGES', 'Deleted the package "' . $package['label'] . '"', [
+    'entity' => ['package', $id, $package['label']],
+    'changes' => [['Package', $package['label'], 'Deleted']],
+]);
 
 flash_set('success', 'Package deleted successfully.');
 redirect('modules/admin/packages/index.php');

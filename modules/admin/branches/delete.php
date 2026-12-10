@@ -3,6 +3,11 @@
 require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
+// Office staff only: the permission table alone must never open this page to
+// teachers or students (teachers hold "delete classes" for their own online ones).
+if (!is_admin_role()) {
+    redirect('index.php');
+}
 
 require_feature('module_branches');
 require_permission('delete', 'module_branches');
@@ -59,7 +64,9 @@ try {
     redirect('modules/admin/branches/index.php');
 }
 
-audit_log('DELETE_BRANCH', 'BRANCHES', 'Deleted branch ID ' . $id . ' (' . $branch['branch_code'] . ' ' . $branch['branch_name'] . ')');
+audit_log('DELETE_BRANCH', 'BRANCHES',
+    'Deleted branch ' . $branch['branch_name'] . ' (' . $branch['branch_code'] . ') and removed its teachers from it',
+    ['entity' => ['branch', $id, $branch['branch_name']], 'branch' => $id]);
 
 flash_set('success', 'Branch deleted successfully.');
 redirect('modules/admin/branches/index.php');

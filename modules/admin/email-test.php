@@ -4,7 +4,7 @@ $pageTitle = 'Email Test';
 require_once __DIR__ . '/../../includes/header.php';
 
 // Super-admin-only tool (like Backup / Feature Flags).
-if (current_user_role() !== ROLE_SUPER_ADMIN) {
+if (!access_gate('@system.email', current_user_role() === ROLE_SUPER_ADMIN)) {
     redirect(dashboard_path_by_role(current_user_role() ?? ''));
 }
 

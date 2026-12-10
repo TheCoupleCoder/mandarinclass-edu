@@ -237,11 +237,24 @@ try {
     level_fail(500, 'Could not save the level change.');
 }
 
+$oldLevelText = $oldLevel ? $oldLevel['programme_name'] . ' · ' . $oldLevel['level_name'] : 'No level';
+$newLevelText = $level['programme_name'] . ' · ' . $level['level_name'];
+$changes = [['Level', $oldLevelText, $newLevelText]];
+if ($convert) {
+    $changes[] = ['Credits moved to the new level', '—', $oldBalance . ' credit' . ($oldBalance === 1 ? '' : 's')];
+    if ($owed > 0) {
+        $changes[] = ['Price-gap invoice', '—', audit_money($owed)];
+    }
+}
+if ($note !== '') {
+    $changes[] = ['Note', '—', $note];
+}
 audit_log(
     'PROMOTE_STUDENT_LEVEL',
     'ATTENDANCE',
-    'Set student ' . $studentId . ' to level ' . $levelId . ' (' . $level['level_name'] . ')'
-    . ($convert ? ' with credit conversion (' . $oldBalance . ' credits carried over' . ($owed > 0 ? ', invoiced RM' . number_format($owed, 2) : '') . ')' : '')
+    ($oldLevel ? 'Moved the student from ' . $oldLevelText . ' to ' : "Set the student's level to ") . $newLevelText
+    . ($convert ? ', carrying over ' . $oldBalance . ' credit' . ($oldBalance === 1 ? '' : 's') . ($owed > 0 ? ' and invoicing ' . audit_money($owed) . ' for the price gap' : '') : ''),
+    ['entity' => ['student', $studentId], 'changes' => $changes]
 );
 
 // Picked up by the next page load (profile.php reloads on success) — the

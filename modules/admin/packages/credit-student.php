@@ -59,8 +59,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'note'        => $note !== '' ? $note : 'Manual package grant',
             ]);
             if ($ok) {
+                $pkgLabel = audit_entity_label($pdo, 'package', $packageId) ?? ('#' . $packageId);
                 audit_log('GRANT_CREDITS', 'PACKAGES',
-                    'Granted package ID ' . $packageId . ' credits to student ID ' . $studentId);
+                    'Gave ' . $student['full_name'] . ' the credits of "' . $pkgLabel . '" without a sale'
+                    . ($note !== '' ? '. Note: ' . $note : ''),
+                    ['entity' => ['student', $studentId], 'changes' => [['Credits given', '—', $pkgLabel]]]);
                 flash_set('success', 'Credits updated.'); redirect(rd_return_or('modules/admin/packages/credit-student.php?student_id=' . $studentId));
             }
             $error = 'That package no longer exists.';
@@ -90,9 +93,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 flash_set('success', 'No change — the balance was already at that value.'); redirect(rd_return_or('modules/admin/packages/credit-student.php?student_id=' . $studentId));
             }
             credit_record($pdo, $studentId, $levelId, $delta, $reason, ['note' => $note]);
+            $levelName = (string)($pdo->query('SELECT name FROM levels WHERE id = ' . (int)$levelId)->fetchColumn() ?: ('level #' . $levelId));
             audit_log('ADJUST_CREDITS', 'PACKAGES',
-                'Set balance to ' . $target . ' (delta ' . ($delta > 0 ? '+' : '') . $delta . ', ' . $reason
-                . ') for student ID ' . $studentId . ' level ' . $levelId);
+                'Set ' . $student['full_name'] . "'s " . $levelName . ' credits to ' . $target
+                . ' (' . audit_words($reason) . ($note !== '' ? ': ' . $note : '') . ')',
+                ['entity' => ['student', $studentId], 'changes' => [
+                    ['Credits · ' . $levelName, (string)$current, (string)$target],
+                ]]);
             flash_set('success', 'Credits updated.'); redirect(rd_return_or('modules/admin/packages/credit-student.php?student_id=' . $studentId));
         }
     } elseif ($action === 'adjust') {
@@ -105,15 +112,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (!in_array($reason, ['ADJUSTMENT', 'REFUND'], true)) {
             $reason = 'ADJUSTMENT';
         }
-        if ($levelId <= 0) {
+        $levelExists = $pdo->prepare("SELECT 1 FROM levels WHERE id = :id LIMIT 1");
+        $levelExists->execute(['id' => $levelId]);
+        if ($levelId <= 0 || !$levelExists->fetchColumn()) {
             $error = 'Please choose a level.';
         } elseif ($delta === 0) {
             $error = 'Credit amount must be a non-zero number (use a minus sign to deduct).';
         } else {
+            $before = credit_balance($pdo, $studentId, $levelId);
             credit_record($pdo, $studentId, $levelId, $delta, $reason, ['note' => $note]);
+            $levelName = (string)($pdo->query('SELECT name FROM levels WHERE id = ' . (int)$levelId)->fetchColumn() ?: ('level #' . $levelId));
             audit_log('ADJUST_CREDITS', 'PACKAGES',
-                'Adjusted credits by ' . $delta . ' (' . $reason . ') for student ID ' . $studentId
-                . ' level ' . $levelId);
+                ($delta > 0 ? 'Added ' . $delta : 'Took away ' . abs($delta)) . ' ' . $levelName . ' credits for '
+                . $student['full_name'] . ' (' . audit_words($reason) . ($note !== '' ? ': ' . $note : '') . ')',
+                ['entity' => ['student', $studentId], 'changes' => [
+                    ['Credits · ' . $levelName, (string)$before, (string)($before + $delta)],
+                ]]);
             flash_set('success', 'Credits updated.'); redirect(rd_return_or('modules/admin/packages/credit-student.php?student_id=' . $studentId));
         }
     }

@@ -46,6 +46,11 @@ $brStmt = $pdo->prepare("
 $brStmt->execute(['sid' => $id]);
 $studentBranches  = $brStmt->fetchAll();
 $studentBranchIds = array_map(fn($b) => (int)$b['id'], $studentBranches);
+// A branch admin only enrols into, and drops from, their own branch's classes,
+// even when the student also belongs to another branch.
+if (is_branch_scoped()) {
+    $studentBranchIds = array_values(array_intersect($studentBranchIds, [(int)current_branch_id()]));
+}
 
 // Currently enrolled class IDs (for conflict checks).
 $enrStmt = $pdo->prepare("SELECT class_id FROM student_classes WHERE student_id = :sid");
@@ -66,6 +71,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         flash_set('error', 'No class specified.');
         redirect($redirectBase . $branchParam);
     }
+
+    // Class name, code and branch for the activity log.
+    $auditClassStmt = $pdo->prepare("SELECT c.class_name, c.class_code, c.branch_id, b.branch_name FROM classes c LEFT JOIN branches b ON b.id = c.branch_id WHERE c.id = :c LIMIT 1");
+    $auditClassStmt->execute(['c' => $classId]);
+    $auditClass = $auditClassStmt->fetch() ?: [];
+    $auditClassText = $auditClass
+        ? $auditClass['class_name'] . ' (' . $auditClass['class_code'] . ')' . (!empty($auditClass['branch_name']) ? ' at ' . $auditClass['branch_name'] : '')
+        : 'class #' . $classId;
+    $auditWho = $student['full_name'] . ' (' . $student['student_code'] . ')';
 
     if ($action === 'enroll') {
         // The class must be active and in one of the student's branches.
@@ -96,7 +110,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ->execute(['s' => $id, 'c' => $classId]);
             open_enrollment_period($pdo, $id, $classId, app_today('Y-m-d H:i:s'));
             $pdo->commit();
-            audit_log('ENROLL_STUDENT', 'STUDENTS', "Enrolled student ID $id into class ID $classId");
+            audit_log('ENROLL_STUDENT', 'STUDENTS', 'Enrolled ' . $auditWho . ' in ' . $auditClassText,
+                ['entity' => ['student', $id, $auditWho], 'branch' => isset($auditClass['branch_id']) ? (int)$auditClass['branch_id'] : null]);
         } catch (PDOException $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             flash_set('error', 'Could not enrol — please try again.');
@@ -107,13 +122,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     if ($action === 'drop') {
+        $cb = $pdo->prepare("SELECT branch_id FROM classes WHERE id = :c LIMIT 1");
+        $cb->execute(['c' => $classId]);
+        $classBranch = $cb->fetchColumn();
+        if ($classBranch === false || !can_access_branch((int)$classBranch)) {
+            flash_set('error', 'That class is at another branch.');
+            redirect($redirectBase . $branchParam);
+        }
         try {
             $pdo->beginTransaction();
             $pdo->prepare("DELETE FROM student_classes WHERE student_id = :s AND class_id = :c")
                 ->execute(['s' => $id, 'c' => $classId]);
             close_enrollment_period($pdo, $id, $classId, app_today('Y-m-d H:i:s'));
             $pdo->commit();
-            audit_log('UNENROLL_STUDENT', 'STUDENTS', "Dropped student ID $id from class ID $classId");
+            audit_log('UNENROLL_STUDENT', 'STUDENTS', 'Dropped ' . $auditWho . ' from ' . $auditClassText,
+                ['entity' => ['student', $id, $auditWho], 'branch' => isset($auditClass['branch_id']) ? (int)$auditClass['branch_id'] : null]);
         } catch (PDOException $e) {
             if ($pdo->inTransaction()) $pdo->rollBack();
             flash_set('error', 'Could not drop — please try again.');

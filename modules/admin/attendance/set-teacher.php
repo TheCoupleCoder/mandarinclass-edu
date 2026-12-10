@@ -51,7 +51,7 @@ if ($classSessionId <= 0 || $date === '' || strtotime($date) === false || $teach
 }
 
 $sStmt = $pdo->prepare("
-    SELECT c.branch_id
+    SELECT c.branch_id, c.class_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     WHERE cs.id = :sid
@@ -68,6 +68,11 @@ $branchId = (int)$session['branch_id'];
 require_branch_access($branchId);
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
+// New permission rules (once Attendance is switched over): office staff need
+// the "Assign other teachers" tick. Teachers can only ever add themselves.
+if (!$isTeacher && !access_tick('attendance.assign_others')) {
+    teacher_fail(403, 'You can\'t change who teaches a class.');
+}
 if ($isTeacher) {
     $tStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :uid LIMIT 1");
     $tStmt->execute(['uid' => $_SESSION['user_id']]);
@@ -102,21 +107,31 @@ if (!session_has_teacher($current, $teacherId)) {
         WHERE class_session_id = :sid AND attendance_date = :d AND teacher_id IS NULL
     ")->execute(['tid' => $teacherId, 'sid' => $classSessionId, 'd' => $date]);
 
-    audit_log(
-        'SET_SESSION_TEACHER',
-        'ATTENDANCE',
-        'Added teacher ' . $teacherId . ' to class session ' . $classSessionId . ' on ' . $date
-    );
 }
 
 $teachers = get_session_teachers($pdo, $classSessionId, $date);
 $nameStmt = $pdo->prepare("SELECT u.full_name FROM teachers t INNER JOIN users u ON t.user_id = u.id WHERE t.id = :id LIMIT 1");
 $nameStmt->execute(['id' => $teacherId]);
+$teacherName = $nameStmt->fetchColumn() ?: '';
+
+if (!session_has_teacher($current, $teacherId)) {
+    $whoText = $isTeacher ? 'Signed up to teach' : 'Added ' . ($teacherName ?: 'teacher #' . $teacherId) . ' as teacher of';
+    audit_log(
+        'SET_SESSION_TEACHER',
+        'ATTENDANCE',
+        $whoText . ' ' . $session['class_name'] . ', ' . date('D j M Y', strtotime($date)),
+        [
+            'entity'  => ['teacher', $teacherId],
+            'branch'  => $branchId,
+            'changes' => [['Teachers on ' . date('j M Y', strtotime($date)), session_teacher_names($current) ?: 'Nobody', session_teacher_names($teachers) ?: 'Nobody']],
+        ]
+    );
+}
 
 echo json_encode([
     'ok'            => true,
     'teacher_id'    => $teacherId,
-    'teacher_name'  => $nameStmt->fetchColumn() ?: '',
+    'teacher_name'  => $teacherName,
     'teachers'      => $teachers,
     'teacher_names' => session_teacher_names($teachers),
     'room'          => max(0, session_teacher_limit($pdo, $classSessionId) - count($teachers)),

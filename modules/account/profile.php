@@ -120,7 +120,7 @@ if ($viewTeacherId > 0 || $viewStudentId > 0 || $viewUserId > 0) {
 ensure_user_address_columns($pdo); // city / state address columns
 
 $userStmt = $pdo->prepare("
-    SELECT id, username, full_name, email, role, country,
+    SELECT id, username, full_name, email, " . access_home_role_sql('users.id') . " AS role, country,
            address1, address2, address3, address4, city, state, postcode,
            id_number, gender, mobile_number, date_of_birth,
            status, last_login, created_at, updated_at

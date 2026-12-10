@@ -57,8 +57,18 @@ $pdo->prepare("
     WHERE id = :id
 ")->execute(['end_date' => $endDate, 'id' => $id]);
 
+$auditDate = fn($d) => (!empty($d) && $d !== '0000-00-00') ? date('j M Y', strtotime((string)$d)) : '—';
+$auditChanges = [];
+if ($class['status'] !== 'INACTIVE') {
+    $auditChanges[] = ['Status', audit_words($class['status']), 'Inactive'];
+}
+if ($auditDate($class['end_date']) !== $auditDate($endDate)) {
+    $auditChanges[] = ['End date', $auditDate($class['end_date']), $auditDate($endDate)];
+}
 audit_log('CLOSE_CLASS', 'CLASSES',
-    'Closed class ID ' . $id . ' (' . $class['class_code'] . ' ' . $class['class_name'] . '), end date ' . $endDate);
+    'Closed class ' . $class['class_name'] . ' (' . $class['class_code'] . '), ending ' . $auditDate($endDate),
+    ['entity' => ['class', $id, $class['class_name'] . ' (' . $class['class_code'] . ')'], 'branch' => (int)$class['branch_id'],
+     'changes' => $auditChanges]);
 
 flash_set('success', 'Class closed and archived.');
 // Back to the Classes page the action came from (keeps the selected class and

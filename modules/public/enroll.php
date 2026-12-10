@@ -423,8 +423,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
 
         if (!empty($submissionId)) {
+            // Names from the lists already loaded on this page — no extra queries.
+            $auditBranch = $auditClass = '';
+            foreach ($branches as $b) {
+                if ((int)$b['id'] === (int)$validBranch) {
+                    $auditBranch = (string)$b['branch_name'];
+                }
+            }
+            foreach ($allSessions as $s) {
+                if ((int)$s['class_session_id'] === (int)$validSessionId) {
+                    $auditClass = $s['class_name'] . ', ' . ucfirst(strtolower(substr($s['day_of_week'], 0, 3)))
+                        . ' ' . date('g:i a', strtotime($s['start_time']));
+                }
+            }
             audit_log('PUBLIC_ENROLMENT_SUBMITTED', 'ENROLMENT',
-                'Public enrolment ' . $reference . ' received for ' . $fullName . ' (' . $email . ')');
+                'Online registration ' . $reference . ' received from a visitor for ' . $fullName
+                . ($enrolFor === 'CHILD' ? ' (child)' : '') . ' (' . $email . ')'
+                . ($auditBranch !== '' ? ' — wants ' . $auditBranch : '')
+                . ($auditClass !== '' ? ', class ' . $auditClass : ', no class picked')
+                . '; fee due ' . audit_money($fee),
+                ['entity' => ['registration', $submissionId, '#' . $submissionId . ' · ' . $fullName],
+                 'branch' => $validBranch !== null ? (int)$validBranch : null]);
 
             // Step 2: the payment link by email. Best-effort — send_email() is a
             // no-op until the Email Notifications flag is on, and never throws.

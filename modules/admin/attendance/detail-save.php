@@ -68,12 +68,17 @@ if (current_user_role() === ROLE_TEACHER) {
 }
 
 $find = $pdo->prepare("
-    SELECT id FROM attendance
-    WHERE class_session_id = :s AND student_id = :st AND DATE(attendance_date) = :d
+    SELECT a.id, a.class_id, a.remarks, a.arrived_time, a.left_time, u.full_name, s.student_code, c.class_name
+    FROM attendance a
+    LEFT JOIN students s ON s.id = a.student_id
+    LEFT JOIN users u ON u.id = s.user_id
+    LEFT JOIN classes c ON c.id = a.class_id
+    WHERE a.class_session_id = :s AND a.student_id = :st AND DATE(a.attendance_date) = :d
     LIMIT 1
 ");
 $find->execute(['s' => $classSessionId, 'st' => $studentId, 'd' => $date]);
-$attId = (int)$find->fetchColumn();
+$before = $find->fetch() ?: [];
+$attId = (int)($before['id'] ?? 0);
 if ($attId <= 0) {
     detail_fail(409, 'Mark the student first (Present, Late, …), then add the details.');
 }
@@ -87,5 +92,24 @@ $pdo->prepare("
     'l'  => $left !== '' ? $left . ':00' : null,
     'id' => $attId,
 ]);
+
+$hhmm = static fn($v) => substr((string)$v, 0, 5);
+$changes = audit_changes($before, [
+    'remarks'      => $remark,
+    'arrived_time' => $arrived !== '' ? $arrived . ':00' : null,
+    'left_time'    => $left !== '' ? $left . ':00' : null,
+], [
+    'remarks'      => 'Remark',
+    'arrived_time' => ['Arrived', $hhmm],
+    'left_time'    => ['Left', $hhmm],
+]);
+if ($changes) {
+    $studentName = ($before['full_name'] ?? ('Student #' . $studentId)) . (!empty($before['student_code']) ? ' (' . $before['student_code'] . ')' : '');
+    audit_log('SAVE_ATTENDANCE_DETAILS', 'ATTENDANCE',
+        'Updated the attendance details of ' . $studentName . ' for ' . ($before['class_name'] ?? ('class #' . $before['class_id']))
+            . ', ' . date('D j M Y', strtotime($date)),
+        ['entity' => ['class', (int)$before['class_id']], 'branch' => (int)$branchId, 'changes' => $changes]
+    );
+}
 
 echo json_encode(['ok' => true, 'message' => 'Details saved.']);

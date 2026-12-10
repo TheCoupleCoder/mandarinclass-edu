@@ -47,6 +47,8 @@ $classRows = $pdo->query("
               FROM class_sessions cs WHERE cs.class_id = c.id AND cs.status = 'ACTIVE') AS sessions
     FROM classes c WHERE c.status = 'ACTIVE' ORDER BY c.class_name
 ")->fetchAll();
+// A branch admin only sees and picks their own branch's classes, online too.
+$classRows = array_values(array_filter($classRows, fn($c) => can_access_branch((int)$c['branch_id'])));
 
 $f = [
     'type' => 'ADULT', 'full_name' => '', 'id_number' => '', 'username' => '', 'email' => '', 'mobile_number' => '',
@@ -109,14 +111,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         try {
             $pdo->beginTransaction();
             $pdo->prepare("
-                INSERT INTO users (username, email, password_hash, full_name, role, status, gender, date_of_birth, id_number, mobile_number, country)
-                VALUES (:u, :e, :ph, :n, 'STUDENT', 'ACTIVE', :g, :dob, :ic, :m, 'Malaysia')
+                INSERT INTO users (username, email, password_hash, full_name, " . (users_role_column_exists($pdo) ? "role, " : "") . "status, gender, date_of_birth, id_number, mobile_number, country)
+                VALUES (:u, :e, :ph, :n, " . (users_role_column_exists($pdo) ? "'STUDENT', " : "") . "'ACTIVE', :g, :dob, :ic, :m, 'Malaysia')
             ")->execute([
                 'u' => $username, 'e' => $f['email'], 'ph' => password_hash($tempPassword, PASSWORD_DEFAULT),
                 'n' => $f['full_name'], 'g' => $f['gender'] ?: null, 'dob' => $f['date_of_birth'] ?: null,
                 'ic' => $f['id_number'], 'm' => $f['mobile_number'],
             ]);
             $userId = (int)$pdo->lastInsertId();
+            access_set_home_role($pdo, $userId, ROLE_STUDENT);
             $studentCode = generate_sequential_code($pdo, 'students', 'student_code', student_code_prefix_for_branch_id($pdo, $f['branch_id']));
             $pdo->prepare("
                 INSERT INTO students (user_id, student_code, learner_type, enrollment_date, remarks, status)
@@ -144,7 +147,28 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($f['class_id'] > 0) {
             open_enrollment_period($pdo, $studentId, $f['class_id'], app_today('Y-m-d H:i:s'));
         }
-        audit_log('CREATE_USER', 'STUDENTS', 'Created student ' . $studentCode . ' (' . $username . ') from New student');
+        $auditBranch = $auditLevel = $auditClass = '';
+        foreach ($branches as $b) {
+            if ((int)$b['id'] === $f['branch_id']) {
+                $auditBranch = (string)$b['branch_name'];
+            }
+        }
+        foreach ($levelOptions as $l) {
+            if ((int)$l['id'] === $f['level_id']) {
+                $auditLevel = $l['programme_name'] . ' ' . $l['level_name'];
+            }
+        }
+        foreach ($classRows as $c) {
+            if ((int)$c['id'] === $f['class_id']) {
+                $auditClass = (string)$c['class_name'];
+            }
+        }
+        audit_log('CREATE_USER', 'STUDENTS',
+            'Added new student ' . $f['full_name'] . ' (' . $studentCode . ', ' . ($f['type'] === 'KID' ? 'child' : 'adult') . ')'
+            . ' at ' . ($auditBranch ?: 'branch #' . $f['branch_id'])
+            . ($auditLevel !== '' ? ', level ' . $auditLevel : ', no level set')
+            . ($auditClass !== '' ? ', enrolled in ' . $auditClass : ', no class yet'),
+            ['entity' => ['student', $studentId, $f['full_name'] . ' (' . $studentCode . ')'], 'branch' => $f['branch_id']]);
 
         $login = rtrim(BASE_URL, '/') . '/login.php';
         $body = '<p>Hi ' . e($f['full_name']) . ',</p><p>Welcome to Mandarin EDU! Your student portal account is ready.</p>'

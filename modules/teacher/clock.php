@@ -56,6 +56,11 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
 enforce_csrf_protection();
 if (!$isTeacher) {
     require_permission('create', 'module_attendance');
+    // New permission rules (once Attendance is switched over): office staff
+    // changing a teacher's times need "Edit other teachers' check-in times".
+    if (!access_tick('attendance.edit_times')) {
+        clock_fail(403, 'You can\'t change teachers\' check-in times.');
+    }
 }
 
 require_once __DIR__ . '/../../config/database.php';
@@ -72,7 +77,8 @@ if ($classSessionId <= 0 || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) || strto
 }
 
 $sStmt = $pdo->prepare("
-    SELECT cs.id, cs.start_time, cs.end_time, c.branch_id, c.class_name, c.is_online,
+    SELECT cs.id, cs.day_of_week, cs.start_time, cs.end_time, c.branch_id, c.class_name, c.is_online,
+           c.start_date, c.end_date,
            b.branch_name, b.latitude, b.longitude, b.geofence_m, COALESCE(b.location_check, 1) AS location_check
     FROM class_sessions cs INNER JOIN classes c ON cs.class_id = c.id
     LEFT JOIN branches b ON b.id = c.branch_id
@@ -155,6 +161,26 @@ $fullMsg  = $limit === 1
     : 'This class already has ' . $limit . ' teachers (' . session_teacher_names($holders) . ').';
 if ($isTeacher && !$isHolder && !$hasRoom && $action !== 'taught') {
     clock_fail(409, $fullMsg);
+}
+// Only the teacher who is down for a class date can hand it to someone else
+// (the office uses Assign teachers for anything more).
+if ($isTeacher && $action === 'covered' && !$isHolder) {
+    clock_fail(403, 'You can only hand over a class you are down to teach.');
+}
+// Signing up by checking in or by saving times needs a date the class really
+// runs on: its weekday, inside the class's dates, and not cancelled.
+if ($isTeacher && !$isHolder && in_array($action, ['in', 'set'], true)) {
+    $runs = strtoupper(date('l', strtotime($date))) === strtoupper((string)$session['day_of_week'])
+        && (empty($session['start_date']) || $date >= $session['start_date'])
+        && (empty($session['end_date']) || $date <= $session['end_date']);
+    if ($runs) {
+        $cx = $pdo->prepare("SELECT 1 FROM class_session_cancellations WHERE class_session_id = :s AND session_date = :d LIMIT 1");
+        $cx->execute(['s' => $classSessionId, 'd' => $date]);
+        $runs = !$cx->fetchColumn();
+    }
+    if (!$runs) {
+        clock_fail(409, 'This class does not run on that date.');
+    }
 }
 
 $current = teacher_clock_get($pdo, $classSessionId, $date, $teacherId);
@@ -322,7 +348,8 @@ switch ($action) {
         teacher_clock_save($pdo, $classSessionId, $date, $teacherId, ['status' => 'COVERED', 'covered_by' => $coverId, 'check_in' => null, 'check_out' => null], $editedLate, $meta);
         $n = $pdo->prepare("SELECT u.full_name FROM teachers t JOIN users u ON u.id = t.user_id WHERE t.id = :t");
         $n->execute(['t' => $coverId]);
-        $message = 'Saved — ' . ($n->fetchColumn() ?: 'the other teacher') . ' is now down as teaching this class instead.';
+        $coverName = $n->fetchColumn() ?: '';
+        $message = 'Saved — ' . ($coverName ?: 'the other teacher') . ' is now down as teaching this class instead.';
         break;
 
     case 'taught':
@@ -340,10 +367,51 @@ switch ($action) {
         clock_fail(422, 'Unknown action.');
 }
 
-audit_log('TEACHER_CLOCK', 'ATTENDANCE', strtoupper($action) . ' · session ' . $classSessionId . ' · ' . $date . ' · teacher ' . $teacherId
-    . (isset($meta['distance_m']) ? ' · ' . (int)round($meta['distance_m']) . ' m from branch' : ''));
-
 $after = teacher_clock_get($pdo, $classSessionId, $date, $teacherId);
+
+// Activity log: who, which class and date, and the before → after times.
+$teacherNameOf = static function (?int $id) use ($pdo): string {
+    if (!$id) {
+        return '';
+    }
+    $q = $pdo->prepare("SELECT u.full_name FROM teachers t JOIN users u ON u.id = t.user_id WHERE t.id = :t");
+    $q->execute(['t' => $id]);
+    return (string)($q->fetchColumn() ?: ('Teacher #' . $id));
+};
+$clockTime = static fn($v) => fmt_time12((string)$v);
+$auditChanges = audit_changes($current ?? [], $after ?? [], [
+    'check_in'  => ['Check-in', $clockTime],
+    'check_out' => ['Check-out', $clockTime],
+    'status'    => ['Status', 'audit_words'],
+]);
+if ((int)($current['covered_by'] ?? 0) !== (int)($after['covered_by'] ?? 0)) {
+    $auditChanges[] = ['Covered by',
+        $teacherNameOf((int)($current['covered_by'] ?? 0)) ?: '—',
+        ($action === 'covered' ? ($coverName ?? '') : $teacherNameOf((int)($after['covered_by'] ?? 0))) ?: '—'];
+}
+$classDay  = $session['class_name'] . ', ' . date('D j M Y', strtotime($date));
+$auditText = [
+    'in'      => 'Checked in at ' . fmt_time12($after['check_in'] ?? null) . ' for ' . $classDay,
+    'out'     => 'Checked out at ' . fmt_time12($after['check_out'] ?? null) . ' for ' . $classDay,
+    'set'     => 'Changed the check-in / check-out times for ' . $classDay,
+    'covered' => 'Recorded that ' . (($coverName ?? '') ?: 'another teacher') . ' covered ' . $classDay,
+    'taught'  => 'Recorded ' . $classDay . ' as taught (no longer covered)',
+][$action] ?? ucfirst($action) . ' for ' . $classDay;
+if (!$isTeacher) {
+    $auditText = 'For ' . $teacherNameOf($teacherId) . ': ' . lcfirst($auditText) . ' (done by the office)';
+}
+if ($editedLate) {
+    $auditText .= ' — an edit of an earlier day';
+}
+if (isset($meta['distance_m'])) {
+    $auditText .= ' · ' . (int)round($meta['distance_m']) . ' m from the branch';
+}
+audit_log('TEACHER_CLOCK', 'ATTENDANCE', $auditText, [
+    'entity'  => ['teacher', $teacherId],
+    'branch'  => (int)$session['branch_id'],
+    'changes' => $auditChanges,
+]);
+
 echo json_encode([
     'ok'        => true,
     'message'   => $message,

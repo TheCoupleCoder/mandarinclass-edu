@@ -79,7 +79,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 WHERE id = :id
             ");
 
-            $stmt->execute([
+            $branchAfter = [
                 'branch_code' => $branchCode,
                 'short_code' => $shortCode !== '' ? $shortCode : null,
                 'branch_name' => $branchName,
@@ -98,10 +98,32 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'longitude' => $lng,
                 'geofence_m' => $geofence,
                 'location_check' => $locationCheck,
-                'id' => $id
-            ]);
+            ];
+            $stmt->execute($branchAfter + ['id' => $id]);
 
-            audit_log('UPDATE_BRANCH', 'BRANCHES', 'Updated branch ID ' . $id . ' (' . $branchName . ')');
+            $auditChanges = audit_changes($branch, $branchAfter, [
+                'branch_name'    => 'Name',
+                'branch_code'    => 'Code',
+                'short_code'     => 'Short form',
+                'contact_number' => 'Phone',
+                'email'          => 'Email',
+                'address1'       => 'Address line 1',
+                'address2'       => 'Address line 2',
+                'address3'       => 'Address line 3',
+                'address4'       => 'Address line 4',
+                'city'           => 'City',
+                'state'          => 'State',
+                'postcode'       => 'Postcode',
+                'country'        => 'Country',
+                'status'         => ['Status', 'audit_words'],
+                'latitude'       => ['Latitude', fn($v) => rtrim(rtrim(number_format((float)$v, 7, '.', ''), '0'), '.')],
+                'longitude'      => ['Longitude', fn($v) => rtrim(rtrim(number_format((float)$v, 7, '.', ''), '0'), '.')],
+                'geofence_m'     => ['Check-in radius', fn($v) => (int)$v . ' m'],
+                'location_check' => ['Location check on check-in', 'audit_yesno'],
+            ]);
+            audit_log('UPDATE_BRANCH', 'BRANCHES',
+                'Edited branch ' . $branchName . ' (' . $branchCode . ')' . ($auditChanges ? '' : ' — nothing changed'),
+                ['entity' => ['branch', $id, $branchName], 'branch' => $id, 'changes' => $auditChanges]);
 
             redirect('modules/admin/branches/index.php');
         } catch (PDOException $e) {

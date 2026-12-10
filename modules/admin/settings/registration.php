@@ -16,7 +16,7 @@
 $pageTitle = 'Online registration';
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (!is_admin_role() || current_user_role() === ROLE_BRANCH_ADMIN) {
+if (!access_gate('prices:edit', is_admin_role() && current_user_role() !== ROLE_BRANCH_ADMIN)) {
     redirect('index.php');
 }
 
@@ -38,7 +38,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $before = enrolment_registration_fee($pdo);
         $after  = round((float)$raw, 2);
         set_app_setting($pdo, 'enrolment_registration_fee', number_format($after, 2, '.', ''));
-        audit_log('UPDATE_SETTING', 'SETTINGS', 'Online registration fee: RM ' . number_format($before, 2) . ' → RM ' . number_format($after, 2));
+        audit_log('UPDATE_SETTING', 'SETTINGS', 'Changed the online registration fee', [
+            'entity' => ['setting', 0, 'Online registration'],
+            'changes' => [['Registration fee', audit_money($before), audit_money($after)]],
+        ]);
         $success = 'Saved. New registrations are quoted RM ' . number_format($after, 2) . '. Registrations already submitted keep their fee.';
     }
 }

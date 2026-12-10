@@ -38,7 +38,7 @@ $teacherId = $teacher['id'];
 
 // A teacher may only close their own online class (in-person classes are the office's).
 $stmt = $pdo->prepare("
-    SELECT id, class_code, class_name, status, end_date
+    SELECT id, class_code, class_name, status, end_date, branch_id
     FROM classes
     WHERE id = :id AND teacher_id = :teacher_id AND is_online = 1
     LIMIT 1
@@ -65,7 +65,15 @@ $pdo->prepare("
 ")->execute(['end_date' => $endDate, 'id' => $id, 'teacher_id' => $teacherId]);
 
 audit_log('CLOSE_CLASS', 'TEACHER_CLASSES',
-    'Teacher closed class ID ' . $id . ' (' . $class['class_code'] . ' ' . $class['class_name'] . '), end date ' . $endDate);
+    'Closed the online class ' . $class['class_name'] . ' (' . $class['class_code'] . ')',
+    [
+        'entity'  => ['class', $id],
+        'branch'  => (int)$class['branch_id'],
+        'changes' => audit_changes($class, ['status' => 'INACTIVE', 'end_date' => $endDate], [
+            'status'   => ['Status', 'audit_words'],
+            'end_date' => ['Ends', static fn($v) => date('j M Y', strtotime((string)$v))],
+        ]),
+    ]);
 
 flash_set('success', 'Class closed and archived.');
 redirect('modules/teacher/classes/index.php');

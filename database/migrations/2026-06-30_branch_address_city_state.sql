@@ -12,7 +12,7 @@
 -- Surfaced in: Add Branch / Edit Branch forms.
 --
 -- Backfill note: this migration originally shipped only as
--- deployemnt_folder/sql/08_branch_address_city_state.sql and was never
+-- deployemnt_folder/sql/archive/08_branch_address_city_state.sql and was never
 -- copied into this tracked migrations/ folder. Content is unchanged from
 -- that file; this just closes the gap so migrations/ and
 -- deployemnt_folder/sql/ agree.

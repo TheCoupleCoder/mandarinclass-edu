@@ -5,7 +5,7 @@ require_login();
 
 // Full database backup is a SUPER_ADMIN-only tool (not a flag/permission-gated
 // module). Block everyone else, including ADMIN, at the page level.
-if (current_user_role() !== ROLE_SUPER_ADMIN) {
+if (!access_gate('@system.backup', current_user_role() === ROLE_SUPER_ADMIN)) {
     redirect('index.php');
 }
 
@@ -158,6 +158,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 <li>Download a backup before uploading new PHP files.</li>
                 <li>Keep at least one weekly backup outside cPanel.</li>
                 <li>Do not share SQL backup files through WhatsApp unless necessary.</li>
+                <li>To try a release on real data first: download a backup here, then load it on the staging site
+                    (staging: Settings &gt; Load production copy).</li>
             </ul>
         </div>
     </div>

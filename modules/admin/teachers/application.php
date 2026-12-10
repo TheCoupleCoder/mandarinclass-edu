@@ -52,6 +52,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     enforce_csrf_protection();
     $action = $_POST['action'] ?? '';
 
+    // New permission rules (once Teacher hiring is switched over).
+    if (($action === 'approve' || $action === 'reject') && !access_tick('hiring.approve')) {
+        render_error_page('You can see applications but not approve or reject them.', 403);
+    }
+
     try {
         if ($action === 'approve') {
             $account = teacher_application_approve($pdo, $app, [
@@ -65,9 +70,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'reviewed_by' => $_SESSION['user_id'] ?? null,
             ]);
 
+            $auditBranchIds = array_values(array_filter(array_map('intval', (array)($_POST['branch_ids'] ?? []))));
+            $auditBranchNames = '';
+            if ($auditBranchIds) {
+                $q = $pdo->prepare("SELECT GROUP_CONCAT(branch_name ORDER BY branch_name SEPARATOR ', ') FROM branches WHERE id IN (" . implode(',', array_fill(0, count($auditBranchIds), '?')) . ")");
+                $q->execute($auditBranchIds);
+                $auditBranchNames = (string)$q->fetchColumn();
+            }
+            $auditTeacher = $app['full_name'] . ' (' . $account['employee_code'] . ')';
             audit_log('APPROVE_TEACHER_APPLICATION', 'TEACHERS',
-                'Approved teacher application ' . $app['reference_code'] . ' — created teacher '
-                . $account['employee_code'] . ' (user #' . $account['user_id'] . ')');
+                'Approved teacher application ' . $app['reference_code'] . ' from ' . $app['full_name']
+                . ' — created teacher ' . $auditTeacher
+                . ($auditBranchNames !== '' ? ' for ' . $auditBranchNames : '')
+                . (trim((string)($_POST['hourly_rate'] ?? '')) !== '' ? ', hourly rate ' . audit_money($_POST['hourly_rate']) : '')
+                . (!empty($_POST['is_public']) ? ', shown on the public site' : ''),
+                ['entity' => ['teacher', (int)$account['teacher_id'], $auditTeacher],
+                 'branch' => $auditBranchIds[0] ?? null]);
 
             // After the commit: a mail timeout must not undo a correct account.
             $sent = send_teacher_application_approved_email($app, $account);
@@ -89,7 +107,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
 
             audit_log('REJECT_TEACHER_APPLICATION', 'TEACHERS',
-                'Declined teacher application ' . $app['reference_code']);
+                'Declined teacher application ' . $app['reference_code'] . ' from ' . $app['full_name']
+                . (!empty($_POST['notify_applicant']) ? ' (applicant emailed)' : ' (applicant not emailed)'),
+                ['entity' => ['teacher', 0, 'Applicant ' . $app['full_name'] . ' (' . $app['reference_code'] . ')'], 'branch' => null,
+                 'changes' => [['Status', teacher_application_status_label((string)$app['status']), teacher_application_status_label('REJECTED')]]]);
 
             $sent = !empty($_POST['notify_applicant']) && send_teacher_application_rejected_email($app);
 

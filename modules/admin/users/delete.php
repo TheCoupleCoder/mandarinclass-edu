@@ -3,6 +3,11 @@
 require_once __DIR__ . '/../../../includes/auth.php';
 
 require_login();
+// Office staff only: the permission table alone must never open this page to
+// teachers or students (teachers hold "delete classes" for their own online ones).
+if (!is_admin_role()) {
+    redirect('index.php');
+}
 
 require_feature('module_users');
 require_permission('delete', 'module_users');
@@ -29,7 +34,7 @@ if ((int)($_SESSION['user_id'] ?? 0) === $id) {
 $db  = new Database();
 $pdo = $db->connect();
 
-$userStmt = $pdo->prepare("SELECT id, full_name, role FROM users WHERE id = :id LIMIT 1");
+$userStmt = $pdo->prepare("SELECT id, full_name, " . access_home_role_sql('users.id') . " AS role FROM users WHERE id = :id LIMIT 1");
 $userStmt->execute(['id' => $id]);
 $user = $userStmt->fetch();
 
@@ -70,9 +75,16 @@ if ($avatarFile) {
     }
 }
 
+// Their roles (main + extra) go with the account.
+$pdo->prepare("DELETE urb FROM user_role_branches urb JOIN user_roles ur ON ur.id = urb.user_role_id WHERE ur.user_id = :id")->execute(['id' => $id]);
+$pdo->prepare("DELETE FROM user_roles WHERE user_id = :id")->execute(['id' => $id]);
+
 $pdo->prepare("DELETE FROM users WHERE id = :id")->execute(['id' => $id]);
 
-audit_log('DELETE_USER', 'USERS', 'Deleted user ID ' . $id . ' (' . $user['full_name'] . ')');
+audit_log('DELETE_USER', 'USERS', 'Deleted the account of ' . $user['full_name'], [
+    'entity' => ['user', $id, $user['full_name']],
+    'changes' => [['Account', $user['full_name'] . (isset($user['username']) ? ' (' . $user['username'] . ')' : ''), 'Deleted']],
+]);
 
 flash_set('success', 'User deleted successfully.');
 redirect('modules/admin/users/index.php');

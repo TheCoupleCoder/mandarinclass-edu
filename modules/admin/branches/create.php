@@ -69,7 +69,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'country' => $country
             ]);
 
-            audit_log('CREATE_BRANCH', 'BRANCHES', 'Created branch ' . $branchName . ' (' . $branchCode . ')');
+            $newBranchId = (int)$pdo->lastInsertId();
+            $auditAddress = implode(', ', array_filter([$address1, $address2, $address3, $address4, $postcode, $city, $state], fn($v) => $v !== ''));
+            audit_log('CREATE_BRANCH', 'BRANCHES',
+                'Added branch ' . $branchName . ' (' . $branchCode . ', short form ' . $shortCode . ')'
+                . ($auditAddress !== '' ? ' at ' . $auditAddress : ''),
+                ['entity' => ['branch', $newBranchId, $branchName], 'branch' => $newBranchId]);
 
             redirect('modules/admin/branches/index.php');
         } catch (PDOException $e) {

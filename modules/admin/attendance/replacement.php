@@ -46,7 +46,7 @@ if ($isTeacher) {
 }
 
 $sessStmt = $pdo->prepare("
-    SELECT cs.id, c.id AS class_id, c.branch_id
+    SELECT cs.id, c.id AS class_id, c.branch_id, c.class_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     WHERE cs.id = :sid
@@ -108,9 +108,14 @@ if ($action === 'remove') {
         render_error_page('Failed to remove replacement. Please try again.', 500);
     }
 
+    $changes = [['Replacement for ' . date('j M Y', strtotime($originalDate)),
+        $replacementDate !== false ? date('D j M Y', strtotime($replacementDate)) : '—', 'Removed']];
+    if ($cleared > 0) {
+        $changes[] = ['Attendance on the replacement date', $cleared . ' mark(s)', 'Deleted'];
+    }
     audit_log('REPLACEMENT_REMOVED', 'ATTENDANCE',
-        'Removed replacement for session ID ' . $classSessionId . ' (missed ' . $originalDate . ')'
-        . '; cleared ' . $cleared . ' attendance record(s)');
+        'Removed the replacement class for ' . $sess['class_name'] . ' (missed ' . date('D j M Y', strtotime($originalDate)) . ')',
+        ['entity' => ['class', $classId], 'branch' => (int)$sess['branch_id'], 'changes' => $changes]);
 
     redirect($backUrl);
 }
@@ -133,6 +138,16 @@ if ($startTime >= $endTime) {
     redirect($backUrl);
 }
 
+// The earlier replacement for this missed date, if any — for the activity log.
+$prevStmt = $pdo->prepare("
+    SELECT replacement_date, start_time, end_time, note
+    FROM class_session_replacements
+    WHERE original_class_session_id = :sid AND original_date = :d
+    LIMIT 1
+");
+$prevStmt->execute(['sid' => $classSessionId, 'd' => $originalDate]);
+$prevRepl = $prevStmt->fetch() ?: [];
+
 $pdo->prepare("
     INSERT INTO class_session_replacements
         (class_id, original_class_session_id, original_date, replacement_date, start_time, end_time, note, created_by)
@@ -153,8 +168,22 @@ $pdo->prepare("
     'uid'   => $_SESSION['user_id'] ?? null,
 ]);
 
+$hhmm = static fn($v) => date('g:i a', strtotime((string)$v));
+$changes = audit_changes($prevRepl, [
+    'replacement_date' => $replacementDate,
+    'start_time'       => substr($startTime, 0, 5) . ':00',
+    'end_time'         => substr($endTime, 0, 5) . ':00',
+    'note'             => $note,
+], [
+    'replacement_date' => ['Replacement date', static fn($v) => date('D j M Y', strtotime((string)$v))],
+    'start_time'       => ['Starts', $hhmm],
+    'end_time'         => ['Ends', $hhmm],
+    'note'             => 'Note',
+]);
 audit_log('REPLACEMENT_SCHEDULED', 'ATTENDANCE',
-    'Scheduled replacement for session ID ' . $classSessionId . ' (missed ' . $originalDate
-    . ') on ' . $replacementDate);
+    ($prevRepl ? 'Changed the replacement class' : 'Scheduled a replacement class') . ' for ' . $sess['class_name']
+    . ' (missed ' . date('D j M Y', strtotime($originalDate)) . ') on ' . date('D j M Y', strtotime($replacementDate))
+    . ', ' . $hhmm($startTime) . '–' . $hhmm($endTime),
+    ['entity' => ['class', $classId], 'branch' => (int)$sess['branch_id'], 'changes' => $changes]);
 
 redirect($backUrl);

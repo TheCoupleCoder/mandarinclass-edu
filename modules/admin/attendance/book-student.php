@@ -44,7 +44,7 @@ if ($classSessionId <= 0 || $date === '' || strtotime($date) === false || $stude
 }
 
 $sStmt = $pdo->prepare("
-    SELECT c.branch_id
+    SELECT c.branch_id, c.id AS class_id, c.class_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     WHERE cs.id = :sid
@@ -94,7 +94,12 @@ if ($error !== '') {
 audit_log(
     'BOOK_STUDENT_WALKIN',
     'ATTENDANCE',
-    'Booked student ' . $student['id'] . ' (' . $studentCode . ') into class session ' . $classSessionId . ' on ' . $date
+    'Added walk-in ' . $student['full_name'] . ' (' . $studentCode . ') to ' . $session['class_name'] . ', ' . date('D j M Y', strtotime($date)),
+    [
+        'entity'  => ['class', (int)$session['class_id']],
+        'branch'  => (int)$session['branch_id'],
+        'changes' => [[$student['full_name'] . ' (' . $studentCode . '), ' . date('j M', strtotime($date)), 'Not booked', 'Booked (walk-in)']],
+    ]
 );
 
 echo json_encode(['ok' => true, 'student_name' => $student['full_name']]);

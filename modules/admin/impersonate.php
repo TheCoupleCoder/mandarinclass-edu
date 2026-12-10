@@ -34,7 +34,7 @@ $pdo = $db->connect();
 
 function imp_load_user_by_id(PDO $pdo, int $id): ?array
 {
-    $stmt = $pdo->prepare("SELECT id, username, full_name, email, role, status, password_hash FROM users WHERE id = :id LIMIT 1");
+    $stmt = $pdo->prepare("SELECT id, username, full_name, email, " . access_home_role_sql('users.id') . " AS role, status, password_hash FROM users WHERE id = :id LIMIT 1");
     $stmt->execute(['id' => $id]);
     return $stmt->fetch() ?: null;
 }
@@ -42,7 +42,7 @@ function imp_load_user_by_id(PDO $pdo, int $id): ?array
 function imp_load_active_user_by_login(PDO $pdo, string $login): ?array
 {
     $stmt = $pdo->prepare("
-        SELECT id, username, full_name, email, role, status
+        SELECT id, username, full_name, email, " . access_home_role_sql('users.id') . " AS role, status
         FROM users
         WHERE (username = :login_u OR email = :login_e) AND status = 'ACTIVE'
         LIMIT 1
@@ -134,7 +134,9 @@ $_SESSION['impersonator_name'] = $realSuper['full_name'] ?: $realSuper['username
 audit_log(
     'IMPERSONATE_START',
     'AUTH',
-    'Super admin ' . $realSuper['username'] . ' logged in as ' . $target['username'] . ' (' . $target['role'] . ')'
+    ($realSuper['full_name'] ?: $realSuper['username']) . ' started viewing the portal as ' . ($target['full_name'] ?? $target['username'])
+    . ' (' . audit_words($target['role']) . ')',
+    ['entity' => ['user', (int)$target['id'], $target['full_name'] ?? $target['username']]]
 );
 
 redirect(dashboard_path_by_role($target['role']));

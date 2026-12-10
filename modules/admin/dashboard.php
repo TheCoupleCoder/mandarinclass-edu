@@ -233,7 +233,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         $n = $todo['owe']['n'];
         if ($n) { $needs[] = [($n === 1 ? '1 student owes ' : $n . ' students owe ') . $rm($todo['owe']['rm']), 'came to more classes than paid', 'See who', $u . 'students/index.php?quick=owes']; } else { $clear[] = 'credits'; }
     }
-    if (!empty($todo['deposits'])) {
+    if ($showBilling && !empty($todo['deposits'])) {
         $n = count($todo['deposits']);
         $needs[] = [$n === 1 ? '1 deposit to return' : $n . ' deposits to return', 'student no longer active', 'Return', $u . 'billing/return-deposit.php'];
     }

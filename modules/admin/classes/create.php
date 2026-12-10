@@ -70,6 +70,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Please fill in class code, class name, and branch.';
     } elseif (!can_access_branch($branchId)) {
         $error = 'You may only create classes at your own branch.';
+    } elseif ($teacherId !== null && !teacher_can_teach_branch($pdo, $teacherId, $branchId)) {
+        // The picker only offers this branch's teachers; check the posted one too.
+        $error = 'That teacher does not work at this branch.';
     } elseif (!is_valid_fee_type($feeType)) {
         $error = 'Invalid fee type.';
     } elseif ($feeAmount < 0) {
@@ -136,9 +139,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            $auditBranch = 'branch #' . $branchId;
+            foreach ($branches as $b) {
+                if ((int)$b['id'] === $branchId) {
+                    $auditBranch = (string)$b['branch_name'];
+                }
+            }
+            $auditTeacher = 'no teacher';
+            foreach ($teachersList as $t) {
+                if ($teacherId !== null && (int)$t['id'] === $teacherId) {
+                    $auditTeacher = 'teacher ' . $t['full_name'];
+                }
+            }
+            $auditTimes = implode(', ', array_map(
+                fn($s) => ucfirst(strtolower(substr($s['day_of_week'], 0, 3))) . ' ' . date('g:i a', strtotime($s['start_time'])) . '–' . date('g:i a', strtotime($s['end_time'])),
+                $sessions
+            ));
             audit_log('CREATE_CLASS', $isTeacher ? 'TEACHER_CLASSES' : 'CLASSES',
                 ($isTeacher ? 'Teacher created ' : 'Created ') . ($isOnline ? 'online ' : '')
-                . 'class ' . $className . ' (ID ' . $classId . ')');
+                . 'class ' . $className . ' (' . $classCode . ') at ' . $auditBranch . ', ' . $auditTeacher
+                . ', fee ' . audit_money($feeAmount) . ' ' . audit_words($feeType)
+                . ', weekly ' . $auditTimes
+                . ($startDate !== '' ? ', from ' . date('j M Y', strtotime($startDate)) : '')
+                . ($endDate !== '' ? ' until ' . date('j M Y', strtotime($endDate)) : '')
+                . ($isOnline ? ', capacity ' . $capacity : ''),
+                ['entity' => ['class', (int)$classId, $className . ' (' . $classCode . ')'], 'branch' => $branchId]);
 
             redirect($isOnline ? $onlineUrl : $listUrl);
         } catch (PDOException $e) {

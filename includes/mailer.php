@@ -122,6 +122,12 @@ function send_email(string $toEmail, string $toName, string $subject, string $ht
         email_log_record($toEmail, $subject, 'FAILED', 'Invalid recipient email', $relType, $relId);
         return false;
     }
+    // Staging holds a copy of real people's addresses: it never sends.
+    // The email is still recorded, so testers can see it would have gone out.
+    if (function_exists('app_is_staging') && app_is_staging()) {
+        email_log_record($toEmail, $subject, 'SKIPPED', 'Staging site: emails are never sent from staging.', $relType, $relId);
+        return false;
+    }
     // Release control: automated email is OFF until a super admin enables the
     // "Email Notifications" flag (default off). The Email Test tool bypasses this
     // (it calls SmtpMailer directly).

@@ -68,6 +68,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $action = $_POST['action'] ?? '';
 
+    // New permission rules (once Billing is switched over): approving or
+    // rejecting a proof needs the "Review payment proofs" tick.
+    if (!access_tick('billing.review_proofs')) {
+        render_error_page('You can see payment proofs but not approve or reject them.', 403);
+    }
+
     if ($action === 'approve') {
         // Only approve PENDING proofs against an unsettled billing record.
         if ($proof['status'] !== 'PENDING') {
@@ -188,8 +194,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     }
 
                     audit_log('APPROVE_PAYMENT_PROOF', 'BILLING',
-                        'Proof ID ' . $proofId . ' approved — RM' . number_format($amount, 2) .
-                        ' for billing ID ' . $proof['student_class_payment_id']);
+                        'Approved the proof of payment #' . $proofId . ' from ' . $proof['student_name']
+                        . ' and recorded RM' . number_format($amount, 2) . ' on bill #' . $proof['student_class_payment_id'],
+                        ['entity' => ['bill', (int)$proof['student_class_payment_id']], 'changes' => [
+                            ['Proof of payment', 'Waiting', 'Approved'],
+                            ['Recorded', '—', audit_money($amount)],
+                        ]]);
 
                     if (!empty($_POST['return_to'])) {
                         flash_set('success', 'Payment of RM' . number_format($amount, 2) . ' recorded for ' . $proof['student_name'] . '. Receipt sent.');
@@ -225,7 +235,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
 
                 audit_log('REJECT_PAYMENT_PROOF', 'BILLING',
-                    'Proof ID ' . $proofId . ' rejected. Reason: ' . $adminNotes);
+                    'Sent back the proof of payment #' . $proofId . ' from ' . $proof['student_name'] . '. Reason: ' . $adminNotes,
+                    ['entity' => ['bill', (int)$proof['student_class_payment_id']], 'changes' => [
+                        ['Proof of payment', 'Waiting', 'Sent back'],
+                    ]]);
 
                 if (!empty($_POST['return_to'])) {
                     flash_set('success', 'Sent back to ' . $proof['student_name'] . ' with your reason.');

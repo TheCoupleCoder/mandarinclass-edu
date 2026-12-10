@@ -54,7 +54,7 @@ try {
     // matches the rest of the app's concurrency posture; converting the core
     // tables to InnoDB would make this locking real with no code change.
     $classStmt = $pdo->prepare("
-        SELECT id, capacity, status, is_online
+        SELECT id, capacity, status, is_online, class_name, class_code
         FROM classes
         WHERE id = :id
         FOR UPDATE
@@ -102,7 +102,11 @@ try {
     $pdo->commit();
 
     audit_log('BOOK_ONLINE_CLASS', 'ONLINE_CLASSES',
-        'Student ID ' . $studentId . ' booked online class ID ' . $classId);
+        'Booked the online class ' . $class['class_name'] . ' (' . $class['class_code'] . ')',
+        [
+            'entity'  => ['student', (int)$studentId],
+            'changes' => [['Online class ' . $class['class_name'], 'Not booked', 'Booked (seat ' . ($enrolled + 1) . ($class['capacity'] !== null ? ' of ' . (int)$class['capacity'] : '') . ')']],
+        ]);
 
     redirect('modules/student/online-classes/index.php');
 } catch (PDOException $e) {

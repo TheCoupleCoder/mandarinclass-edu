@@ -9,6 +9,129 @@ Application source code (PHP, CSS, JS) deploys normally via git pull.
 
 ---
 
+## How to deploy (every release)
+
+1. **Back up** the database (Super Admin → Backup, or phpMyAdmin → Export).
+2. **Upload the code** (git pull). Never upload `config/app.php`,
+   `config/database.php` or `config/mail.php`: they hold the server's own
+   settings and differ from your laptop's.
+3. **Run `sql/deploy_database.sql`** in phpMyAdmin → Import (or
+   `mysql -u <user> -p <database> < sql/deploy_database.sql`). It is the **only**
+   database file: it brings the database up to date from any earlier release,
+   checks before every change, never overwrites what staff have set up (feature
+   switches, prices, fees, permissions, branch codes), and is safe to run twice.
+   The old one-per-release files in `sql/archive/` are kept for reference only.
+4. **Sign in as the Owner** and open a few pages (Today, Students, Payments).
+5. **Re-baseline the File Integrity Monitor** (Super Admin → Website security).
+
+---
+
+## Test on staging first (every release)
+
+Staging runs the same code on the same domain with its **own database**.
+
+**One-time setup on staging:** in staging's own `config/app.php`, add the line
+below. Never add it on the live portal.
+```php
+define('APP_ENV', 'staging');
+```
+That makes staging show an orange "STAGING" bar, never send email (each one
+shows as "Skipped" under Settings → Email), and gives the Owner
+**Settings → Load production copy**.
+
+**Optional, one-time: copy straight from the live database.** On the staging
+server only, copy `config/staging.sample.php` to `config/staging.php` and fill in:
+- `from`: the live database (host, name, user, password). It is only read. Best
+  with a MySQL user that can only read it (cPanel → MySQL Databases: a new user
+  added to the live database with just SELECT and SHOW VIEW).
+- `to`: the staging database. Leave its `dbName` empty to use staging's own
+  database (the one in `config/database.php`), which is what you normally want.
+
+`config/staging.php` holds the live password: never put it in git or on the live
+portal. The Load production copy page shows both databases and whether each one
+connects; it refuses if From and To are the same database.
+
+**Each release:**
+1. Staging: upload the new code, then Settings → **Load production copy**, and either
+   - **Copy live data to staging** (needs `config/staging.php`), type `REPLACE`; or
+   - on the live portal download Settings → **Backup** (`.sql`), then upload that file
+     on staging and type `REPLACE`. The whole file is checked first, so a cut-off
+     download changes nothing.
+
+   Staging's data is replaced; the live portal is never written to.
+2. Staging: run `sql/deploy_database.sql`, sign in with your **live** password and
+   test the pages the release changes.
+3. When it all works, do the steps above on the live portal.
+
+If the file is too big to upload, raise `upload_max_filesize` and `post_max_size`
+for the staging site in cPanel → MultiPHP INI Editor, or upload it as `.sql.gz`.
+Uploaded receipts, photos and videos are not in the database, so they may show
+as missing on staging. Delete the backup file from your computer afterwards; it
+holds real students' details.
+
+---
+
+## 2026-12 — Co-teaching, feedback, new roles & permissions
+
+### What this release adds
+- **Co-teaching:** several teachers per class date (Settings → Teaching rules sets
+  the maximum, default 5) and a per-branch "check teachers' location" switch.
+- **Feedback** form in the menu (saved and emailed).
+- **New roles & permissions** tables. They arrive **switched off**: every area
+  keeps following the old permission table, so nobody's access changes. The
+  Roles & permissions screens stay hidden until you turn on
+  *Roles & permissions (new)* in Feature switches.
+
+### Deploy steps
+1. Back up, then upload the code (steps 1–2 above).
+2. Run **one** file, `sql/deploy_database.sql` (see "How to deploy" above):
+   ```
+   mysql -u <user> -p <database> < sql/deploy_database.sql
+   ```
+   (Optional: the app does the same on its first page load. Running it
+   first is just more predictable.)
+3. Sign in as the Owner. On that first sign-in the app fills in the built-in roles
+   and gives every account its main role, copied from its current role.
+4. Check: Students, Today and Payments open as before. A teacher can still check
+   in. Then re-baseline the File Integrity Monitor.
+
+Tested on the production backup of 2026-12-07 (11_release) and of 2026-12-10
+(`deploy_database.sql`): the file runs twice without errors, every account gets
+its role with 0 differences, and every page opens for each role exactly as
+before. On the 2026-12-10 backup, `deploy_database.sql` leaves exactly the same
+tables and data as the old `11_release` file did.
+
+### Don't run yet
+`database/migrations/2026-12-08_access_phase5_drop_users_role.sql` removes the
+old `users.role` column. Run it only later, after the new roles have been
+switched on and checked on production, and after a backup.
+
+### Rollback
+Upload the previous code. The old code ignores the new roles tables, feedback
+table and `location_check`, and `users.role` is still kept up to date.
+
+One thing must be put back: the old code expects **one teacher per class
+date**. With the new key it would add a second teacher instead of replacing
+the first. Put the old key back, which only works if no class date has two
+teachers yet:
+```sql
+-- Any class dates with more than one teacher? Must return no rows.
+SELECT class_session_id, session_date, COUNT(*) FROM class_session_teacher_assignments
+GROUP BY class_session_id, session_date HAVING COUNT(*) > 1;
+
+ALTER TABLE class_session_teacher_assignments
+    ADD UNIQUE KEY uniq_session_teacher_date (class_session_id, session_date),
+    DROP INDEX uniq_session_date_teacher;
+```
+
+### Files
+| File | Purpose | Required? |
+|------|---------|-----------|
+| `sql/deploy_database.sql` | Everything below plus all earlier releases, in one file | Yes |
+| `sql/archive/11_release_2026_12.sql` | (reference) Feedback table, co-teaching key, `branches.location_check`, `app_settings`, the six roles tables, the switched-off feature switch | Recommended (the app also does it itself) |
+
+---
+
 ## 2026-06-19 — Packages, Levels & Credits (Phase 1: package setup)
 
 ### What this release adds
@@ -30,7 +153,7 @@ Application source code (PHP, CSS, JS) deploys normally via git pull.
 1. **Pull the source code** (git) to production as usual.
 2. **Run the schema migration** against the production database:
    ```
-   mysql -u <user> -p <database> < sql/01_packages_levels_credits.sql
+   mysql -u <user> -p <database> < sql/archive/01_packages_levels_credits.sql
    ```
    > Not strictly required — the app self-creates these tables on first load via
    > `ensure_packages_schema()` — but running it explicitly is the clean, auditable
@@ -41,7 +164,7 @@ Application source code (PHP, CSS, JS) deploys normally via git pull.
    or re-price per branch afterwards in the UI. Skip if the client will enter
    packages manually:
    ```
-   mysql -u <user> -p <database> < sql/02_packages_seed_pdf_optional.sql
+   mysql -u <user> -p <database> < sql/archive/02_packages_seed_pdf_optional.sql
    ```
    > Requires at least one ACTIVE branch to exist, otherwise it seeds no packages.
 4. **Verify**: log in as admin → the **Packages** item appears in the sidebar →
@@ -62,8 +185,8 @@ risk to current billing/attendance.
 ### Files
 | File | Purpose | Required? |
 |------|---------|-----------|
-| `sql/01_packages_levels_credits.sql` | Creates the 3 tables + registers feature flag | Yes (or rely on runtime auto-create) |
-| `sql/02_packages_seed_pdf_optional.sql` | Loads the PDF catalogue (programmes/levels/18 packages) | Optional |
+| `sql/archive/01_packages_levels_credits.sql` | Creates the 3 tables + registers feature flag | Yes (or rely on runtime auto-create) |
+| `sql/archive/02_packages_seed_pdf_optional.sql` | Loads the PDF catalogue (programmes/levels/18 packages) | Optional |
 
 ### Not in this phase (planned next)
 - **Phase 4** — attendance deducts 1 credit per session; one-time fee catalog
@@ -94,7 +217,7 @@ model is a **full replacement** of flat per-class fees.
 1. Pull source (git).
 2. Run the migration (after `03_*.sql`):
    ```
-   mysql -u <user> -p <database> < sql/04_package_billing.sql
+   mysql -u <user> -p <database> < sql/archive/04_package_billing.sql
    ```
    > Or rely on runtime `ensure_package_billing_columns()` (runs on the billing pages).
 3. Verify: Billing → **Bill Packages** → create an invoice → **Record** full payment →
@@ -112,7 +235,7 @@ ALTER TABLE student_class_payments
 ### Files
 | File | Purpose | Required? |
 |------|---------|-----------|
-| `sql/04_package_billing.sql` | Adds package columns to `student_class_payments`, makes `class_id` nullable | Yes (or rely on runtime auto-create) |
+| `sql/archive/04_package_billing.sql` | Adds package columns to `student_class_payments`, makes `class_id` nullable | Yes (or rely on runtime auto-create) |
 
 ### Follow-ups — now resolved (Phase 4 pass)
 All billing pages are package-aware: `transactions.php`, `proofs.php`,
@@ -141,7 +264,7 @@ package invoice reverts), and the **student portal** payment history & detail.
 1. Pull source (git).
 2. Run the migration (after `04_*.sql`):
    ```
-   mysql -u <user> -p <database> < sql/05_fee_catalog.sql
+   mysql -u <user> -p <database> < sql/archive/05_fee_catalog.sql
    ```
    > `classes.level_id` was already added by `03_credits_engine.sql`. Runtime
    > `ensure_fee_catalog_schema()` / `ensure_package_billing_columns()` also self-heal.
@@ -162,7 +285,7 @@ ALTER TABLE student_class_payments DROP COLUMN item_label;
 ### Files
 | File | Purpose | Required? |
 |------|---------|-----------|
-| `sql/05_fee_catalog.sql` | Creates `fee_catalog`, adds `item_label`, seeds PDF fees | Yes (or rely on runtime auto-create) |
+| `sql/archive/05_fee_catalog.sql` | Creates `fee_catalog`, adds `item_label`, seeds PDF fees | Yes (or rely on runtime auto-create) |
 
 ---
 
@@ -224,7 +347,7 @@ Then record a package payment in full → the student gets a "Payment received" 
 1. Pull source (git) as usual.
 2. Run the migration (after `01_*.sql`):
    ```
-   mysql -u <user> -p <database> < sql/03_credits_engine.sql
+   mysql -u <user> -p <database> < sql/archive/03_credits_engine.sql
    ```
    > Or rely on runtime `ensure_credits_schema()`, which creates the same tables and
    > adds `classes.level_id` on first load of any Packages/Credits page.
@@ -243,7 +366,7 @@ ALTER TABLE classes DROP COLUMN level_id;   -- only if it was added by this rele
 ### Files
 | File | Purpose | Required? |
 |------|---------|-----------|
-| `sql/03_credits_engine.sql` | Creates `credit_ledger`, `student_subscriptions`, adds `classes.level_id` | Yes (or rely on runtime auto-create) |
+| `sql/archive/03_credits_engine.sql` | Creates `credit_ledger`, `student_subscriptions`, adds `classes.level_id` | Yes (or rely on runtime auto-create) |
 
 ---
 
@@ -272,7 +395,7 @@ header comment.
    this step is just to stay current.
 2. Run the migration:
    ```
-   mysql -u <user> -p <database> < sql/09_performance_indexes.sql
+   mysql -u <user> -p <database> < sql/archive/09_performance_indexes.sql
    ```
    No runtime PHP equivalent — unlike a missing column, a missing index only
    makes a query slower, never wrong, so there's nothing to self-heal at
@@ -294,7 +417,7 @@ ALTER TABLE student_class_payments DROP INDEX idx_scp_student_status, DROP INDEX
 ### Files
 | File | Purpose | Required? |
 |------|---------|-----------|
-| `sql/09_performance_indexes.sql` | Adds 27 indexes across 11 base tables | Recommended (safe to skip — app works identically, just slower on large tables) |
+| `sql/archive/09_performance_indexes.sql` | Adds 27 indexes across 11 base tables | Recommended (safe to skip — app works identically, just slower on large tables) |
 
 ---
 
@@ -325,7 +448,7 @@ ALTER TABLE student_class_payments DROP INDEX idx_scp_student_status, DROP INDEX
 1. Pull source (git).
 2. Run the migration:
    ```
-   mysql -u <user> -p <database> < sql/10_student_deposits.sql
+   mysql -u <user> -p <database> < sql/archive/10_student_deposits.sql
    ```
    > Or rely on runtime `ensure_deposits_schema()` / `ensure_package_billing_columns()`,
    > which create the same table/column on first load of any billing page.
@@ -343,4 +466,4 @@ ALTER TABLE student_class_payments DROP COLUMN fee_catalog_id;
 ### Files
 | File | Purpose | Required? |
 |------|---------|-----------|
-| `sql/10_student_deposits.sql` | Creates `student_deposits`, adds `student_class_payments.fee_catalog_id` | Yes (or rely on runtime auto-create) |
+| `sql/archive/10_student_deposits.sql` | Creates `student_deposits`, adds `student_class_payments.fee_catalog_id` | Yes (or rely on runtime auto-create) |

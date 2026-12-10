@@ -83,6 +83,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } elseif (!can_access_branch($branchId)) {
         // Posting another branch's id would move the class out of scope.
         $error = 'You may only assign classes to your own branch.';
+    } elseif ($teacherId !== null && $teacherId !== ((int)($class['teacher_id'] ?? 0) ?: null)
+        && !teacher_can_teach_branch($pdo, $teacherId, $branchId)) {
+        // The picker only offers this branch's teachers; check the posted one too.
+        $error = 'That teacher does not work at this branch.';
     } elseif (!is_valid_fee_type($feeType)) {
         $error = 'Invalid fee type.';
     } elseif ($feeAmount < 0) {
@@ -211,7 +215,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
-            audit_log('UPDATE_CLASS', 'CLASSES', 'Updated class ID ' . $id . ' (' . $className . ')');
+            // Activity log: names for the branch and teacher ids, weekly times
+            // as words, and the before → after of every field that changed.
+            $auditNames = function (string $sql, array $ids) use ($pdo): array {
+                $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+                if (!$ids) {
+                    return [];
+                }
+                $q = $pdo->prepare(sprintf($sql, implode(',', array_fill(0, count($ids), '?'))));
+                $q->execute($ids);
+                return $q->fetchAll(PDO::FETCH_KEY_PAIR);
+            };
+            $auditBranchNames  = $auditNames("SELECT id, branch_name FROM branches WHERE id IN (%s)", [$class['branch_id'], $branchId]);
+            $auditTeacherNames = $auditNames("SELECT t.id, u.full_name FROM teachers t JOIN users u ON u.id = t.user_id WHERE t.id IN (%s)", [$class['teacher_id'], $teacherId]);
+            $auditTimes = fn(array $list) => implode(', ', array_map(
+                fn($s) => ucfirst(strtolower(substr($s['day_of_week'], 0, 3))) . ' ' . date('g:i a', strtotime($s['start_time'])) . '–' . date('g:i a', strtotime($s['end_time'])),
+                array_filter($list, fn($s) => ($s['day_of_week'] ?? '') !== '')
+            ));
+            $auditDate = fn($d) => $d ? date('j M Y', strtotime((string)$d)) : '—';
+            $auditAfter = [
+                'class_code' => $classCode, 'class_name' => $className, 'branch_id' => $branchId,
+                'teacher_id' => $teacherId, 'subject' => $subject !== '' ? $subject : null,
+                'fee_type' => $feeType, 'fee_amount' => $feeAmount,
+                'start_date' => $startDate !== '' ? $startDate : null, 'end_date' => $endDate !== '' ? $endDate : null,
+                'status' => $status,
+            ];
+            $auditChanges = audit_changes($class, $auditAfter, [
+                'class_name' => 'Name',
+                'class_code' => 'Code',
+                'branch_id'  => ['Branch', fn($v) => $auditBranchNames[(int)$v] ?? ('#' . $v)],
+                'teacher_id' => ['Teacher', fn($v) => $auditTeacherNames[(int)$v] ?? ('#' . $v)],
+                'subject'    => 'Subject',
+                'fee_type'   => ['Fee type', 'audit_words'],
+                'fee_amount' => ['Fee', 'audit_money'],
+                'start_date' => ['Start date', $auditDate],
+                'end_date'   => ['End date', $auditDate],
+                'status'     => ['Status', 'audit_words'],
+            ]);
+            $auditOldTimes = $auditTimes($classSessions);
+            $auditNewTimes = $auditTimes($sessions);
+            if ($auditOldTimes !== $auditNewTimes) {
+                $auditChanges[] = ['Weekly times', $auditOldTimes ?: '—', $auditNewTimes ?: '—'];
+            }
+            audit_log('UPDATE_CLASS', 'CLASSES',
+                'Edited class ' . $className . ' (' . $classCode . ')'
+                . ' at ' . ($auditBranchNames[$branchId] ?? 'branch #' . $branchId)
+                . ($auditChanges ? '' : ' — nothing changed'),
+                ['entity' => ['class', $id, $className . ' (' . $classCode . ')'], 'branch' => $branchId, 'changes' => $auditChanges]);
 
             redirect('modules/admin/classes/index.php');
         } catch (PDOException $e) {

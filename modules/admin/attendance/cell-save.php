@@ -172,6 +172,23 @@ if ($isTeacher && session_has_teacher($occTeachers, (int)$teacher['id'])) {
 $currentLevel = student_current_level($pdo, $studentId);
 $levelId      = $currentLevel ? (int)$currentLevel['level_id'] : 0;
 
+// For the activity log: the mark before this save, and the names it reads with.
+$prevStmt = $pdo->prepare("
+    SELECT status FROM attendance
+    WHERE student_id = :s AND class_id = :c AND class_session_id = :cs AND attendance_date = :d
+    LIMIT 1
+");
+$prevStmt->execute(['s' => $studentId, 'c' => (int)$session['class_id'], 'cs' => $classSessionId, 'd' => $date]);
+$prevStatus = $prevStmt->fetchColumn() ?: 'UNMARKED';
+$namesStmt = $pdo->prepare("
+    SELECT u.full_name, s.student_code, c.class_name
+    FROM students s JOIN users u ON u.id = s.user_id, classes c
+    WHERE s.id = :s AND c.id = :c
+    LIMIT 1
+");
+$namesStmt->execute(['s' => $studentId, 'c' => (int)$session['class_id']]);
+$names = $namesStmt->fetch() ?: [];
+
 try {
     $pdo->beginTransaction();
     save_attendance_cell($pdo, [
@@ -188,11 +205,22 @@ try {
     cell_fail(500, 'Failed to save attendance.');
 }
 
-audit_log(
-    'SAVE_ATTENDANCE_CELL',
-    'ATTENDANCE',
-    'Set student ' . $studentId . ' to ' . $status . ' for class session ' . $classSessionId . ' on ' . $date
-);
+if ($prevStatus !== $status) {
+    $studentName = ($names['full_name'] ?? ('Student #' . $studentId)) . (!empty($names['student_code']) ? ' (' . $names['student_code'] . ')' : '');
+    $dayText     = date('D j M Y', strtotime($date));
+    $markWords   = static fn($v) => $v === 'UNMARKED' ? 'Not marked' : ($v === 'MC' ? 'MC' : audit_words($v));
+    audit_log(
+        'SAVE_ATTENDANCE_CELL',
+        'ATTENDANCE',
+        ($status === 'UNMARKED' ? 'Cleared the mark of ' . $studentName : 'Marked ' . $studentName . ' as ' . $markWords($status))
+            . ' for ' . ($names['class_name'] ?? ('class #' . $session['class_id'])) . ', ' . $dayText,
+        [
+            'entity'  => ['class', (int)$session['class_id']],
+            'branch'  => (int)$session['branch_id'],
+            'changes' => [[$studentName . ', ' . date('j M', strtotime($date)), $markWords($prevStatus), $markWords($status)]],
+        ]
+    );
+}
 
 // Report back the student's fresh balance for the resolved level so the register
 // can update the credit badge live, without a page reload.

@@ -41,8 +41,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $referenceNo = trim($_POST['reference_no'] ?? '');
     $remarks = trim($_POST['remarks'] ?? '');
 
+    // What is still owed on this bill (a paid or waived bill owes nothing).
+    $outstanding = round((float)$payment['amount_due'] - (float)$payment['amount_paid'], 2);
+
     if ($amount <= 0) {
         $error = 'Payment amount must be greater than 0.';
+    } elseif (!in_array($paymentMethod, ['CASH', 'BANK_TRANSFER', 'ONLINE_TRANSFER', 'CARD', 'E_WALLET', 'OTHER'], true)) {
+        $error = 'Please choose how they paid.';
+    } elseif ($outstanding <= 0) {
+        $error = 'This bill is already fully paid.';
+    } elseif (round($amount, 2) > $outstanding) {
+        $error = 'That is more than is owed on this bill (RM' . number_format($outstanding, 2) . ').';
     } else {
         try {
             $pdo->beginTransaction();
@@ -139,8 +148,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             audit_log(
                 'RECORD_PAYMENT',
                 'BILLING',
-                'Recorded payment RM' . number_format($amount, 2) . ' for billing ID ' . $id
-                . ($creditsGranted ? ' (credits granted)' : '')
+                'Recorded a payment of RM' . number_format($amount, 2) . ' (' . audit_words($paymentMethod) . ') from '
+                . ($payment['student_name'] ?? 'the student') . ' on bill #' . $id
+                . ($creditsGranted ? '; the package credits were given' : ''),
+                ['entity' => ['bill', $id], 'changes' => [
+                    ['Paid', audit_money($payment['amount_paid']), audit_money($newPaidAmount)],
+                    ['Status', audit_words($payment['payment_status']), audit_words($newStatus)],
+                ]]
             );
 
             // Best-effort notification to the student once the invoice is fully paid.

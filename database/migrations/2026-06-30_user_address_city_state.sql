@@ -13,7 +13,7 @@
 -- View User pages (display).
 --
 -- Backfill note: this migration originally shipped only as
--- deployemnt_folder/sql/07_user_address_city_state.sql and was never copied
+-- deployemnt_folder/sql/archive/07_user_address_city_state.sql and was never copied
 -- into this tracked migrations/ folder. Content is unchanged from that file;
 -- this just closes the gap so migrations/ and deployemnt_folder/sql/ agree.
 --

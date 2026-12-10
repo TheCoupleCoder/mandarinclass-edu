@@ -4,7 +4,7 @@ $pageTitle = 'Time Travel (Testing)';
 require_once __DIR__ . '/../../includes/header.php';
 
 // SUPER_ADMIN only, and only where simulation is permitted (localhost).
-if (current_user_role() !== ROLE_SUPER_ADMIN || !sim_date_enabled()) {
+if (!access_gate('@system.time_travel', current_user_role() === ROLE_SUPER_ADMIN) || !sim_date_enabled()) {
     redirect('index.php');
 }
 
@@ -21,7 +21,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Please choose a valid date.';
         } else {
             $_SESSION['sim_date'] = $date;
-            audit_log('SET_SIM_DATE', 'SYSTEM', 'Simulated date set to ' . $date);
+            audit_log('SET_SIM_DATE', 'SYSTEM', 'Pretended today is ' . $date . ' (this browser only)');
             $success = 'Simulated date set to ' . $date . '. The whole app now treats this as "today".';
         }
     } elseif ($action === 'clear') {

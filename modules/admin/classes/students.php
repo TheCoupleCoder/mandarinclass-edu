@@ -109,7 +109,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $insStmt->execute(['s' => $sid, 'c' => $classId]);
                     open_enrollment_period($pdo, $sid, $classId, app_today('Y-m-d H:i:s'));
                     $pdo->commit();
-                    audit_log('ENROLL_STUDENT', 'CLASSES', 'Enrolled student ID ' . $sid . ' into class ID ' . $classId);
+                    // Label and branch passed in, so no extra lookups per student.
+                    audit_log('ENROLL_STUDENT', 'CLASSES',
+                        'Enrolled ' . $nameOf($sid) . ' in ' . $class['class_name'] . ' (' . $class['class_code'] . ') at ' . $class['branch_name'],
+                        ['entity' => ['student', $sid, $nameOf($sid)], 'branch' => (int)$class['branch_id']]);
                     $okCount++;
                 } catch (PDOException $e) {
                     $pdo->rollBack();
@@ -136,7 +139,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 close_enrollment_period($pdo, $studentId, $classId, app_today('Y-m-d H:i:s'));
                 $pdo->commit();
 
-                audit_log('UNENROLL_STUDENT', 'CLASSES', 'Removed student ID ' . $studentId . ' from class ID ' . $classId);
+                $auditStu = $pdo->prepare("SELECT CONCAT(u.full_name, ' (', s.student_code, ')') FROM students s JOIN users u ON u.id = s.user_id WHERE s.id = :id");
+                $auditStu->execute(['id' => $studentId]);
+                $auditStuName = (string)($auditStu->fetchColumn() ?: 'Student #' . $studentId);
+                audit_log('UNENROLL_STUDENT', 'CLASSES',
+                    'Removed ' . $auditStuName . ' from ' . $class['class_name'] . ' (' . $class['class_code'] . ') at ' . $class['branch_name'],
+                    ['entity' => ['student', $studentId, $auditStuName], 'branch' => (int)$class['branch_id']]);
                 $success = 'Student removed from class. Their enrollment period has been closed.';
             } catch (PDOException $e) {
                 $pdo->rollBack();
@@ -536,4 +544,5 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 })();
 </script>
 
+<?php if (audit_can_read()): ?><div class="page-content"><?php audit_history_panel($pdo, 'class', $classId); ?></div><?php endif; ?>
 <?php require_once __DIR__ . '/../../../includes/footer.php'; ?>

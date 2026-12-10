@@ -157,8 +157,8 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
 -- =============================================================================
 -- SECTION 6 — User & Branch address: City & State
--- Mirrors: deployemnt_folder/sql/07_user_address_city_state.sql,
---          deployemnt_folder/sql/08_branch_address_city_state.sql
+-- Mirrors: deployemnt_folder/sql/archive/07_user_address_city_state.sql,
+--          deployemnt_folder/sql/archive/08_branch_address_city_state.sql
 -- Depends on: legacy `users` / `branches` tables (Section 1)
 -- =============================================================================
 
@@ -880,6 +880,56 @@ SET @idx := (SELECT COUNT(*) FROM information_schema.STATISTICS
 SET @sql := IF(@idx = 0, 'ALTER TABLE audit_logs ADD INDEX idx_al_user (user_id)', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+-- Activity log (2026-12): who acted (and the Owner behind "Log in as"),
+-- which record, its branch, and before -> after values. Owner-only page;
+-- entries older than one year are removed by the app. Safe to re-run.
+
+SET @has := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND COLUMN_NAME = 'real_user_id');
+SET @sql := IF(@has = 0, 'ALTER TABLE audit_logs ADD COLUMN real_user_id INT UNSIGNED NULL AFTER user_id', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND COLUMN_NAME = 'actor_name');
+SET @sql := IF(@has = 0, 'ALTER TABLE audit_logs ADD COLUMN actor_name VARCHAR(150) NULL AFTER real_user_id', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND COLUMN_NAME = 'entity_type');
+SET @sql := IF(@has = 0, 'ALTER TABLE audit_logs ADD COLUMN entity_type VARCHAR(30) NULL AFTER description', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND COLUMN_NAME = 'entity_id');
+SET @sql := IF(@has = 0, 'ALTER TABLE audit_logs ADD COLUMN entity_id INT UNSIGNED NULL AFTER entity_type', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND COLUMN_NAME = 'entity_label');
+SET @sql := IF(@has = 0, 'ALTER TABLE audit_logs ADD COLUMN entity_label VARCHAR(190) NULL AFTER entity_id', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND COLUMN_NAME = 'branch_id');
+SET @sql := IF(@has = 0, 'ALTER TABLE audit_logs ADD COLUMN branch_id INT NULL AFTER entity_label', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has := (SELECT COUNT(*) FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND COLUMN_NAME = 'changes');
+SET @sql := IF(@has = 0, 'ALTER TABLE audit_logs ADD COLUMN changes TEXT NULL AFTER branch_id', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND INDEX_NAME = 'idx_al_entity');
+SET @sql := IF(@has = 0, 'ALTER TABLE audit_logs ADD INDEX idx_al_entity (entity_type, entity_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+SET @has := (SELECT COUNT(*) FROM information_schema.STATISTICS
+    WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'audit_logs' AND INDEX_NAME = 'idx_al_branch');
+SET @sql := IF(@has = 0, 'ALTER TABLE audit_logs ADD INDEX idx_al_branch (branch_id)', 'SELECT 1');
+PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+
+
 
 -- =============================================================================
 -- SECTION 18 — Flexible classes: any teacher, per-student level, drop-in booking
@@ -1039,5 +1089,70 @@ SET @sql := IF(@idx = 0,
     'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
+
+-- Permission redesign (phase 1, shadow mode) — see includes/access.php
+CREATE TABLE IF NOT EXISTS roles (
+    id          INT AUTO_INCREMENT PRIMARY KEY,
+    role_key    VARCHAR(40)  NULL,
+    legacy_role VARCHAR(20)  NULL,
+    name        VARCHAR(80)  NOT NULL,
+    description VARCHAR(255) NOT NULL DEFAULT '',
+    portal      ENUM('office','teacher','student','none') NOT NULL DEFAULT 'office',
+    branch_rule ENUM('all','chosen','own') NOT NULL DEFAULT 'all',
+    is_owner    TINYINT(1) NOT NULL DEFAULT 0,
+    is_builtin  TINYINT(1) NOT NULL DEFAULT 0,
+    created_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_role_key (role_key),
+    UNIQUE KEY uniq_legacy_role (legacy_role),
+    UNIQUE KEY uniq_role_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS role_areas (
+    role_id  INT NOT NULL,
+    area_key VARCHAR(40) NOT NULL,
+    level    ENUM('none','view','edit','full') NOT NULL DEFAULT 'none',
+    PRIMARY KEY (role_id, area_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS role_actions (
+    role_id    INT NOT NULL,
+    action_key VARCHAR(60) NOT NULL,
+    PRIMARY KEY (role_id, action_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS user_roles (
+    id         INT AUTO_INCREMENT PRIMARY KEY,
+    user_id    INT NOT NULL,
+    role_id    INT NOT NULL,
+    is_home    TINYINT(1) NOT NULL DEFAULT 0,
+    created_by INT NULL,
+    created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_user_role (user_id, role_id),
+    KEY idx_user_roles_role (role_id),
+    KEY idx_user_roles_home (user_id, is_home)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS user_role_branches (
+    user_role_id INT NOT NULL,
+    branch_id    INT NOT NULL,
+    PRIMARY KEY (user_role_id, branch_id),
+    KEY idx_urb_branch (branch_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS access_mismatches (
+    id           INT AUTO_INCREMENT PRIMARY KEY,
+    page         VARCHAR(190) NOT NULL,
+    role         VARCHAR(20)  NOT NULL,
+    method       VARCHAR(8)   NOT NULL,
+    old_verdict  VARCHAR(10)  NOT NULL,
+    new_verdict  VARCHAR(10)  NOT NULL,
+    new_reason   VARCHAR(255) NOT NULL DEFAULT '',
+    hits         INT NOT NULL DEFAULT 1,
+    last_user_id INT NULL,
+    first_seen   TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    last_seen    TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE KEY uniq_mismatch (page, role, method, old_verdict, new_verdict)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 SET FOREIGN_KEY_CHECKS = 1;

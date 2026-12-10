@@ -14,7 +14,7 @@
 $pageTitle = 'Teaching rules';
 require_once __DIR__ . '/../../../includes/header.php';
 
-if (!is_admin_role() || current_user_role() === ROLE_BRANCH_ADMIN) {
+if (!access_gate('setup:edit', is_admin_role() && current_user_role() !== ROLE_BRANCH_ADMIN)) {
     redirect('index.php');
 }
 
@@ -33,7 +33,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $before = max_teachers_per_class($pdo);
         set_app_setting($pdo, 'max_teachers_per_class', (string)$max);
-        audit_log('UPDATE_SETTING', 'SETTINGS', 'Max teachers per class: ' . $before . ' → ' . $max);
+        audit_log('UPDATE_SETTING', 'SETTINGS', 'Changed how many teachers can teach one class date', [
+            'entity' => ['setting', 0, 'Teaching rules'],
+            'changes' => [['Teachers per class date', (string)$before, (string)$max]],
+        ]);
         $success = $max === 1
             ? 'Saved. Each class date now has one teacher.'
             : 'Saved. Up to ' . $max . ' teachers can now teach the same class date.';

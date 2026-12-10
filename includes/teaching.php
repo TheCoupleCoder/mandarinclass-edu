@@ -514,7 +514,7 @@ function teacher_clock_minutes(?array $clock): int
  * ok | live | missing | noclock | late | edited | covered | notheld | notyet.
  * Newest first. Used by "My hours", the admin Teachers page and the report.
  */
-function teacher_hours_log(PDO $pdo, int $teacherId, string $start, string $end): array
+function teacher_hours_log(PDO $pdo, int $teacherId, string $start, string $end, ?array $branchIds = null): array
 {
     ensure_teacher_clock_table($pdo);
     ensure_class_session_teacher_assignments_table($pdo);
@@ -538,7 +538,7 @@ function teacher_hours_log(PDO $pdo, int $teacherId, string $start, string $end)
     $ph = implode(',', array_fill(0, count($ids), '?'));
     $sStmt = $pdo->prepare("
         SELECT cs.id, cs.start_time, cs.end_time, c.class_name, c.class_code,
-               COALESCE(c.is_online, 0) AS is_online, b.branch_name
+               COALESCE(c.is_online, 0) AS is_online, b.branch_name, c.branch_id
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
         INNER JOIN branches b ON c.branch_id = b.id
@@ -546,7 +546,13 @@ function teacher_hours_log(PDO $pdo, int $teacherId, string $start, string $end)
     ");
     $sStmt->execute($ids);
     $sess = [];
+    // $branchIds (office reports): only classes at these branches. A teacher
+    // who also works at other branches must not show those classes there.
+    $keepBranch = $branchIds === null ? null : array_map('intval', $branchIds);
     foreach ($sStmt->fetchAll() as $r) {
+        if ($keepBranch !== null && !in_array((int)$r['branch_id'], $keepBranch, true)) {
+            continue;
+        }
         $sess[(int)$r['id']] = $r;
     }
     $clocks = teacher_clock_map($pdo, $teacherId, $start, $end);

@@ -154,9 +154,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $pdo->commit();
 
+            // The visitor is not signed in, so the entry reads "Visitor" and
+            // sits on the registration's own history.
+            $proofWords = [
+                'PAID'  => 'Sent their payment proof',
+                'AMEND' => 'Sent a new payment proof after the last one was sent back',
+            ][$nextStatus] ?? 'Sent another copy of their payment proof';
+            $proofChanges = [['Payment proof', '—', 'Received: ' . $uploaded['original_name']]];
+            if ($nextStatus) {
+                $proofChanges[] = ['Status', enrolment_status_label($prevStatus), enrolment_status_label($nextStatus)];
+            }
+            if ($payerNote !== null) {
+                $proofChanges[] = ['Note from visitor', audit_value($submission['payer_note'] ?? null), $payerNote];
+            }
             audit_log('PUBLIC_ENROLMENT_PAID', 'ENROLMENT',
-                'Payment proof uploaded for ' . $submission['reference_code']
-                . ($nextStatus ? ' — status ' . $prevStatus . ' → ' . $nextStatus : ' — additional proof'));
+                $proofWords . ' for registration ' . $submission['reference_code']
+                . ($nextStatus === 'AMEND' && !empty($submission['rejection_reason'])
+                    ? ' (it was sent back because: ' . $submission['rejection_reason'] . ')' : ''),
+                [
+                    'entity'  => ['registration', $submissionId, '#' . $submissionId . ' · ' . ($submission['full_name'] ?? $submission['reference_code'])],
+                    'changes' => $proofChanges,
+                ]);
 
             if ($nextStatus === 'PAID') {
                 $fresh = enrolment_find_by_token($pdo, $token);

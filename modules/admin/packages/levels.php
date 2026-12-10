@@ -35,7 +35,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $newStatus = $row['status'] === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE';
             $pdo->prepare("UPDATE levels SET status = :s WHERE id = :id")
                 ->execute(['s' => $newStatus, 'id' => $id]);
-            audit_log('TOGGLE_LEVEL', 'PACKAGES', 'Level ID ' . $id . ' -> ' . $newStatus);
+            audit_log('TOGGLE_LEVEL', 'PACKAGES', ($newStatus === 'ACTIVE' ? 'Turned on' : 'Turned off') . ' level #' . $id, [
+                'changes' => [['Status', audit_words($row['status']), audit_words($newStatus)]],
+            ]);
             $programmeId = (int)$row['programme_id'];
         }
         redirect('modules/admin/packages/levels.php?programme_id=' . $programmeId);

@@ -4,6 +4,9 @@ require_once __DIR__ . '/mailer.php'; // SMTP mailer + send_email() helper
 
 function redirect(string $path): void
 {
+    if (function_exists('access_shadow_note_redirect')) {
+        access_shadow_note_redirect($path); // permission shadow mode (includes/access.php)
+    }
     header('Location: ' . BASE_URL . '/' . ltrim($path, '/'));
     exit;
 }
@@ -304,7 +307,12 @@ function client_ip(): string
     return $remote;
 }
 
-function audit_log($action, $module, $description = '')
+/**
+ * Writes one activity-log entry. $ctx (optional, see includes/audit.php):
+ * 'entity' => [type, id, label?], 'branch' => id, 'changes' => list or
+ * audit_changes(...). Never stops the request if logging fails.
+ */
+function audit_log($action, $module, $description = '', array $ctx = [])
 {
     try {
         require_once __DIR__ . '/../config/database.php';
@@ -314,36 +322,65 @@ function audit_log($action, $module, $description = '')
 
         $userId = $_SESSION['user_id'] ?? null;
         $ipAddress = client_ip() ?: null;
-        $userAgent = $_SERVER['HTTP_USER_AGENT'] ?? null;
+        $userAgent = isset($_SERVER['HTTP_USER_AGENT']) ? mb_substr((string)$_SERVER['HTTP_USER_AGENT'], 0, 500) : null;
 
-        $stmt = $pdo->prepare("
-            INSERT INTO audit_logs (
-                user_id,
-                action,
-                module,
-                description,
-                ip_address,
-                user_agent
-            ) VALUES (
-                :user_id,
-                :action,
-                :module,
-                :description,
-                :ip_address,
-                :user_agent
-            )
-        ");
-        
-        // DISABLE THIS FOR NOW, audit_log eats up db space
-        $stmt->execute([
+        // Who: the signed-in account, and the Owner behind it while using
+        // "Log in as". The name is kept so the entry reads after a delete.
+        $realUserId = !empty($_SESSION['impersonator_id']) ? (int)$_SESSION['impersonator_id'] : null;
+        $actorName  = isset($_SESSION['full_name']) ? mb_substr((string)$_SESSION['full_name'], 0, 150) : null;
+
+        // Which record, at which branch, and what changed.
+        $entityType = $entityId = $entityLabel = $branchId = $changes = null;
+        if (!empty($ctx['entity']) && is_array($ctx['entity'])) {
+            $entityType  = (string)$ctx['entity'][0];
+            $entityId    = (int)($ctx['entity'][1] ?? 0) ?: null;
+            $entityLabel = $ctx['entity'][2] ?? null;
+            if ($entityLabel === null && $entityId && function_exists('audit_entity_label')) {
+                $entityLabel = audit_entity_label($pdo, $entityType, $entityId);
+            }
+            $entityLabel = $entityLabel !== null ? mb_substr((string)$entityLabel, 0, 190) : null;
+        }
+        if (array_key_exists('branch', $ctx)) {
+            $branchId = $ctx['branch'] !== null ? (int)$ctx['branch'] : null;
+        } elseif ($entityType && $entityId && function_exists('audit_entity_branch')) {
+            $branchId = audit_entity_branch($pdo, $entityType, $entityId);
+        }
+        if (!empty($ctx['changes']) && is_array($ctx['changes'])) {
+            $changes = json_encode(array_values($ctx['changes']), JSON_UNESCAPED_UNICODE);
+        }
+
+        $row = [
             'user_id' => $userId,
+            'real_user_id' => $realUserId,
+            'actor_name' => $actorName,
             'action' => $action,
             'module' => $module,
             'description' => $description,
+            'entity_type' => $entityType,
+            'entity_id' => $entityId,
+            'entity_label' => $entityLabel,
+            'branch_id' => $branchId,
+            'changes' => $changes,
             'ip_address' => $ipAddress,
-            'user_agent' => $userAgent
-        ]);
-    } catch (Exception $e) {
+            'user_agent' => $userAgent,
+        ];
+        $sql = "INSERT INTO audit_logs (" . implode(', ', array_keys($row)) . ") VALUES (:" . implode(', :', array_keys($row)) . ")";
+        try {
+            $pdo->prepare($sql)->execute($row);
+        } catch (PDOException $e) {
+            // First entry after the deploy: add the new columns, then retry.
+            if (!function_exists('audit_ensure_schema')) {
+                throw $e;
+            }
+            audit_ensure_schema($pdo);
+            $pdo->prepare($sql)->execute($row);
+        }
+
+        // Entries are kept one year; tidy up now and then.
+        if (function_exists('audit_purge') && random_int(1, 200) === 1) {
+            audit_purge($pdo);
+        }
+    } catch (Throwable $e) {
         // Do not stop the system if audit log fails.
     }
 }
@@ -502,8 +539,11 @@ function available_user_roles(?string $currentRole = null): array
 
     // A branch admin may only ever create the two roles that belong to a
     // branch. Letting one mint ADMIN or BRANCH_ADMIN accounts would be a
-    // privilege escalation straight out of their own branch.
-    if (current_user_role() === ROLE_BRANCH_ADMIN) {
+    // privilege escalation straight out of their own branch. The same goes
+    // for anyone signed in through a second role (their session role is only
+    // a portal marker, not the built-in role's rights).
+    if (current_user_role() === ROLE_BRANCH_ADMIN
+        || (function_exists('access_acting_via_extra_role') && access_acting_via_extra_role())) {
         $roles = [];
         if (is_feature_enabled('module_teachers')) {
             $roles[] = ROLE_TEACHER;
@@ -890,6 +930,15 @@ function role_can(string $action, string $moduleKey, ?string $role = null): bool
         return true;
     }
 
+    // Permission redesign, phase 3: for the signed-in user, an area switched
+    // to the new rules answers from the new model (includes/access.php).
+    if ($role === current_user_role() && function_exists('access_legacy_override')) {
+        $override = access_legacy_override($action, $moduleKey, $role);
+        if ($override !== null) {
+            return $override;
+        }
+    }
+
     $map  = get_role_permissions();
     $bits = $map[$role][$moduleKey] ?? default_role_permission($role, $moduleKey);
 
@@ -970,6 +1019,11 @@ function current_branch_id(): ?int
 
     if (!is_branch_scoped()) {
         return null;
+    }
+    // Permission redesign, phase 4: someone acting through an extra office
+    // role works at that role's branch (0 = none chosen → sees nothing).
+    if (function_exists('access_session_branch') && ($acting = access_session_branch()) !== null) {
+        return $acting > 0 ? $acting : null;
     }
     if ($loaded) {
         return $branchId;
@@ -1174,7 +1228,9 @@ function user_in_branch_scope(PDO $pdo, array $user): bool
     }
 
     $userId = (int)($user['id'] ?? 0);
-    $role   = (string)($user['role'] ?? '');
+    $role   = function_exists('access_target_home_role') && $userId > 0
+        ? access_target_home_role($pdo, $user)
+        : (string)($user['role'] ?? '');
 
     if ($role === ROLE_TEACHER) {
         $stmt = $pdo->prepare("
@@ -1206,6 +1262,25 @@ function user_in_branch_scope(PDO $pdo, array $user): bool
 /** Page/endpoint guard: stops the request unless $user is in the user's branch. */
 function require_user_branch_access(PDO $pdo, array $user): void
 {
+    // Office admin accounts can't be changed through a second role.
+    if (function_exists('access_acting_via_extra_role') && access_acting_via_extra_role()
+        && in_array(access_target_home_role($pdo, $user), [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_BRANCH_ADMIN], true)) {
+        audit_log('ACCESS_DENIED', 'SECURITY', 'Tried to open admin account ID ' . (int)($user['id'] ?? 0) . ' through a second role');
+        render_error_page('Office admin accounts can only be changed from your main role.', 403);
+    }
+    // Only the Owner opens, edits, resets, locks or deletes an Owner account.
+    if (current_user_role() !== ROLE_SUPER_ADMIN
+        && (function_exists('access_target_home_role') ? access_target_home_role($pdo, $user) : (string)($user['role'] ?? '')) === ROLE_SUPER_ADMIN) {
+        audit_log('ACCESS_DENIED', 'SECURITY', 'Tried to open the owner account ID ' . (int)($user['id'] ?? 0));
+        render_error_page('Only the owner can change the owner account.', 403);
+    }
+    // Someone whose second role gives more than you have (e.g. a teacher who
+    // is also office admin for every branch) is out of your reach: resetting
+    // their password would hand you that role.
+    if (function_exists('access_target_extra_role_problem') && ($p = access_target_extra_role_problem($pdo, $user)) !== '') {
+        audit_log('ACCESS_DENIED', 'SECURITY', 'Tried to open user ID ' . (int)($user['id'] ?? 0) . ' who holds a stronger second role');
+        render_error_page($p, 403);
+    }
     if (user_in_branch_scope($pdo, $user)) {
         return;
     }
@@ -3645,7 +3720,7 @@ function book_class_session_date(PDO $pdo, int $studentId, int $classSessionId, 
     ensure_class_session_cancellations_table($pdo);
 
     $stmt = $pdo->prepare("
-        SELECT cs.id, c.status, c.capacity
+        SELECT cs.id, cs.day_of_week, c.status, c.capacity, c.start_date, c.end_date
         FROM class_sessions cs
         INNER JOIN classes c ON cs.class_id = c.id
         WHERE cs.id = :sid AND cs.status = 'ACTIVE'
@@ -3655,6 +3730,15 @@ function book_class_session_date(PDO $pdo, int $studentId, int $classSessionId, 
     $session = $stmt->fetch();
     if (!$session || $session['status'] !== 'ACTIVE') {
         return 'That class session is not available.';
+    }
+
+    // Only a date the class really runs on: its weekday, inside its dates.
+    $ts = strtotime($date);
+    if ($ts === false || date('Y-m-d', $ts) !== $date
+        || strtoupper(date('l', $ts)) !== strtoupper((string)$session['day_of_week'])
+        || (!empty($session['start_date']) && $date < $session['start_date'])
+        || (!empty($session['end_date']) && $date > $session['end_date'])) {
+        return 'This class does not run on that date.';
     }
 
     $cancelStmt = $pdo->prepare("
@@ -4881,3 +4965,6 @@ function friendly_date(?string $date, string $fallback = '—'): string
 }
 /* Teaching: teacher check-in/out, occurrence listing (portal redesign). */
 require_once __DIR__ . '/teaching.php';
+/* Activity log helpers (2026-12 redesign). */
+require_once __DIR__ . '/audit.php';
+require_once __DIR__ . '/staging.php';

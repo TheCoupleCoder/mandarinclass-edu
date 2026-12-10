@@ -49,7 +49,7 @@ if ($classSessionId <= 0 || $date === '' || strtotime($date) === false) {
 }
 
 $sStmt = $pdo->prepare("
-    SELECT c.branch_id
+    SELECT c.branch_id, c.class_name
     FROM class_sessions cs
     INNER JOIN classes c ON cs.class_id = c.id
     WHERE cs.id = :sid
@@ -66,6 +66,11 @@ $branchId = (int)$session['branch_id'];
 require_branch_access($branchId);
 
 $isTeacher = current_user_role() === ROLE_TEACHER;
+// New permission rules (once Attendance is switched over): office staff need
+// the "Assign other teachers" tick. Teachers can only ever remove themselves.
+if (!$isTeacher && !access_tick('attendance.assign_others')) {
+    release_fail(403, 'You can\'t change who teaches a class.');
+}
 if ($isTeacher) {
     $tStmt = $pdo->prepare("SELECT id FROM teachers WHERE user_id = :uid LIMIT 1");
     $tStmt->execute(['uid' => $_SESSION['user_id']]);
@@ -84,15 +89,29 @@ if ($isTeacher) {
     }
 }
 
+$before   = get_session_teachers($pdo, $classSessionId, $date);
 $released = clear_session_teacher($pdo, $classSessionId, $date, $teacherId);
 if (!$released) {
     release_fail(409, 'You are not currently assigned to this session.');
 }
 
+$after       = array_values(array_filter($before, static fn($t) => (int)$t['teacher_id'] !== $teacherId));
+$teacherName = '';
+foreach ($before as $t) {
+    if ((int)$t['teacher_id'] === $teacherId) {
+        $teacherName = (string)$t['full_name'];
+    }
+}
 audit_log(
     'RELEASE_SESSION_TEACHER',
     'ATTENDANCE',
-    'Teacher ' . $teacherId . ' released class session ' . $classSessionId . ' on ' . $date
+    ($isTeacher ? 'Stepped down as teacher of ' : 'Removed ' . ($teacherName ?: 'teacher #' . $teacherId) . ' as teacher of ')
+        . $session['class_name'] . ', ' . date('D j M Y', strtotime($date)),
+    [
+        'entity'  => ['teacher', $teacherId],
+        'branch'  => $branchId,
+        'changes' => [['Teachers on ' . date('j M Y', strtotime($date)), session_teacher_names($before) ?: 'Nobody', session_teacher_names($after) ?: 'Nobody']],
+    ]
 );
 
 echo json_encode(['ok' => true]);

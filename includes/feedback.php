@@ -47,7 +47,7 @@ function ensure_feedback_schema(PDO $pdo): void
 /* =========================================================================
    Screenshots — up to FEEDBACK_MAX_SHOTS images, stored in uploads/feedback/
    (denied to the web by its .htaccess) and opened only through
-   modules/account/feedback-file.php by the sender or an admin.
+   modules/account/feedback-file.php by the sender only.
    ========================================================================= */
 
 const FEEDBACK_MAX_SHOTS = 3;
