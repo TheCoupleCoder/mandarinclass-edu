@@ -66,8 +66,13 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </div>
 
                 <div>
+                    <?php if (can_open('modules/admin/billing/edit.php')): ?>
                     <a href="edit.php?id=<?php echo e($payment['id']); ?>" class="action-btn" style="background:#102a43;">Edit</a>
+                    <?php endif; ?>
+                    <?php if (can_open('modules/admin/billing/record-payment.php')): ?>
                     <a href="record-payment.php?id=<?php echo e($payment['id']); ?>" class="primary-btn" style="margin-left:8px;">Record Payment</a>
+                    <?php endif; ?>
+                    <?php if (can_open('modules/admin/billing/waive.php')): ?>
                     <form method="post" action="waive.php" style="display:inline;" onsubmit="return confirm('Waive this payment?');">
                         <input type="hidden" name="csrf_token" value="<?php echo csrf_token(); ?>">
                         <input type="hidden" name="id" value="<?php echo e($payment['id']); ?>">
@@ -75,6 +80,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                             Waive
                         </button>
                     </form>
+                    <?php endif; ?>
                 </div>
             </div>
 

@@ -63,7 +63,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
     <div class="page-content rd-stack">
         <div class="rd-muted">Things you set up once and change rarely.</div>
         <?php foreach ($settingGroups as $label => $items):
-            $items = array_values(array_filter($items));
+            // Only what their role can open (roles & permissions).
+            $items = array_values(array_filter($items, fn($it) => $it && can_open($it[2])));
             if (!$items) {
                 continue;
             } ?>

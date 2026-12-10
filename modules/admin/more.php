@@ -59,7 +59,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
     </div>
     <div class="page-content rd-stack" style="max-width:900px;">
         <?php foreach ($moreGroups as $label => $items):
-            $items = array_values(array_filter($items));
+            // Only what their role can open (roles & permissions).
+            $items = array_values(array_filter($items, fn($it) => $it && can_open($it[2])));
             if (!$items) {
                 continue;
             } ?>

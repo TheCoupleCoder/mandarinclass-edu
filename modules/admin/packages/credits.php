@@ -159,7 +159,7 @@ function render_credit_table(string $title, string $subtitle, array $rows, strin
                         </td>
                         <td data-label="">
                             <div class="table-actions">
-                                <a href="credit-student.php?student_id=<?php echo e($st['id']); ?>">Manage Credits</a>
+                                <?php if (can_open('modules/admin/packages/credit-student.php')): ?><a href="credit-student.php?student_id=<?php echo e($st['id']); ?>">Manage Credits</a><?php endif; ?>
                             </div>
                         </td>
                     </tr>

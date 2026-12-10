@@ -27,6 +27,7 @@ $reports = [
         <div class="rd-muted">Pick a report. Every report has its own filters and downloads.</div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:16px;">
             <?php foreach ($reports as $r): ?>
+                <?php if (!can_open('modules/admin/reports/' . $r[0])) continue; // not in their role ?>
                 <a class="rd-card rd-stack" href="<?php echo e($r[0]); ?>" style="gap:10px;text-decoration:none;color:var(--text-body);">
                     <h2 class="rd-h2"><?php echo e($r[1]); ?> <?php if ($r[2] === 'New'): ?><span class="rd-tag rd-tag-info" style="font-family:'Inter',Arial,sans-serif;vertical-align:middle;">New</span><?php else: ?><span class="rd-muted" style="font-family:'Inter',Arial,sans-serif;font-size:13px;font-weight:500;"><?php echo e($r[2]); ?></span><?php endif; ?></h2>
                     <div class="rd-small" style="color:var(--rd-neutral-fg);line-height:1.55;"><?php echo e($r[3]); ?></div>

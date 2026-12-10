@@ -224,7 +224,16 @@ if ($currentRole === ROLE_STUDENT) {
 
     <ul class="sidebar-menu">
         <?php foreach ($groups as $group): ?>
-            <?php $items = array_filter($group['items']); ?>
+            <?php
+            // Roles & permissions: drop any menu link whose page this person
+            // can't open, so the menu never offers what the page refuses.
+            $items = array_filter($group['items'], static function ($li) {
+                if (!$li) {
+                    return false;
+                }
+                return !preg_match('/<a\s[^>]*href="([^"#]+)"/', $li, $m) || can_open(html_entity_decode($m[1]));
+            });
+            ?>
             <?php if (empty($items)) continue; ?>
             <?php if ($group['label'] === ''): ?>
                 <?php echo implode("\n            ", $items); ?>

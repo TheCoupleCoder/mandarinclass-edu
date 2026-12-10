@@ -241,6 +241,8 @@ require_once __DIR__ . '/../../includes/sidebar.php';
         $n = count($todo['deposits']);
         $needs[] = [$n === 1 ? '1 deposit to return' : $n . ' deposits to return', 'student no longer active', 'Return', $u . 'billing/return-deposit.php'];
     }
+    // Only to-dos whose page their role can open (roles & permissions).
+    $needs = array_values(array_filter($needs, fn($nd) => $nd[3] === null || can_open($nd[3])));
     $clearText = $clear ? ucfirst(implode(', ', array_slice($clear, 0, -1)) . (count($clear) > 1 ? ' and ' : '') . end($clear)) . (count($clear) > 1 ? ' are' : ' is') . ' all up to date.' : '';
     $branchLabel = current_branch_name() ?? 'Your branch';
 ?>
@@ -391,7 +393,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             </div>
             <?php endif; ?>
 
-            <?php if (!empty($todo['deposits'])): $d = $todo['deposits']; ?>
+            <?php if (!empty($todo['deposits']) && can_open('modules/admin/billing/return-deposit.php')): $d = $todo['deposits']; ?>
             <div class="rd-todo">
                 <div class="rd-count rd-count-info"><?php echo count($d); ?></div>
                 <div class="rd-grow"><div class="rd-title"><?php echo count($d) === 1 ? 'Deposit to return' : 'Deposits to return'; ?></div>

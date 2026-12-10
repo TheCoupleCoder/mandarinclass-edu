@@ -6,6 +6,12 @@ require_login();
 csrf_token();
 enforce_csrf_protection();
 
+// Roles & permissions: a last pass over the page takes out links, buttons and
+// forms that lead to pages this person can't open (includes/access.php).
+if (function_exists('access_filter_html') && function_exists('access_any_live') && access_any_live()) {
+    ob_start('access_filter_html');
+}
+
 $pageTitle = $pageTitle ?? 'Dashboard';
 
 $cssVersion = @filemtime(__DIR__ . '/../assets/css/style.css') ?: time();

@@ -374,7 +374,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                 </script>
             <?php endif; ?>
 
-            <?php if ($canTakeAttendance): ?>
+            <?php if ($canTakeAttendance && can_open('modules/admin/attendance/cancel-session.php')): ?>
                 <details class="att-more" style="margin-top:6px;padding-top:16px;border-top:1px solid var(--border-light);"<?php echo !empty($cancelledCols) ? ' open' : ''; ?>>
                     <summary style="cursor:pointer;font-weight:600;font-size:14px;color:var(--text-body);padding:2px 0 8px;">Sessions not held / replacements</summary>
                     <p class="muted-text" style="margin:0 0 12px;">Mark a date the class didn't run, then optionally schedule a makeup.</p>

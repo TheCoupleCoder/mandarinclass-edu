@@ -836,6 +836,128 @@ function access_page_verdict(string $page, ?array $eff = null): array
 }
 
 /**
+ * For showing or hiding a link, card or button: false when opening $page
+ * would turn the signed-in person away under the roles & permissions rules.
+ * Same decision as access_enforce_live_page(), so the screen never offers
+ * what the page then refuses. $page may be 'modules/admin/x.php', a path with
+ * BASE_URL, a leading '/', or a query string. Pages still on the old rules
+ * answer true here (their own old check decides, as before).
+ */
+function can_open(string $page): bool
+{
+    try {
+        if (empty($_SESSION['user_id']) || !access_any_live()) {
+            return true;
+        }
+        if (defined('BASE_URL') && BASE_URL !== '' && strncmp($page, rtrim(BASE_URL, '/'), strlen(rtrim(BASE_URL, '/'))) === 0) {
+            $page = substr($page, strlen(rtrim(BASE_URL, '/')));
+        }
+        $page = ltrim((string)preg_replace('/[?#].*$/s', '', $page), '/');
+        $entry = access_registry()[$page] ?? null;
+        if ($entry === null || !access_page_is_live($entry)) {
+            return true;
+        }
+        static $memo = [];
+        $key = session_id() . '|' . ($_SESSION['access_portal'] ?? '') . '|' . $page;
+        return $memo[$key] ??= access_page_verdict($page)[0];
+    } catch (Throwable $e) {
+        return true;
+    }
+}
+
+/**
+ * App page key for a link as written on the current page (absolute URL,
+ * root-relative, or relative to the current page's folder), or null when it
+ * points outside the app or at no .php page.
+ */
+function access_link_page(string $href): ?string
+{
+    $href = html_entity_decode(trim($href), ENT_QUOTES);
+    if ($href === '' || $href[0] === '#' || preg_match('#^(mailto:|tel:|javascript:|data:)#i', $href)) {
+        return null;
+    }
+    $href = (string)preg_replace('/[?#].*$/s', '', $href);
+    if (preg_match('#^https?://#i', $href)) {
+        $base = defined('BASE_URL') ? rtrim(BASE_URL, '/') : '';
+        if ($base === '' || strncasecmp($href, $base, strlen($base)) !== 0) {
+            return null;
+        }
+        $href = '/' . ltrim(substr($href, strlen($base)), '/');
+    }
+    if ($href === '') {
+        return null; // the page itself
+    }
+    if ($href[0] !== '/') {
+        $here = access_page_key() ?? '';
+        $href = '/' . (strpos($here, '/') !== false ? dirname($here) . '/' : '') . $href;
+    }
+    $parts = [];
+    foreach (explode('/', $href) as $seg) {
+        if ($seg === '' || $seg === '.') {
+            continue;
+        }
+        if ($seg === '..') {
+            array_pop($parts);
+            continue;
+        }
+        $parts[] = $seg;
+    }
+    $page = implode('/', $parts);
+    return substr($page, -4) === '.php' ? $page : null;
+}
+
+/**
+ * Last pass over a signed-in page's HTML (output buffer, header.php): takes
+ * out every link, form and button that leads to a page this person can't
+ * open, so no screen offers what its page would refuse. Buttons, cards and
+ * forms go entirely; a plain text link (e.g. a student's name) stays as text.
+ * Does nothing while no area is on the new rules.
+ */
+function access_filter_html(string $html): string
+{
+    try {
+        if ($html === '' || stripos($html, '<a') === false && stripos($html, '<form') === false && stripos($html, 'formaction') === false) {
+            return $html;
+        }
+        $denied = static function (string $href): bool {
+            $page = access_link_page($href);
+            return $page !== null && !can_open($page);
+        };
+        $attr = static function (string $attrs, string $name): ?string {
+            return preg_match('/\s' . $name . '\s*=\s*("([^"]*)"|\'([^\']*)\')/i', $attrs, $m) ? ($m[2] !== '' ? $m[2] : ($m[3] ?? '')) : null;
+        };
+        // Forms (they don't nest).
+        $html = (string)preg_replace_callback('#<form\b([^>]*)>.*?</form>#si', static function ($m) use ($denied, $attr) {
+            $action = $attr($m[1], 'action');
+            return $action !== null && $action !== '' && $denied($action) ? '' : $m[0];
+        }, $html);
+        // Buttons that post somewhere else.
+        $dropIfDenied = static function ($m) use ($denied, $attr) {
+            $to = $attr($m[1], 'formaction');
+            return $to !== null && $denied($to) ? '' : $m[0];
+        };
+        $html = (string)preg_replace_callback('#<button\b([^>]*\sformaction\s*=[^>]*)>.*?</button>#si', $dropIfDenied, $html);
+        $html = (string)preg_replace_callback('#<input\b([^>]*\sformaction\s*=[^>]*)>#si', $dropIfDenied, $html);
+        // Links (they don't nest).
+        $html = (string)preg_replace_callback('#<a\b([^>]*)>(.*?)</a>#si', static function ($m) use ($denied, $attr) {
+            $href = $attr($m[1], 'href');
+            if ($href === null || !$denied($href)) {
+                return $m[0];
+            }
+            $class = (string)$attr($m[1], 'class');
+            if (preg_match('/(^|\s)(rd-btn|btn[\w-]*|[\w-]*-btn|rd-card|ba-more-card|rd-step|table-action[\w-]*)(\s|$)/i', $class)) {
+                return '';
+            }
+            $keep = (string)preg_replace('/\s(href|target|rel|onclick|download)\s*=\s*("[^"]*"|\'[^\']*\')/i', '', $m[1]);
+            return '<span' . $keep . '>' . $m[2] . '</span>';
+        }, $html);
+        return $html;
+    } catch (Throwable $e) {
+        return $html;
+    }
+}
+
+/**
  * Page guard for phase 3 (NOT called by any page yet). Feature switches are
  * still checked by the page itself, first.
  */

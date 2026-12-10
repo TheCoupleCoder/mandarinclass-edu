@@ -341,7 +341,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
 
                 <div style="display:flex;gap:10px;">
                     <?php if ($isSelf): ?>
-                        <?php if ($currentRole === ROLE_TEACHER): ?>
+                        <?php if ($currentRole === ROLE_TEACHER && can_open('modules/account/edit-profile.php')): ?>
                         <a href="<?php echo BASE_URL; ?>/modules/account/edit-profile.php" class="btn-dark">Edit Profile</a>
                         <?php endif; ?>
                         <a href="<?php echo BASE_URL; ?>/modules/account/change-password.php" class="primary-btn">Change Password</a>
@@ -697,7 +697,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
                 <div style="max-width:760px;margin-top:6px;">
                     <?php echo $teacherVideoHtml; ?>
                 </div>
-                <?php if ($isSelf && !$teacherIsPublic): ?>
+                <?php if ($isSelf && !$teacherIsPublic && can_open('modules/account/edit-profile.php')): ?>
                     <p class="muted-text" style="margin-top:12px;">
                         This video appears on your public profile only when “Show on public directory” is enabled.
                         <a href="<?php echo BASE_URL; ?>/modules/account/edit-profile.php">Edit profile</a>
@@ -706,7 +706,7 @@ require_once __DIR__ . '/../../includes/sidebar.php';
             <?php else: ?>
                 <p class="muted-text">
                     You haven't added an intro video yet.
-                    <a href="<?php echo BASE_URL; ?>/modules/account/edit-profile.php">Add one in Edit Profile</a>.
+                    <?php if (can_open('modules/account/edit-profile.php')): ?><a href="<?php echo BASE_URL; ?>/modules/account/edit-profile.php">Add one in Edit Profile</a>.<?php endif; ?>
                 </p>
             <?php endif; ?>
         </div>
