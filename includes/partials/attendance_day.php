@@ -162,12 +162,16 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
                         <?php if ($canMark): ?><button type="button" class="rd-link rd-link-red js-trem" data-teacher="<?php echo (int)$ot['teacher_id']; ?>" data-name="<?php echo e($ot['full_name']); ?>" title="Remove from this date" aria-label="Remove <?php echo e($ot['full_name']); ?>">✕</button><?php endif; ?></span>
                 <?php endforeach; ?>
                 <?php if ($canMark && $occRoom > 0): ?>
-                    <select id="occTeacherSel" class="rd-input" style="width:auto;min-width:200px;" aria-label="Add a teacher">
-                        <option value=""><?php echo $occTeachers ? '+ Add a co-teacher…' : 'Choose teacher…'; ?></option>
-                        <?php foreach ($branchTeachers as $bt): if (session_has_teacher($occTeachers, (int)$bt['id'])) continue; ?>
-                            <option value="<?php echo (int)$bt['id']; ?>"><?php echo e($bt['full_name']); ?></option>
-                        <?php endforeach; ?>
-                    </select>
+                    <span class="rd-row" style="gap:8px;flex-wrap:nowrap;">
+                        <select id="occTeacherSel" class="rd-input" style="width:auto;min-width:200px;" aria-label="Choose a teacher to add">
+                            <option value=""><?php echo $occTeachers ? 'Choose another teacher…' : 'Choose teacher…'; ?></option>
+                            <?php foreach ($branchTeachers as $bt): if (session_has_teacher($occTeachers, (int)$bt['id'])) continue; ?>
+                                <option value="<?php echo (int)$bt['id']; ?>"><?php echo e($bt['full_name']); ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                        <!-- Shown once a teacher is picked; adds them. The picker then comes back for the next one while there's room. -->
+                        <button type="button" id="occTeacherAdd" class="rd-btn rd-btn-primary" style="display:none;">+ Add</button>
+                    </span>
                 <?php endif; ?>
             </div>
             <?php if (count($occTeachers) > 1): ?>
@@ -477,22 +481,23 @@ $dayUrl = static fn(int $sid, string $d): string => BASE_URL . '/modules/admin/a
             });
         });
     }
-    var ot = document.getElementById('occTeacherSel');
-    if (ot) {
-        ot.addEventListener('change', function () {
+    // Pick a teacher, then press Add (several teachers can share a class date).
+    var ot = document.getElementById('occTeacherSel'), otAdd = document.getElementById('occTeacherAdd');
+    if (ot && otAdd) {
+        ot.addEventListener('change', function () { otAdd.style.display = ot.value ? '' : 'none'; });
+        otAdd.addEventListener('click', function () {
             if (!ot.value) { return; }
-            ot.disabled = true;
+            ot.disabled = true; otAdd.disabled = true; otAdd.textContent = 'Adding…';
             rdPost(SETT, { class_session_id: SID, date: DAY, teacher_id: ot.value }).then(function (r) {
-                if (r.ok) { rdToast(r.teacher_name + ' added.'); rdReloadSoon(800); } else { ot.disabled = false; ot.value = ''; rdToast(r.error || 'Could not save.'); }
+                if (r.ok) { rdToast(r.teacher_name + ' added.'); rdReloadSoon(800); }
+                else { ot.disabled = false; otAdd.disabled = false; otAdd.textContent = '+ Add'; rdToast(r.error || 'Could not save.'); }
             });
         });
     }
     document.querySelectorAll('.js-trem').forEach(function (b) {
         b.addEventListener('click', function () {
             var nm = b.getAttribute('data-name');
-            if (!confirm('Remove ' + nm + ' from this class on this date?
-
-Their check-in / check-out times stay on record.')) { return; }
+            if (!confirm('Remove ' + nm + ' from this class on this date?\n\nTheir check-in / check-out times stay on record.')) { return; }
             b.disabled = true;
             rdPost(RELT, { class_session_id: SID, date: DAY, teacher_id: b.getAttribute('data-teacher') }).then(function (r) {
                 if (r.ok) { rdToast(nm + ' removed.'); rdReloadSoon(800); } else { b.disabled = false; rdToast(r.error || 'Could not remove.'); }
