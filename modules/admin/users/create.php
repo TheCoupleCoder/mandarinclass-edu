@@ -54,10 +54,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     $isTeacher = ($role === ROLE_TEACHER);
     $isStudent = ($role === ROLE_STUDENT);
-    // A branch admin account is pinned to exactly one branch (users.branch_id),
-    // unlike teachers/students, who belong to many through their link tables.
+    // A branch admin manages one or several branches (tick boxes);
+    // users.branch_id keeps the first, the full list is on their main role.
     $isBranchAdmin = ($role === ROLE_BRANCH_ADMIN);
-    $adminBranchId = (int)($_POST['admin_branch_id'] ?? 0) ?: null;
+    $adminBranchIds = array_values(array_unique(array_filter(array_map('intval', (array)($_POST['admin_branch_ids'] ?? [])))));
+    sort($adminBranchIds);
+    $adminBranchId = $adminBranchIds[0] ?? null;
 
     $branchIds = $_POST['branch_ids'] ?? [];
 
@@ -82,8 +84,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $error = 'Please fill in all required login and personal fields.';
     } elseif (!in_array($role, $allowedRoles, true)) {
         $error = 'Invalid role selected.';
-    } elseif ($isBranchAdmin && ($adminBranchId === null || !can_access_branch($adminBranchId))) {
-        $error = 'Please choose the branch this Branch Admin manages.';
+    } elseif ($isBranchAdmin && (!$adminBranchIds || array_filter($adminBranchIds, fn($b) => !can_access_branch($b))
+        || array_diff($adminBranchIds, array_map('intval', $pdo->query("SELECT id FROM branches")->fetchAll(PDO::FETCH_COLUMN))))) {
+        $error = 'Please choose the branch(es) this Branch Admin manages.';
     } elseif (($isTeacher || $isStudent) && empty($branchIds)) {
         $error = 'Please assign at least one branch.';
     } elseif (array_diff(array_map('intval', (array)$branchIds), array_map('intval', $pdo->query("SELECT id FROM branches WHERE status = 'ACTIVE'")->fetchAll(PDO::FETCH_COLUMN)))) {
@@ -159,6 +162,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $userId = (int)$pdo->lastInsertId();
             access_set_home_role($pdo, $userId, $role);
+            if ($isBranchAdmin) {
+                set_branch_admin_branches($pdo, $userId, $adminBranchIds);
+            }
 
             if ($isTeacher) {
                 $employeeCode = generate_sequential_code($pdo, 'teachers', 'employee_code', 'T');
@@ -329,23 +335,24 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
                 </details>
 
-                <!-- Branch: branch admins. One branch, on the account itself -->
+                <!-- Branch: branch admins. One or several branches -->
                 <details class="form-section" id="admin-branch-section" open style="display:none;">
-                    <summary>Managed Branch *</summary>
+                    <summary>Managed Branches * (tick one or more)</summary>
                     <p class="muted-text" style="margin:4px 0 10px;">
-                        A Branch Admin sees and manages only this branch. Everything else in the
+                        A Branch Admin sees and manages only the ticked branches. Everything else in the
                         portal — other branches' students, classes, attendance and billing — stays
                         out of reach.
                     </p>
-                    <select name="admin_branch_id" class="form-control">
-                        <option value="">-- Select Branch --</option>
+                    <div style="display:flex;flex-wrap:wrap;gap:4px 16px;">
+                        <?php $pickedAdmin = array_map('intval', (array)($_POST['admin_branch_ids'] ?? [])); ?>
                         <?php foreach ($branches as $branch): ?>
-                            <option value="<?php echo e($branch['id']); ?>"
-                                <?php echo (int)($_POST['admin_branch_id'] ?? 0) === (int)$branch['id'] ? 'selected' : ''; ?>>
+                            <label style="font-weight:normal;display:inline-flex;align-items:center;gap:6px;">
+                                <input type="checkbox" name="admin_branch_ids[]" value="<?php echo (int)$branch['id']; ?>"
+                                    <?php echo in_array((int)$branch['id'], $pickedAdmin, true) ? 'checked' : ''; ?>>
                                 <?php echo e($branch['branch_name']); ?> (<?php echo e($branch['branch_code']); ?>)
-                            </option>
+                            </label>
                         <?php endforeach; ?>
-                    </select>
+                    </div>
                 </details>
 
                 <!-- Branches: teachers & students -->

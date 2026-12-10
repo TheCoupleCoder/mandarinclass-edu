@@ -37,15 +37,16 @@ $end = min(date('Y-m-t', strtotime($start)), app_today());
 $teacherFilter = (int)($_GET['teacher_id'] ?? 0);
 $branchFilter = (int)($_GET['branch_id'] ?? 0);
 if (is_branch_scoped()) {
-    // No branch set = sees nothing (never "every branch").
-    $branchFilter = (int)current_branch_id() ?: -1;
+    // One of their own branches, or all of theirs (0 below). No branch
+    // set = sees nothing (never "every branch").
+    $branchFilter = in_array($branchFilter, current_branch_ids(), true) ? $branchFilter : 0;
 }
 
 $p = [];
 $sql = "SELECT t.id, t.employee_code, u.full_name FROM teachers t JOIN users u ON u.id = t.user_id WHERE t.status = 'ACTIVE'";
-if ($branchFilter) {
-    $sql .= " AND t.id IN (SELECT teacher_id FROM teacher_branches WHERE branch_id = :b)";
-    $p['b'] = $branchFilter;
+if ($branchFilter || is_branch_scoped()) {
+    $sql .= " AND t.id IN (SELECT teacher_id FROM teacher_branches WHERE "
+        . branch_scope_in('branch_id', $branchFilter ? [$branchFilter] : (current_branch_ids() ?: [0]), $p, 'b') . ")";
 }
 $q = $pdo->prepare($sql . " ORDER BY u.full_name");
 $q->execute($p);
@@ -66,7 +67,7 @@ foreach ($allTeachers as $t) {
         continue;
     }
     $row = ['id' => (int)$t['id'], 'name' => $t['full_name'], 'code' => $t['employee_code'], 'mins' => 0, 'classes' => 0, 'late' => 0, 'fix' => 0, 'edited' => 0, 'covered' => 0];
-    foreach (teacher_hours_log($pdo, (int)$t['id'], $start, $end, is_branch_scoped() ? [(int)current_branch_id()] : null) as $r) {
+    foreach (teacher_hours_log($pdo, (int)$t['id'], $start, $end, is_branch_scoped() ? ($branchFilter ? [$branchFilter] : (current_branch_ids() ?: [0])) : null) as $r) {
         $row['mins'] += $r['minutes'];
         $row['classes'] += $r['minutes'] > 0 ? 1 : 0;
         $row['late'] += $r['status'] === 'late' ? 1 : 0;
@@ -123,7 +124,7 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
         require_once __DIR__ . '/../../../includes/report_export.php';
         echo report_print_head('Teacher Attendance Report — Check-in & hours', array_filter([
             'Month'   => date('F Y', strtotime($start)),
-            'Branch'  => $branchFilter ? (string)$pdo->query('SELECT branch_name FROM branches WHERE id = ' . (int)$branchFilter)->fetchColumn() : 'All branches',
+            'Branch'  => $branchFilter ? (string)$pdo->query('SELECT branch_name FROM branches WHERE id = ' . (int)$branchFilter)->fetchColumn() : (is_branch_scoped() ? (current_branch_name() ?? 'No branch') : 'All branches'),
             'Teacher' => $teacherFilter ? (string)$pdo->query('SELECT u.full_name FROM teachers t JOIN users u ON u.id = t.user_id WHERE t.id = ' . (int)$teacherFilter)->fetchColumn() : 'All teachers',
         ]));
         $reportTab = 'hours';
@@ -139,8 +140,8 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
 
         <form method="get" class="rd-card rd-filters" style="padding:16px 18px;">
             <div class="rd-field"><label for="m">Month</label><input id="m" type="month" name="month" class="rd-input" max="<?php echo e($current); ?>" value="<?php echo e($month); ?>"></div>
-            <?php if (!is_branch_scoped()): ?>
-            <div class="rd-field"><label for="b">Branch</label><select id="b" name="branch_id" class="rd-input"><option value="">All branches</option>
+            <?php if (!is_branch_scoped() || count($branches) > 1): ?>
+            <div class="rd-field"><label for="b">Branch</label><select id="b" name="branch_id" class="rd-input"><option value=""><?php echo is_branch_scoped() ? 'All my branches' : 'All branches'; ?></option>
                 <?php foreach ($branches as $b): ?><option value="<?php echo (int)$b['id']; ?>" <?php echo $branchFilter === (int)$b['id'] ? 'selected' : ''; ?>><?php echo e($b['branch_name']); ?></option><?php endforeach; ?></select></div>
             <?php endif; ?>
             <div class="rd-field"><label for="t">Teacher</label><select id="t" name="teacher_id" class="rd-input"><option value="">All teachers</option>

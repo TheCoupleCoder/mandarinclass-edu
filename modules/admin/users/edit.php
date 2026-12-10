@@ -41,9 +41,11 @@ $isTeacher = ($role === ROLE_TEACHER);
 // itself, rather than through student_branches / teacher_branches. The picker
 // also shows when the form is being submitted as a promotion INTO the role, so
 // the branch can be chosen in the same save rather than a second one.
-$isBranchAdmin = ($role === ROLE_BRANCH_ADMIN)
+$editsBranchAdmin = ($role === ROLE_BRANCH_ADMIN)
     || (($_POST['role'] ?? '') === ROLE_BRANCH_ADMIN);
-$adminBranches = $isBranchAdmin ? selectable_branches($pdo) : [];
+$adminBranches = $editsBranchAdmin ? selectable_branches($pdo) : [];
+// The branch(es) this branch manager manages today (one or several).
+$currentAdminBranchIds = ($role === ROLE_BRANCH_ADMIN) ? branch_admin_branch_ids($pdo, $id) : [];
 
 $branches          = [];
 $student           = null;
@@ -101,14 +103,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     // Which branch a BRANCH_ADMIN manages. Kept as-is unless the form actually
     // offered the picker (i.e. the account is a branch admin).
-    $adminBranchId = (($_POST['role'] ?? '') === ROLE_BRANCH_ADMIN)
-        ? ((int)($_POST['admin_branch_id'] ?? $user['branch_id'] ?? 0) ?: null)
-        : null;
+    // Several branches allowed (tick boxes); users.branch_id keeps the first.
+    $adminBranchIds = [];
+    if (($_POST['role'] ?? '') === ROLE_BRANCH_ADMIN) {
+        $adminBranchIds = isset($_POST['admin_branch_picker'])
+            ? array_values(array_unique(array_filter(array_map('intval', (array)($_POST['admin_branch_ids'] ?? [])))))
+            : $currentAdminBranchIds;
+        sort($adminBranchIds);
+    }
+    $adminBranchId = $adminBranchIds[0] ?? null;
 
     if (!in_array($_POST['role'] ?? '', $allowedRoles, true)) {
         $error = 'Invalid role selected.';
-    } elseif (($_POST['role'] ?? '') === ROLE_BRANCH_ADMIN && $adminBranchId === null) {
-        $error = 'Please choose the branch this Branch Admin manages.';
+    } elseif (($_POST['role'] ?? '') === ROLE_BRANCH_ADMIN && !$adminBranchIds) {
+        $error = 'Please choose the branch(es) this Branch Admin manages.';
+    } elseif (array_filter($adminBranchIds, fn($b) => !can_access_branch($b)
+        || !in_array($b, array_map('intval', $pdo->query("SELECT id FROM branches")->fetchAll(PDO::FETCH_COLUMN)), true))) {
+        $error = 'Please choose managed branches from the list.';
     } elseif ($hasStudent && strtoupper(trim($_POST['student_code'] ?? '')) === '') {
         $error = 'Student code is required.';
     } elseif ($hasTeacher && strtoupper(trim($_POST['employee_code'] ?? '')) === '') {
@@ -195,6 +206,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             if ($_POST['role'] !== $user['role']) {
                 access_set_home_role($pdo, $id, $_POST['role']);
             }
+            // A branch manager's branches (after the main role is in place).
+            if ($_POST['role'] === ROLE_BRANCH_ADMIN) {
+                set_branch_admin_branches($pdo, $id, $adminBranchIds);
+            }
 
             // 2) Student record + branches.
             if ($hasStudent) {
@@ -260,18 +275,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 'full_name' => trim($_POST['full_name']), 'username' => trim($_POST['username']),
                 'email' => trim($_POST['email']), 'status' => $_POST['status'],
                 'mobile_number' => trim($_POST['mobile_number'] ?? ''), 'gender' => $_POST['gender'] ?: null,
-                'date_of_birth' => $_POST['date_of_birth'] ?: null, 'branch_id' => $adminBranchId,
+                'date_of_birth' => $_POST['date_of_birth'] ?: null,
                 'address1' => trim($_POST['address1'] ?? ''), 'city' => trim($_POST['city'] ?? ''),
                 'state' => trim($_POST['state'] ?? ''), 'postcode' => trim($_POST['postcode'] ?? ''),
             ], [
                 'full_name' => 'Name', 'username' => 'Username', 'email' => 'Email',
                 'status' => ['Account', 'audit_words'], 'mobile_number' => 'Mobile', 'gender' => ['Gender', 'audit_words'],
-                'date_of_birth' => 'Date of birth', 'branch_id' => 'Branch admin of (id)',
+                'date_of_birth' => 'Date of birth',
                 'address1' => 'Address', 'city' => 'City', 'state' => 'State', 'postcode' => 'Postcode',
             ]);
             // The ID number itself stays out of the log; only that it changed.
             if ((string)($user['id_number'] ?? '') !== trim($_POST['id_number'] ?? '')) {
                 $userChanges[] = ['ID number', '(hidden)', 'changed'];
+            }
+            if (audit_branch_names($pdo, $currentAdminBranchIds) !== audit_branch_names($pdo, $adminBranchIds)) {
+                $userChanges[] = ['Manages branches', audit_branch_names($pdo, $currentAdminBranchIds), audit_branch_names($pdo, $adminBranchIds)];
             }
             $oldRole = (string)($user['home_role'] ?? $user['role'] ?? '');
             if ($_POST['role'] !== $oldRole) {
@@ -362,19 +380,21 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                     <?php if (access_can_assign_roles()): ?>Does two jobs? Give a <a href="#roles">second role</a> at the bottom of this page.<?php endif; ?>
                 </p>
 
-                <?php if ($isBranchAdmin): ?>
-                <label>Managed Branch *</label>
-                <select name="admin_branch_id" required class="form-control">
-                    <option value="">-- Select Branch --</option>
+                <?php if ($editsBranchAdmin): ?>
+                <label>Managed Branches * <span class="muted-text">(tick one or more)</span></label>
+                <?php $pickedAdmin = array_map('intval', isset($_POST['admin_branch_picker']) ? (array)($_POST['admin_branch_ids'] ?? []) : $currentAdminBranchIds); ?>
+                <input type="hidden" name="admin_branch_picker" value="1">
+                <div style="display:flex;flex-wrap:wrap;gap:4px 16px;margin-bottom:4px;">
                     <?php foreach ($adminBranches as $ab): ?>
-                        <option value="<?php echo e($ab['id']); ?>"
-                            <?php echo (int)($_POST['admin_branch_id'] ?? $user['branch_id'] ?? 0) === (int)$ab['id'] ? 'selected' : ''; ?>>
+                        <label style="font-weight:normal;display:inline-flex;align-items:center;gap:6px;">
+                            <input type="checkbox" name="admin_branch_ids[]" value="<?php echo (int)$ab['id']; ?>"
+                                <?php echo in_array((int)$ab['id'], $pickedAdmin, true) ? 'checked' : ''; ?>>
                             <?php echo e($ab['branch_name']); ?> (<?php echo e($ab['branch_code']); ?>)
-                        </option>
+                        </label>
                     <?php endforeach; ?>
-                </select>
+                </div>
                 <p class="muted-text" style="margin:4px 0 16px;">
-                    This Branch Admin sees and manages only this branch — other branches' students,
+                    This Branch Admin sees and manages only the ticked branches — other branches' students,
                     classes, attendance and billing stay out of reach.
                 </p>
                 <?php endif; ?>
@@ -672,12 +692,15 @@ require_once __DIR__ . '/../../../includes/sidebar.php';
                         </select>
                     </div>
                     <div class="rd-field" id="addRoleBranch" style="min-width:200px;">
-                        <label for="addRoleBranchSel">At branch</label>
-                        <select id="addRoleBranchSel" name="branch_id" class="rd-input">
+                        <label>At branches <span class="rd-muted rd-small">(tick one or more)</span></label>
+                        <div style="display:flex;flex-wrap:wrap;gap:4px 14px;">
                             <?php foreach ($branchOpts as $b): ?>
-                                <option value="<?php echo (int)$b['id']; ?>"><?php echo e($b['branch_name']); ?></option>
+                                <label style="font-weight:normal;display:inline-flex;align-items:center;gap:6px;">
+                                    <input type="checkbox" name="branch_ids[]" value="<?php echo (int)$b['id']; ?>">
+                                    <?php echo e($b['branch_name']); ?>
+                                </label>
                             <?php endforeach; ?>
-                        </select>
+                        </div>
                     </div>
                     <button class="rd-btn rd-btn-primary" name="action" value="add">Give role</button>
                 </form>

@@ -167,8 +167,7 @@ if ($sel) {
             $avSql .= " AND s.id IN (SELECT student_id FROM student_branches WHERE branch_id = :bid)";
             $avParams['bid'] = (int)$sel['branch_id'];
         } elseif (is_branch_scoped()) {
-            $avSql .= " AND s.id IN (SELECT student_id FROM student_branches WHERE branch_id = :bid)";
-            $avParams['bid'] = (int)current_branch_id();
+            $avSql .= branch_scope_student_sql('s.id', $avParams, 'bid');
         }
         $avSql .= " ORDER BY u.full_name";
         $av = $pdo->prepare($avSql);

@@ -39,7 +39,7 @@ $out = fopen('php://output', 'w');
 fwrite($out, "\xEF\xBB\xBF"); // UTF-8 BOM so Excel shows Chinese names correctly
 fputcsv($out, ['Teacher', 'Code', 'Date', 'Class', 'Where', 'Scheduled start', 'Scheduled end', 'Checked in', 'Checked out', 'Hours', 'Status']);
 foreach ($q->fetchAll() as $t) {
-    foreach (array_reverse(teacher_hours_log($pdo, (int)$t['id'], $start, $end, is_branch_scoped() ? [(int)current_branch_id()] : null)) as $r) {
+    foreach (array_reverse(teacher_hours_log($pdo, (int)$t['id'], $start, $end, is_branch_scoped() ? (current_branch_ids() ?: [0]) : null)) as $r) {
         fputcsv($out, [
             $t['full_name'], $t['employee_code'], $r['date'], $r['class_name'], $r['is_online'] ? 'Online' : $r['branch_name'],
             substr($r['start_time'], 0, 5), substr($r['end_time'], 0, 5),

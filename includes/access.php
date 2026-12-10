@@ -678,9 +678,9 @@ function access_grant_branches(PDO $pdo, array $role, int $userId)
             $q = $pdo->prepare("SELECT tb.branch_id FROM teacher_branches tb JOIN teachers t ON t.id = tb.teacher_id WHERE t.user_id = :uid");
             $q->execute(['uid' => $userId]);
         } else {
-            // Branch manager (built-in): users.branch_id, as today.
-            $q = $pdo->prepare("SELECT branch_id FROM users WHERE id = :uid AND branch_id IS NOT NULL");
-            $q->execute(['uid' => $userId]);
+            // Branch manager (built-in): the branches on their main role
+            // (users.branch_id when none are listed).
+            return branch_admin_branch_ids($pdo, $userId);
         }
         return array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
     } catch (Exception $e) {
@@ -1410,7 +1410,7 @@ function access_recent_mismatches_by_area(PDO $pdo, int $days = 7): array
    EXTRA roles (user_roles), at most one per portal, e.g. a teacher who also
    works the front desk. The session acts in one portal at a time:
      office  → $_SESSION['role'] = ADMIN (role covers all branches) or
-               BRANCH_ADMIN (one chosen branch, $_SESSION['access_branch'])
+               BRANCH_ADMIN (its chosen branches, $_SESSION['access_branches'])
      teacher → TEACHER, student → STUDENT
    so every existing page, menu and branch filter keeps working unchanged.
    Anyone with an extra role always uses the new rules (access_area_is_live).
@@ -1484,7 +1484,7 @@ function access_resolve_session(): void
         if (!is_array($home) || (int)$home['user_id'] !== $uid
             || ($_SESSION['role'] ?? null) !== ($_SESSION['access_applied_role'] ?? null)) {
             $_SESSION['access_home'] = ['user_id' => $uid, 'role' => (string)($_SESSION['role'] ?? '')];
-            unset($_SESSION['access_portal'], $_SESSION['access_branch']);
+            unset($_SESSION['access_portal'], $_SESSION['access_branch'], $_SESSION['access_branches']);
         }
         $homeRole = (string)$_SESSION['access_home']['role'];
 
@@ -1507,7 +1507,7 @@ function access_resolve_session(): void
         if ($dbHome !== '' && $dbHome !== $homeRole) {
             $_SESSION['role'] = $dbHome;
             $_SESSION['access_home'] = ['user_id' => $uid, 'role' => $dbHome];
-            unset($_SESSION['access_portal'], $_SESSION['access_branch']);
+            unset($_SESSION['access_portal'], $_SESSION['access_branch'], $_SESSION['access_branches']);
             $homeRole = $dbHome;
         }
         $extras = access_user_extra_roles($pdo, $uid);
@@ -1530,7 +1530,8 @@ function access_resolve_session(): void
                             $role = ROLE_ADMIN;
                         } else {
                             $role = ROLE_BRANCH_ADMIN;
-                            $branch = $x['branch_ids'][0] ?? 0; // 0 = no branch: sees nothing
+                            // Every branch of the role ([] = none: sees nothing).
+                            $branch = array_values(array_map('intval', $x['branch_ids']));
                         }
                     } else {
                         $role = $portal === 'teacher' ? ROLE_TEACHER : ROLE_STUDENT;
@@ -1543,9 +1544,10 @@ function access_resolve_session(): void
         $_SESSION['role'] = $role;
         $_SESSION['access_applied_role'] = $role;
         if ($branch !== null) {
-            $_SESSION['access_branch'] = (int)$branch;
+            $_SESSION['access_branches'] = $branch;
+            $_SESSION['access_branch'] = (int)($branch[0] ?? 0); // first one, for older readers
         } else {
-            unset($_SESSION['access_branch']);
+            unset($_SESSION['access_branch'], $_SESSION['access_branches']);
         }
     } catch (Throwable $e) {
         // Leave the session as it was: the person keeps their home role.
@@ -1570,6 +1572,24 @@ function access_session_branch(): ?int
 {
     return isset($_SESSION['access_branch']) && ($_SESSION['access_portal'] ?? '') === 'office'
         ? (int)$_SESSION['access_branch'] : null;
+}
+
+/**
+ * Branches an office extra role is acting at (one or several), or null when
+ * the session is not acting through one. [] = the role has no branch.
+ */
+function access_session_branches(): ?array
+{
+    if (($_SESSION['access_portal'] ?? '') !== 'office') {
+        return null;
+    }
+    if (isset($_SESSION['access_branches']) && is_array($_SESSION['access_branches'])) {
+        return array_values(array_filter(array_map('intval', $_SESSION['access_branches'])));
+    }
+    if (isset($_SESSION['access_branch'])) {
+        return (int)$_SESSION['access_branch'] > 0 ? [(int)$_SESSION['access_branch']] : [];
+    }
+    return null;
 }
 
 /** Name of the extra role the session is acting through, or null (home role). */
@@ -1737,8 +1757,8 @@ function access_assignment_guard(array $target): string
     return '';
 }
 
-/** Give $target an extra role. Returns errors. */
-function access_add_user_role(PDO $pdo, array $target, int $roleId, ?int $branchId): array
+/** Give $target an extra role (an office role at one or several branches). Returns errors. */
+function access_add_user_role(PDO $pdo, array $target, int $roleId, array $branchIds = []): array
 {
     if ($err = access_assignment_guard($target)) {
         return [$err];
@@ -1753,15 +1773,25 @@ function access_add_user_role(PDO $pdo, array $target, int $roleId, ?int $branch
         return ['That role can\'t be given to this person (they may already have a second role, or it gives more than you have).'];
     }
     $branches = [];
+    $branchName = '';
     if ($role['portal'] === 'office' && $role['branch_rule'] === 'chosen') {
         $allowed = access_assignable_branch_ids();
-        $exists = $pdo->prepare("SELECT branch_name FROM branches WHERE id = :id");
-        $exists->execute(['id' => (int)$branchId]);
-        $branchName = $exists->fetchColumn();
-        if (!$branchId || $branchName === false || ($allowed !== null && !in_array($branchId, $allowed, true))) {
-            return ['Choose a branch you look after.'];
+        $branches = array_values(array_unique(array_filter(array_map('intval', $branchIds))));
+        sort($branches);
+        if (!$branches) {
+            return ['Choose at least one branch.'];
         }
-        $branches = [$branchId];
+        $names = [];
+        $exists = $pdo->prepare("SELECT branch_name FROM branches WHERE id = :id");
+        foreach ($branches as $b) {
+            $exists->execute(['id' => $b]);
+            $n = $exists->fetchColumn();
+            if ($n === false || ($allowed !== null && !in_array($b, $allowed, true))) {
+                return ['Choose branches you look after.'];
+            }
+            $names[] = (string)$n;
+        }
+        $branchName = implode(', ', $names);
     }
     $pdo->beginTransaction();
     try {

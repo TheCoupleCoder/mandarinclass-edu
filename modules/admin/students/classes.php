@@ -49,7 +49,7 @@ $studentBranchIds = array_map(fn($b) => (int)$b['id'], $studentBranches);
 // A branch admin only enrols into, and drops from, their own branch's classes,
 // even when the student also belongs to another branch.
 if (is_branch_scoped()) {
-    $studentBranchIds = array_values(array_intersect($studentBranchIds, [(int)current_branch_id()]));
+    $studentBranchIds = array_values(array_intersect($studentBranchIds, current_branch_ids()));
 }
 
 // Currently enrolled class IDs (for conflict checks).

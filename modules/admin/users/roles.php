@@ -37,8 +37,9 @@ require_user_branch_access($pdo, $target);
 
 $action = $_POST['action'] ?? '';
 if ($action === 'add') {
-    $branchId = (int)($_POST['branch_id'] ?? 0);
-    $errors = access_add_user_role($pdo, $target, (int)($_POST['role_id'] ?? 0), $branchId > 0 ? $branchId : null);
+    // An office role can cover one or several branches (tick boxes).
+    $branchIds = array_map('intval', (array)($_POST['branch_ids'] ?? []));
+    $errors = access_add_user_role($pdo, $target, (int)($_POST['role_id'] ?? 0), $branchIds);
     $ok = 'Role added. It applies the next time they open a page.';
 } elseif ($action === 'remove') {
     $errors = access_remove_user_role($pdo, $target, (int)($_POST['user_role_id'] ?? 0));

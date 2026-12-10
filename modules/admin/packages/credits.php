@@ -39,9 +39,8 @@ $params = [];
 // (not filtered in the WHERE) because the search clause below owns the WHERE.
 if (is_branch_scoped()) {
     $sql .= "
-        INNER JOIN student_branches csb ON csb.student_id = s.id AND csb.branch_id = :scope_branch
+        INNER JOIN student_branches csb ON csb.student_id = s.id AND " . branch_scope_in('csb.branch_id', current_branch_ids() ?: [0], $params, 'scope_branch') . "
     ";
-    $params['scope_branch'] = (int)current_branch_id();
 }
 
 if ($search !== '') {

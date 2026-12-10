@@ -979,8 +979,9 @@ function require_permission(string $action, string $moduleKey): void
    Branch scoping (BRANCH_ADMIN)
    A second, orthogonal axis to the permission matrix. The matrix answers
    "may this role do X?"; this answers "to WHICH branch's records?".
-   SUPER_ADMIN / ADMIN are unscoped (see everything). BRANCH_ADMIN is pinned to
-   the single branch in users.branch_id and must never see or touch another.
+   SUPER_ADMIN / ADMIN are unscoped (see everything). BRANCH_ADMIN works at the
+   branches they were given (one or several, current_branch_ids()) and must
+   never see or touch another.
 
    Two call sites per page, both required:
      • lists   — branch_scope_sql('c.branch_id', $params) appended to the WHERE;
@@ -996,7 +997,7 @@ function is_admin_role(?string $role = null): bool
     return in_array($role, [ROLE_SUPER_ADMIN, ROLE_ADMIN, ROLE_BRANCH_ADMIN], true);
 }
 
-/** True when the current user's view of the data is limited to one branch. */
+/** True when the current user's view of the data is limited to their branch(es). */
 function is_branch_scoped(): bool
 {
     return current_user_role() === ROLE_BRANCH_ADMIN;
@@ -1014,37 +1015,125 @@ function is_branch_scoped(): bool
  */
 function current_branch_id(): ?int
 {
-    static $loaded = false;
-    static $branchId = null;
-
-    if (!is_branch_scoped()) {
-        return null;
-    }
-    // Permission redesign, phase 4: someone acting through an extra office
-    // role works at that role's branch (0 = none chosen → sees nothing).
-    if (function_exists('access_session_branch') && ($acting = access_session_branch()) !== null) {
-        return $acting > 0 ? $acting : null;
-    }
-    if ($loaded) {
-        return $branchId;
-    }
-    $loaded = true;
-
-    try {
-        $pdo  = (new Database())->connect();
-        $stmt = $pdo->prepare("SELECT branch_id FROM users WHERE id = :id LIMIT 1");
-        $stmt->execute(['id' => (int)($_SESSION['user_id'] ?? 0)]);
-        $value = $stmt->fetchColumn();
-        $branchId = ($value === false || $value === null) ? null : (int)$value;
-    } catch (Exception $e) {
-        // Column or row missing — fail closed rather than leaking every branch.
-        $branchId = null;
-    }
-
-    return $branchId;
+    // Several branches (2026-12): this is the FIRST of them, for the few
+    // places that need one default branch. Anything that limits what is seen
+    // or changed must use current_branch_ids() / the branch_scope_* helpers.
+    $ids = current_branch_ids();
+    return $ids[0] ?? null;
 }
 
-/** Display name of the branch the current user is pinned to, or null. */
+/**
+ * Every branch the current branch manager works at. [] for everyone who is not
+ * branch-scoped, and [] for a branch manager with no branch (sees nothing).
+ * Read from the database rather than the session so a change takes effect at
+ * once; memoised for the request.
+ */
+function current_branch_ids(): array
+{
+    static $cacheUid = null;
+    static $cache = [];
+
+    if (!is_branch_scoped()) {
+        return [];
+    }
+    // Acting through an extra office role: that role's branches.
+    if (function_exists('access_session_branches') && ($acting = access_session_branches()) !== null) {
+        return $acting;
+    }
+    $uid = (int)($_SESSION['user_id'] ?? 0);
+    if ($cacheUid === $uid) {
+        return $cache;
+    }
+    try {
+        $cache = branch_admin_branch_ids((new Database())->connect(), $uid);
+    } catch (Throwable $e) {
+        $cache = []; // fail closed rather than leaking every branch
+    }
+    $cacheUid = $uid;
+    return $cache;
+}
+
+/**
+ * Branches a branch manager manages through their MAIN role. Several are
+ * allowed (2026-12): they are user_role_branches rows on the person's
+ * main-role entry in user_roles. users.branch_id keeps the first of them, so
+ * older code and a rollback still work, and is read when there are no rows.
+ */
+function branch_admin_branch_ids(PDO $pdo, int $userId): array
+{
+    $ids = [];
+    try {
+        $q = $pdo->prepare("
+            SELECT urb.branch_id
+            FROM user_role_branches urb
+            JOIN user_roles ur ON ur.id = urb.user_role_id
+            WHERE ur.user_id = :u AND ur.is_home = 1
+            ORDER BY urb.branch_id
+        ");
+        $q->execute(['u' => $userId]);
+        $ids = array_map('intval', $q->fetchAll(PDO::FETCH_COLUMN));
+    } catch (Throwable $e) {
+        $ids = [];
+    }
+    if (!$ids) {
+        try {
+            $q = $pdo->prepare("SELECT branch_id FROM users WHERE id = :u AND branch_id IS NOT NULL");
+            $q->execute(['u' => $userId]);
+            $v = $q->fetchColumn();
+            if ($v !== false && $v !== null) {
+                $ids = [(int)$v];
+            }
+        } catch (Throwable $e) {
+            $ids = [];
+        }
+    }
+    return $ids;
+}
+
+/**
+ * Saves the branches a branch manager manages (main role): users.branch_id =
+ * the first, and one user_role_branches row per branch on the main-role
+ * entry. Runs no DDL, so it is safe inside the caller's transaction. Call it
+ * AFTER access_set_home_role(), which rebuilds the main-role entry.
+ */
+function set_branch_admin_branches(PDO $pdo, int $userId, array $branchIds): void
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $branchIds))));
+    sort($ids);
+    $pdo->prepare("UPDATE users SET branch_id = :b WHERE id = :u")->execute(['b' => $ids[0] ?? null, 'u' => $userId]);
+    $home = $pdo->prepare("SELECT id FROM user_roles WHERE user_id = :u AND is_home = 1 LIMIT 1");
+    $home->execute(['u' => $userId]);
+    $homeId = $home->fetchColumn();
+    if ($homeId === false) {
+        return;
+    }
+    $pdo->prepare("DELETE FROM user_role_branches WHERE user_role_id = :h")->execute(['h' => (int)$homeId]);
+    $ins = $pdo->prepare("INSERT INTO user_role_branches (user_role_id, branch_id) VALUES (:h, :b)");
+    foreach ($ids as $b) {
+        $ins->execute(['h' => (int)$homeId, 'b' => $b]);
+    }
+}
+
+/**
+ * "$column = :p" for one branch (exactly the SQL used before several branches
+ * were possible), "$column IN (:p_0, :p_1, ...)" for several. Binds into $params.
+ */
+function branch_scope_in(string $column, array $ids, array &$params, string $placeholder): string
+{
+    $ids = array_values($ids);
+    if (count($ids) === 1) {
+        $params[$placeholder] = (int)$ids[0];
+        return $column . ' = :' . $placeholder;
+    }
+    $names = [];
+    foreach ($ids as $i => $id) {
+        $params[$placeholder . '_' . $i] = (int)$id;
+        $names[] = ':' . $placeholder . '_' . $i;
+    }
+    return $column . ' IN (' . implode(', ', $names) . ')';
+}
+
+/** Name(s) of the branch(es) the current user works at ("Kajang, Puchong"), or null. */
 function current_branch_name(): ?string
 {
     static $loaded = false;
@@ -1055,17 +1144,19 @@ function current_branch_name(): ?string
     }
     $loaded = true;
 
-    $branchId = current_branch_id();
-    if ($branchId === null) {
+    $ids = current_branch_ids();
+    if (!$ids) {
         return null;
     }
 
     try {
-        $pdo  = (new Database())->connect();
-        $stmt = $pdo->prepare("SELECT branch_name FROM branches WHERE id = :id LIMIT 1");
-        $stmt->execute(['id' => $branchId]);
-        $value = $stmt->fetchColumn();
-        $name = $value === false ? null : (string)$value;
+        $pdo = (new Database())->connect();
+        $params = [];
+        $stmt = $pdo->prepare("SELECT branch_name FROM branches WHERE "
+            . branch_scope_in('id', $ids, $params, 'cbn') . " ORDER BY branch_name");
+        $stmt->execute($params);
+        $names = $stmt->fetchAll(PDO::FETCH_COLUMN);
+        $name = $names ? implode(', ', $names) : null;
     } catch (Exception $e) {
         $name = null;
     }
@@ -1079,8 +1170,7 @@ function allowed_branch_ids(): ?array
     if (!is_branch_scoped()) {
         return null;
     }
-    $id = current_branch_id();
-    return $id === null ? [] : [$id];
+    return current_branch_ids();
 }
 
 /**
@@ -1097,13 +1187,12 @@ function branch_scope_sql(string $column, array &$params, string $placeholder = 
         return '';
     }
 
-    $branchId = current_branch_id();
-    if ($branchId === null) {
+    $ids = current_branch_ids();
+    if (!$ids) {
         return ' AND 1 = 0 '; // assigned to no branch → sees nothing
     }
 
-    $params[$placeholder] = $branchId;
-    return ' AND ' . $column . ' = :' . $placeholder . ' ';
+    return ' AND ' . branch_scope_in($column, $ids, $params, $placeholder) . ' ';
 }
 
 /**
@@ -1122,15 +1211,13 @@ function branch_scope_student_sql(string $studentIdCol, array &$params, string $
         return '';
     }
 
-    $branchId = current_branch_id();
-    if ($branchId === null) {
+    $ids = current_branch_ids();
+    if (!$ids) {
         return ' AND 1 = 0 ';
     }
 
-    $params[$placeholder] = $branchId;
-
     return " AND {$studentIdCol} IN (
-                SELECT student_id FROM student_branches WHERE branch_id = :{$placeholder}
+                SELECT student_id FROM student_branches WHERE " . branch_scope_in('branch_id', $ids, $params, $placeholder) . "
             ) ";
 }
 
@@ -1140,8 +1227,7 @@ function can_access_branch($branchId): bool
     if (!is_branch_scoped()) {
         return true;
     }
-    $mine = current_branch_id();
-    return $mine !== null && (int)$branchId === $mine;
+    return in_array((int)$branchId, current_branch_ids(), true);
 }
 
 /**
@@ -1174,16 +1260,17 @@ function student_in_branch_scope(PDO $pdo, int $studentId): bool
     if (!is_branch_scoped()) {
         return true;
     }
-    $branchId = current_branch_id();
-    if ($branchId === null) {
+    $ids = current_branch_ids();
+    if (!$ids) {
         return false;
     }
 
+    $params = ['s' => $studentId];
     $stmt = $pdo->prepare("
         SELECT 1 FROM student_branches
-        WHERE student_id = :s AND branch_id = :b LIMIT 1
+        WHERE student_id = :s AND " . branch_scope_in('branch_id', $ids, $params, 'b') . " LIMIT 1
     ");
-    $stmt->execute(['s' => $studentId, 'b' => $branchId]);
+    $stmt->execute($params);
     return (bool)$stmt->fetchColumn();
 }
 
@@ -1193,16 +1280,17 @@ function teacher_in_branch_scope(PDO $pdo, int $teacherId): bool
     if (!is_branch_scoped()) {
         return true;
     }
-    $branchId = current_branch_id();
-    if ($branchId === null) {
+    $ids = current_branch_ids();
+    if (!$ids) {
         return false;
     }
 
+    $params = ['t' => $teacherId];
     $stmt = $pdo->prepare("
         SELECT 1 FROM teacher_branches
-        WHERE teacher_id = :t AND branch_id = :b LIMIT 1
+        WHERE teacher_id = :t AND " . branch_scope_in('branch_id', $ids, $params, 'b') . " LIMIT 1
     ");
-    $stmt->execute(['t' => $teacherId, 'b' => $branchId]);
+    $stmt->execute($params);
     return (bool)$stmt->fetchColumn();
 }
 
@@ -1222,8 +1310,8 @@ function user_in_branch_scope(PDO $pdo, array $user): bool
         return true;
     }
 
-    $branchId = current_branch_id();
-    if ($branchId === null) {
+    $ids = current_branch_ids();
+    if (!$ids) {
         return false;
     }
 
@@ -1233,26 +1321,28 @@ function user_in_branch_scope(PDO $pdo, array $user): bool
         : (string)($user['role'] ?? '');
 
     if ($role === ROLE_TEACHER) {
+        $params = ['uid' => $userId];
         $stmt = $pdo->prepare("
             SELECT 1
             FROM teachers t
             INNER JOIN teacher_branches tb ON tb.teacher_id = t.id
-            WHERE t.user_id = :uid AND tb.branch_id = :b
+            WHERE t.user_id = :uid AND " . branch_scope_in('tb.branch_id', $ids, $params, 'b') . "
             LIMIT 1
         ");
-        $stmt->execute(['uid' => $userId, 'b' => $branchId]);
+        $stmt->execute($params);
         return (bool)$stmt->fetchColumn();
     }
 
     if ($role === ROLE_STUDENT) {
+        $params = ['uid' => $userId];
         $stmt = $pdo->prepare("
             SELECT 1
             FROM students s
             INNER JOIN student_branches sb ON sb.student_id = s.id
-            WHERE s.user_id = :uid AND sb.branch_id = :b
+            WHERE s.user_id = :uid AND " . branch_scope_in('sb.branch_id', $ids, $params, 'b') . "
             LIMIT 1
         ");
-        $stmt->execute(['uid' => $userId, 'b' => $branchId]);
+        $stmt->execute($params);
         return (bool)$stmt->fetchColumn();
     }
 
@@ -1305,27 +1395,24 @@ function branch_scope_users_sql(string $userIdCol, array &$params): string
         return '';
     }
 
-    $branchId = current_branch_id();
-    if ($branchId === null) {
+    $ids = current_branch_ids();
+    if (!$ids) {
         return ' AND 1 = 0 ';
     }
 
-    // Two distinct placeholders on purpose: with PDO::ATTR_EMULATE_PREPARES=false
+    // Two distinct placeholder sets on purpose: with PDO::ATTR_EMULATE_PREPARES=false
     // a named placeholder cannot appear twice in one statement (throws HY093).
-    $params['scope_branch_t'] = $branchId;
-    $params['scope_branch_s'] = $branchId;
-
     return "
         AND (
             ({$userIdCol} IN (
                 SELECT t.user_id FROM teachers t
                 INNER JOIN teacher_branches tb ON tb.teacher_id = t.id
-                WHERE tb.branch_id = :scope_branch_t
+                WHERE " . branch_scope_in('tb.branch_id', $ids, $params, 'scope_branch_t') . "
             ))
             OR ({$userIdCol} IN (
                 SELECT s.user_id FROM students s
                 INNER JOIN student_branches sb ON sb.student_id = s.id
-                WHERE sb.branch_id = :scope_branch_s
+                WHERE " . branch_scope_in('sb.branch_id', $ids, $params, 'scope_branch_s') . "
             ))
         )
     ";
@@ -1405,7 +1492,7 @@ function require_teacher_branch_access(PDO $pdo, int $teacherId): void
 
 /**
  * Branches the current user may pick from, for every branch <select> in the
- * admin portal. A branch admin gets exactly one option — their own — so the
+ * admin portal. A branch admin gets only their own branch(es), so the
  * dropdown can neither read nor write another branch.
  */
 function selectable_branches(PDO $pdo, bool $activeOnly = true): array
@@ -1418,12 +1505,11 @@ function selectable_branches(PDO $pdo, bool $activeOnly = true): array
         $where[] = "status = 'ACTIVE'";
     }
     if (is_branch_scoped()) {
-        $branchId = current_branch_id();
-        if ($branchId === null) {
+        $ids = current_branch_ids();
+        if (!$ids) {
             return [];
         }
-        $where[] = "id = :scope_branch";
-        $params['scope_branch'] = $branchId;
+        $where[] = branch_scope_in('id', $ids, $params, 'scope_branch');
     }
     if ($where) {
         $sql .= ' WHERE ' . implode(' AND ', $where);

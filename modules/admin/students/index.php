@@ -50,7 +50,7 @@ if (!in_array($status, ['ACTIVE', 'INACTIVE', 'ALL'], true)) {
 $levelFilter = (int)($_GET['level'] ?? 0);
 
 // Branch filter: a teacher picks from their own branches, an admin from every
-// branch. A branch admin only has one branch, so they get no picker.
+// branch, a branch admin from their own branches (no picker when just one).
 $branchOptions = [];
 if ($isTeacher) {
     $boStmt = $pdo->prepare("
@@ -64,6 +64,13 @@ if ($isTeacher) {
     $branchOptions = $boStmt->fetchAll();
 } elseif (!is_branch_scoped()) {
     $branchOptions = $pdo->query("SELECT id, branch_name, short_code FROM branches WHERE status = 'ACTIVE' ORDER BY branch_name")->fetchAll();
+} elseif (count(current_branch_ids()) > 1) {
+    // A branch admin over several branches picks among their own.
+    $boParams = [];
+    $boStmt = $pdo->prepare("SELECT id, branch_name, short_code FROM branches WHERE status = 'ACTIVE'"
+        . branch_scope_sql('id', $boParams) . " ORDER BY branch_name");
+    $boStmt->execute($boParams);
+    $branchOptions = $boStmt->fetchAll();
 }
 $branchFilter = (int)($_GET['branch'] ?? 0);
 if (!in_array($branchFilter, array_map('intval', array_column($branchOptions, 'id')), true)) {
@@ -110,9 +117,8 @@ if ($isTeacher) {
 // this is an "attends my branch" test, not an equality on one column).
 if (is_branch_scoped()) {
     $sql .= "
-        INNER JOIN student_branches asb ON asb.student_id = s.id AND asb.branch_id = :scope_branch
+        INNER JOIN student_branches asb ON asb.student_id = s.id AND " . branch_scope_in('asb.branch_id', current_branch_ids() ?: [0], $params, 'scope_branch') . "
     ";
-    $params['scope_branch'] = (int)current_branch_id();
 }
 
 $where = [];

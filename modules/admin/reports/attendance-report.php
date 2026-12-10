@@ -41,7 +41,9 @@ $branchId    = $_GET['branch_id'] ?? '';
 // Branch admin: the branch filter is not theirs to widen — pin it to their own
 // branch whatever the query string says, and offer only that one option below.
 if (is_branch_scoped()) {
-    $branchId = (string)(int)current_branch_id();
+    // One of their branches (they pick it in the Branch box); the first by default.
+    $mine = current_branch_ids();
+    $branchId = (string)(in_array((int)$branchId, $mine, true) ? (int)$branchId : (int)($mine[0] ?? 0));
 }
 
 $teacherId   = $_GET['teacher_id'] ?? '';

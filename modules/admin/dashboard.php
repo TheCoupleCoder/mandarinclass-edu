@@ -29,8 +29,9 @@ $showBilling    = $isSuperAdmin || (is_feature_enabled('module_billing') && can(
 $today   = app_today();
 $nowTs   = app_now();
 $nowTime = date('H:i:s', $nowTs);
-$scopeBranchIds = is_branch_scoped() ? (current_branch_id() !== null ? [current_branch_id()] : []) : null;
-$scopeBranchId  = is_branch_scoped() ? current_branch_id() : null;
+$scopeBranchIds = is_branch_scoped() ? current_branch_ids() : null;
+// One branch: filter in SQL. Several: fetch all, narrowed with $scopeBranchIds.
+$scopeBranchId  = is_branch_scoped() ? (count($scopeBranchIds) === 1 ? $scopeBranchIds[0] : (count($scopeBranchIds) ? null : 0)) : null;
 
 $scopedStudentIds = null; // null = every student
 if (is_branch_scoped()) {
@@ -83,6 +84,9 @@ if ($showAttendance) {
     $missing = get_missing_attendance($pdo, date('Y-m-d', strtotime($today . ' -6 days')), $today, $scopeBranchId);
     $missingSessions = [];
     foreach ($missing as $m) {
+        if ($scopeBranchIds !== null && !in_array((int)$m['branch_id'], $scopeBranchIds, true)) {
+            continue;
+        }
         $missingSessions[$m['class_session_id'] . '|' . $m['session_date']] = true;
     }
     $todo['unmarked'] = count($missingSessions);

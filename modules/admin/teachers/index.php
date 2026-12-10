@@ -64,7 +64,7 @@ $teachers = $q->fetchAll();
 $logs = [];
 $sum = [];
 foreach ($teachers as $t) {
-    $log = teacher_hours_log($pdo, (int)$t['id'], $start, $end, is_branch_scoped() ? [(int)current_branch_id()] : null);
+    $log = teacher_hours_log($pdo, (int)$t['id'], $start, $end, is_branch_scoped() ? (current_branch_ids() ?: [0]) : null);
     $logs[(int)$t['id']] = $log;
     $mins = 0;
     $classes = 0;

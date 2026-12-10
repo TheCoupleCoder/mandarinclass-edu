@@ -45,7 +45,7 @@ $next = date('Y-m-d', strtotime($date . ' +1 day'));
 if ($isTeacher) {
     $allowed = teacher_branch_ids($pdo, $myTid);
 } elseif (is_branch_scoped()) {
-    $allowed = current_branch_id() !== null ? [current_branch_id()] : [];
+    $allowed = current_branch_ids(); // one or several; [] = none
 } else {
     $allowed = null; // every branch
 }
@@ -153,7 +153,8 @@ unset($c);
 $weekStart = getSessionDateForSelectedWeek($today, 'MONDAY');
 $earlier = [];
 if ($today > $weekStart) {
-    $gapBranch = $branchFilter ?: (is_branch_scoped() ? current_branch_id() : null);
+    // Several branches: fetch all, the $allowed check below narrows it.
+    $gapBranch = $branchFilter ?: (is_branch_scoped() && count($allowed) === 1 ? $allowed[0] : null);
     foreach (get_missing_attendance($pdo, $weekStart, date('Y-m-d', strtotime($today . ' -1 day')), $gapBranch) as $g) {
         if ($allowed !== null && !in_array((int)$g['branch_id'], $allowed, true)) {
             continue;

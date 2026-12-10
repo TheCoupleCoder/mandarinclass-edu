@@ -421,7 +421,8 @@ SET @was_date := ((SELECT DATA_TYPE FROM information_schema.COLUMNS WHERE TABLE_
 SET @sql := IF(@was_date, 'ALTER TABLE student_class_payments MODIFY COLUMN due_date DATETIME NULL', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 -- Attendance is one row per class DATE: keep its time at midnight.
-SET @has := (SELECT COUNT(*) FROM information_schema.CHECK_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance' AND CONSTRAINT_NAME = 'chk_attendance_date_midnight');
+-- (TABLE_CONSTRAINTS, not CHECK_CONSTRAINTS: on MySQL 8 the latter has no TABLE_NAME.)
+SET @has := (SELECT COUNT(*) FROM information_schema.TABLE_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND TABLE_NAME = 'attendance' AND CONSTRAINT_TYPE = 'CHECK' AND CONSTRAINT_NAME = 'chk_attendance_date_midnight');
 SET @sql := IF(@has = 0, 'ALTER TABLE attendance ADD CONSTRAINT chk_attendance_date_midnight CHECK (TIME(attendance_date) = ''00:00:00'')', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 
